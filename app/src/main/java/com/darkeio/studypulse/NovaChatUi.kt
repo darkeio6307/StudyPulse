@@ -274,6 +274,10 @@ import com.darkeio.studypulse.NovaChatEngine.openSharedStickerPackPreviewDialog
 import com.darkeio.studypulse.NovaChatEngine.openStickerPacksManagerSheet
 import com.darkeio.studypulse.NovaChatEngine.importStickerPackFromZipUri
 import com.darkeio.studypulse.NovaChatEngine.openImportStickerZipDialog
+import com.darkeio.studypulse.NovaChatEngine.openTelegramStickerPackSheet
+import com.darkeio.studypulse.NovaChatEngine.captureLocalizedBlurBackdropSnapshot
+import com.darkeio.studypulse.NovaChatEngine.createLocalizedFrostedGlassDrawable
+import com.darkeio.studypulse.NovaChatEngine.prewarmAllChatWallpapersAsync
 import com.darkeio.studypulse.NovaChatEngine.removeStickerPackChangeListener
 import com.darkeio.studypulse.NovaChatEngine.toggleFavoriteSticker
 import com.darkeio.studypulse.NovaChatEngine.uploadAndSendStickerFileToFriend
@@ -471,7 +475,9 @@ internal object NovaChatUi {
         ensureTgsPackExtractedAsync(activity)
         attachGifApiConfigSync(activity)
         syncStickerPacksFromCloudAsync(activity)
-        prewarmStickerThumbsAsync(activity, 144)
+        prewarmAllChatWallpapersAsync(activity)
+        prewarmStickerThumbsAsync(activity, 220)
+        prewarmCloudinaryUploadConnectionAsync()
         val d = activity.resources.displayMetrics.density
         fun dp(v: Int): Int = (v * d).toInt()
         fun springTap(v: View, down: Float = 0.92f) {
@@ -2393,9 +2399,10 @@ internal object NovaChatUi {
                 val firstU = uris.firstOrNull() ?: return@to
                 openStickerCreatorDialog(activity, firstU, defaultPackId = targetPackId) { outStk, sendNow ->
                     stickerTabDirty = true
-                    prewarmStickerThumbsAsync(activity, 144)
+                    stickerTabBuilt = false
+                    prewarmStickerThumbsAsync(activity, 220)
                     if (activeTrayMode == "STICKER" && emojiTrayOpen) {
-                        stickerTabBuilt = false
+                        populateEmojiTrayCb?.invoke()
                     }
                     if (sendNow) {
                         val rRef = activeReplyTarget
@@ -2529,18 +2536,36 @@ internal object NovaChatUi {
             val cols = 8
             val emojiRows = ArrayList<EmojiListItem>(240)
             val catStartPos = LinkedHashMap<String, Int>()
-            val railBtns = LinkedHashMap<String, FrameLayout>()
-            var activeCatId = "RECENT"
+            val railBtns = LinkedHashMap<String, Pair<FrameLayout, Pair<ImageView, String>>>()
+            var activeCatId = ""
+            var ignoreEmojiScrollSyncUntilMs = 0L
+
+            fun glyphForEmojiCategory(catId: String): String = when (catId) {
+                "RECENT" -> "clock"
+                "PEOPLE" -> "ecat_people"
+                "ANIMALS" -> "ecat_animals"
+                "FOOD" -> "ecat_food"
+                "ACTIVITY" -> "ecat_activity"
+                "TRAVEL" -> "ecat_travel"
+                "OBJECTS" -> "ecat_objects"
+                "SYMBOLS" -> "ecat_symbols"
+                "FLAGS" -> "ecat_flags"
+                else -> "ecat_people"
+            }
 
             fun highlightEmojiRail(cid: String, scrollRail: Boolean = true) {
                 if (cid == activeCatId) return
                 activeCatId = cid
-                for ((k, box) in railBtns) {
+                for ((k, entry) in railBtns) {
+                    val box = entry.first
+                    val iv = entry.second.first
+                    val gKind = entry.second.second
                     val sel = k == cid
                     box.background = if (sel) GradientDrawable().apply {
-                        cornerRadius = dp(10).toFloat()
-                        setColor(Color.argb(42, 59, 130, 246))
+                        cornerRadius = dp(11).toFloat()
+                        setColor(Color.argb(if (isLight) 34 else 46, 59, 130, 246))
                     } else null
+                    iv.setImageDrawable(FzGlyph(gKind, if (sel) ACCENT_SKY else colTextSub()))
                     if (sel && scrollRail) {
                         railScroll.post {
                             val tx = (box.left - (railScroll.width / 2) + (box.width / 2)).coerceAtLeast(0)
@@ -2663,42 +2688,47 @@ internal object NovaChatUi {
             }
             emojiListView.adapter = emojiAdapter
 
-            fun buildRailIcon(catId: String, iconEmoji: String?, glyphKind: String?) {
+            fun buildRailIcon(catId: String) {
+                val gKind = glyphForEmojiCategory(catId)
+                val iv = ImageView(activity).apply {
+                    layoutParams = FrameLayout.LayoutParams(dp(19), dp(19), Gravity.CENTER)
+                    setImageDrawable(FzGlyph(gKind, colTextSub()))
+                }
                 val box = FrameLayout(activity).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(36), dp(34)).apply { marginEnd = dp(3) }
+                    layoutParams = LinearLayout.LayoutParams(dp(38), dp(34)).apply { marginEnd = dp(4) }
+                    addView(iv)
                     setOnClickListener {
                         if (etEmSearch.text.isNotEmpty()) etEmSearch.setText("")
                         val pos = catStartPos[catId] ?: return@setOnClickListener
+                        ignoreEmojiScrollSyncUntilMs = System.currentTimeMillis() + 440L
                         highlightEmojiRail(catId, scrollRail = true)
                         emojiListView.setSelectionFromTop(pos, 0)
                     }
                 }
-                if (glyphKind != null) {
-                    box.addView(ImageView(activity).apply {
-                        layoutParams = FrameLayout.LayoutParams(dp(17), dp(17), Gravity.CENTER)
-                        setImageDrawable(FzGlyph(glyphKind, ACCENT_SKY))
-                    })
-                } else if (iconEmoji != null) {
-                    box.addView(TextView(activity).apply {
-                        text = iconEmoji; textSize = 18.5f; gravity = Gravity.CENTER; includeFontPadding = false
-                        typeface = getIosEmojiTypeface(activity) ?: Typeface.DEFAULT
-                        layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
-                    })
-                }
                 springTap(box, 0.86f)
-                railBtns[catId] = box
+                railBtns[catId] = box to (iv to gKind)
                 railRow.addView(box)
             }
-            buildRailIcon("RECENT", null, "clock")
+            buildRailIcon("RECENT")
             for (cat in EMOJI_CATEGORIES) {
-                buildRailIcon(cat.id, cat.iconEmoji, null)
+                buildRailIcon(cat.id)
             }
 
             emojiListView.setOnScrollListener(object : android.widget.AbsListView.OnScrollListener {
-                override fun onScrollStateChanged(view: android.widget.AbsListView?, scrollState: Int) {}
+                override fun onScrollStateChanged(view: android.widget.AbsListView?, scrollState: Int) {
+                    if (scrollState == android.widget.AbsListView.OnScrollListener.SCROLL_STATE_TOUCH_SCROLL) {
+                        ignoreEmojiScrollSyncUntilMs = 0L
+                    }
+                }
                 override fun onScroll(view: android.widget.AbsListView?, firstVisibleItem: Int, visibleItemCount: Int, totalItemCount: Int) {
                     if (activeEmojiSearchQ.isNotBlank() || firstVisibleItem !in emojiRows.indices) return
-                    val cid = when (val item = emojiRows[firstVisibleItem]) {
+                    if (System.currentTimeMillis() < ignoreEmojiScrollSyncUntilMs) return
+                    var effIdx = firstVisibleItem
+                    val firstChild = view?.getChildAt(0)
+                    if (firstChild != null && firstChild.bottom <= dp(14) && (firstVisibleItem + 1) in emojiRows.indices) {
+                        effIdx = firstVisibleItem + 1
+                    }
+                    val cid = when (val item = emojiRows[effIdx]) {
                         is EmojiListItem.Header -> item.catId
                         is EmojiListItem.Row -> item.catId
                     }
@@ -2714,7 +2744,8 @@ internal object NovaChatUi {
             }
             refreshEmojiListCb?.invoke()
             activeCatId = ""
-            highlightEmojiRail("RECENT", scrollRail = false)
+            val initialCat = if (catStartPos.containsKey("RECENT")) "RECENT" else EMOJI_CATEGORIES.first().id
+            highlightEmojiRail(initialCat, scrollRail = false)
 
             etEmSearch.addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
@@ -2827,7 +2858,7 @@ internal object NovaChatUi {
                     onImportZip = { launchImportStickerZipFlow() },
                     onChanged = {
                         stickerTabDirty = true
-                        prewarmStickerThumbsAsync(activity, 144)
+                        prewarmStickerThumbsAsync(activity, 220)
                         if (activeTrayMode == "STICKER" && emojiTrayOpen) buildStickerTabOnce()
                     }
                 )
@@ -2863,7 +2894,7 @@ internal object NovaChatUi {
                     }
                     clipToOutline = true
                 }
-                if (coverFile != null) loadStickerIntoImageView(activity, coverFile, ivCov, 144)
+                if (coverFile != null) loadStickerIntoImageView(activity, coverFile, ivCov, 220)
                 else ivCov.setImageDrawable(FzGlyph("sticker_add", colIconTint()))
                 box.addView(ivCov)
                 springTap(box, 0.86f)
@@ -2916,7 +2947,7 @@ internal object NovaChatUi {
                                 onAddStickerToPack = { pk -> launchAddStickerPhotoPicker(pk.id) },
                                 onChanged = {
                                     stickerTabDirty = true
-                                    prewarmStickerThumbsAsync(activity, 144)
+                                    prewarmStickerThumbsAsync(activity, 220)
                                     if (activeTrayMode == "STICKER" && emojiTrayOpen) buildStickerTabOnce()
                                 }
                             )
@@ -2932,7 +2963,7 @@ internal object NovaChatUi {
                     layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
                     scaleType = ImageView.ScaleType.FIT_CENTER
                 }
-                loadStickerIntoImageView(activity, sf, ivS, 144)
+                loadStickerIntoImageView(activity, sf, ivS, 220)
                 cell.addView(ivS)
                 springTap(cell, 0.88f)
                 return cell
@@ -3055,7 +3086,7 @@ internal object NovaChatUi {
                             onAddStickerToPack = { pk -> launchAddStickerPhotoPicker(pk.id) },
                             onChanged = {
                                 stickerTabDirty = true
-                                prewarmStickerThumbsAsync(activity, 144)
+                                prewarmStickerThumbsAsync(activity, 220)
                                 if (activeTrayMode == "STICKER" && emojiTrayOpen) buildStickerTabOnce()
                             }
                         )
@@ -3484,7 +3515,7 @@ internal object NovaChatUi {
                             onImportZip = { launchImportStickerZipFlow() },
                             onChanged = {
                                 stickerTabDirty = true
-                                prewarmStickerThumbsAsync(activity, 144)
+                                prewarmStickerThumbsAsync(activity, 220)
                                 if (activeTrayMode == "STICKER" && emojiTrayOpen) buildStickerTabOnce()
                             }
                         )
@@ -3618,10 +3649,19 @@ internal object NovaChatUi {
             if (hasFocus) scrollChatToBottom(false)
         }
 
-        // 5. TOP-RIGHT 3-DOT TG-STYLE BIG FROSTED GLASS BLURRY OVERFLOW MENU
+        // 5. TOP-RIGHT 3-DOT TG-STYLE LOCALIZED FROSTED-GLASS OVERFLOW MENU (BLURS ONLY BEHIND MENU, REST SHARP!)
+        var activeMenuBlurSnap: Bitmap? = null
+        fun releaseMenuBlurSnap() {
+            val prev = activeMenuBlurSnap
+            activeMenuBlurSnap = null
+            if (prev != null && !prev.isRecycled) {
+                try { prev.recycle() } catch (_: Throwable) {}
+            }
+        }
+
         val menuBackdrop = FrameLayout(activity).apply {
             visibility = View.GONE
-            setBackgroundColor(Color.parseColor("#3304070E"))
+            setBackgroundColor(Color.parseColor("#1404070E"))
             isClickable = true; isFocusable = true
             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
         }
@@ -3637,30 +3677,20 @@ internal object NovaChatUi {
         rootFrame.addView(menuBackdrop)
 
         fun setChatBackdropBlur(enabled: Boolean) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val fx = if (enabled) {
-                    android.graphics.RenderEffect.createBlurEffect(18f, 18f, android.graphics.Shader.TileMode.CLAMP)
-                } else null
-                try {
-                    wallpaperView.setRenderEffect(fx)
-                    chatList.setRenderEffect(fx)
-                    headerDock.setRenderEffect(fx)
-                    floatingBottomWrap.setRenderEffect(fx)
-                } catch (_: Throwable) {}
-            }
+            if (!enabled) releaseMenuBlurSnap()
         }
 
         fun closeMenu() {
-            setChatBackdropBlur(false)
             menuCard.animate().cancel()
             menuBackdrop.visibility = View.GONE
             menuBackdrop.isClickable = false; menuBackdrop.isFocusable = false
+            releaseMenuBlurSnap()
         }
 
-        // 6. COMPACT ANCHORED LIQUID-GLASS MESSAGE ACTION BOX
+        // 6. COMPACT ANCHORED LIQUID-GLASS MESSAGE ACTION BOX (LOCALIZED BLUR STRICTLY BEHIND MENU & REACTION BAR!)
         val msgPopupBackdrop = FrameLayout(activity).apply {
             visibility = View.GONE
-            setBackgroundColor(Color.parseColor("#3B04060B"))
+            setBackgroundColor(Color.parseColor("#1804060B"))
             isClickable = true; isFocusable = true
             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
         }
@@ -3687,6 +3717,7 @@ internal object NovaChatUi {
             msgPopupBackdrop.visibility = View.GONE
             vipReactionBar.visibility = View.GONE
             msgPopupBackdrop.isClickable = false; msgPopupBackdrop.isFocusable = false
+            releaseMenuBlurSnap()
         }
         msgPopupBackdrop.setOnClickListener { closeMsgPopup() }
 
@@ -4155,9 +4186,32 @@ internal object NovaChatUi {
         btnMenu.setOnClickListener {
             if (menuBackdrop.visibility == View.VISIBLE) closeMenu()
             else {
-                setChatBackdropBlur(true)
+                releaseMenuBlurSnap()
+                val blurPair = captureLocalizedBlurBackdropSnapshot(rootFrame)
+                activeMenuBlurSnap = blurPair?.first
+                val mLp = menuCard.layoutParams as FrameLayout.LayoutParams
+                val mW = mLp.width.coerceAtLeast(dp(258))
+                menuCard.measure(
+                    View.MeasureSpec.makeMeasureSpec(mW, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+                )
+                val mH = menuCard.measuredHeight.coerceAtLeast(dp(240))
+                val mLeft = (rootFrame.width - mW - mLp.marginEnd).coerceAtLeast(dp(12))
+                val mTop = mLp.topMargin
+                menuCard.background = createLocalizedFrostedGlassDrawable(
+                    blurredSnap = blurPair?.first,
+                    snapScale = blurPair?.second ?: 0.15f,
+                    regionLeftPx = mLeft,
+                    regionTopPx = mTop,
+                    regionWidthPx = mW,
+                    regionHeightPx = mH,
+                    cornerRadiusPx = dp(22).toFloat(),
+                    tintColor = if (isLight) Color.parseColor("#C8FFFFFF") else Color.parseColor("#B8141C2E"),
+                    strokeColor = if (isLight) Color.parseColor("#2A0F172A") else Color.parseColor("#38FFFFFF"),
+                    strokeWidthPx = dp(1).toFloat()
+                )
                 menuBackdrop.visibility = View.VISIBLE; menuBackdrop.isClickable = true; menuBackdrop.isFocusable = true
-                menuCard.pivotX = dp(258).toFloat(); menuCard.pivotY = 0f
+                menuCard.pivotX = mW.toFloat(); menuCard.pivotY = 0f
                 menuCard.alpha = 0f; menuCard.scaleX = 0.88f; menuCard.scaleY = 0.88f
                 menuCard.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(170L).setInterpolator(DecelerateInterpolator(1.4f)).start()
             }
@@ -5268,6 +5322,29 @@ internal object NovaChatUi {
                 (relTop - estPopH - dp(8)).coerceIn(minPopTop, maxPopTop)
             }
 
+            releaseMenuBlurSnap()
+            val popupBlurPair = captureLocalizedBlurBackdropSnapshot(rootFrame)
+            activeMenuBlurSnap = popupBlurPair?.first
+            val popTint = if (isLight) Color.parseColor("#C8FFFFFF") else Color.parseColor("#B8131A2C")
+            val popStroke = if (isLight) Color.parseColor("#2A0F172A") else Color.parseColor("#38FFFFFF")
+
+            msgPopupCard.measure(
+                View.MeasureSpec.makeMeasureSpec(popW, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+            )
+            val measuredPopH = msgPopupCard.measuredHeight.coerceAtLeast(estPopH)
+            msgPopupCard.background = createLocalizedFrostedGlassDrawable(
+                blurredSnap = popupBlurPair?.first,
+                snapScale = popupBlurPair?.second ?: 0.15f,
+                regionLeftPx = targetX,
+                regionTopPx = targetY,
+                regionWidthPx = popW,
+                regionHeightPx = measuredPopH,
+                cornerRadiusPx = dp(20).toFloat(),
+                tintColor = popTint,
+                strokeColor = popStroke,
+                strokeWidthPx = dp(1).toFloat()
+            )
             msgPopupCard.layoutParams = FrameLayout.LayoutParams(popW, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply {
                 leftMargin = targetX; topMargin = targetY
             }
@@ -5276,6 +5353,18 @@ internal object NovaChatUi {
                 val estBarW = dp(20 + topVip.size * 45 + 38)
                 val barX = (targetX - dp(10)).coerceIn(dp(14), (rootW - estBarW - dp(14)).coerceAtLeast(dp(14)))
                 val barY = (targetY - dp(64)).coerceAtLeast(dp(64) + lastSysTop)
+                vipReactionBar.background = createLocalizedFrostedGlassDrawable(
+                    blurredSnap = popupBlurPair?.first,
+                    snapScale = popupBlurPair?.second ?: 0.15f,
+                    regionLeftPx = barX,
+                    regionTopPx = barY,
+                    regionWidthPx = estBarW,
+                    regionHeightPx = dp(54),
+                    cornerRadiusPx = dp(28).toFloat(),
+                    tintColor = popTint,
+                    strokeColor = popStroke,
+                    strokeWidthPx = dp(1).toFloat()
+                )
                 vipReactionBar.layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply {
                     leftMargin = barX; topMargin = barY
                 }
@@ -7103,7 +7192,39 @@ internal object NovaChatUi {
                     setPadding(dp(4), dp(2), dp(4), dp(2))
                     layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                 }
-                wireBubbleTapAndLongPress(stkWrap)
+                wireBubbleTapAndLongPress(stkWrap) {
+                    openTelegramStickerPackSheet(
+                        activity = activity,
+                        friendUid = friend.uid,
+                        msg = m,
+                        lightMode = isLight,
+                        onSendStickerFile = { sf, knownH, knownU ->
+                            val rRef = activeReplyTarget
+                            val rQ = activeReplyCustomQuote
+                            if (rRef != null || rQ != null) setReplyTarget(null, openKeyboard = false)
+                            uploadAndSendStickerFileToFriend(
+                                activity = activity,
+                                friend = friend,
+                                stickerFile = sf,
+                                replyToId = rRef?.id.orEmpty(),
+                                replyToSender = rRef?.let { resolveReplySenderLabel(it) }.orEmpty(),
+                                replyToPreview = rQ ?: rRef?.let { resolveReplyPreviewLine(it) }.orEmpty(),
+                                replyIsQuote = rQ != null,
+                                knownHash = knownH,
+                                knownCloudUrl = knownU,
+                                skipOpenChatNotify = true,
+                                onInstantMsgCreated = { sentMsg -> appendSentMsgHook?.invoke(sentMsg) }
+                            )
+                            rootFrame.post { playChatSoundFx(activity, isSend = true) }
+                        },
+                        onPacksMutated = {
+                            stickerTabDirty = true
+                            stickerTabBuilt = false
+                            prewarmStickerThumbsAsync(activity, 220)
+                            if (activeTrayMode == "STICKER" && emojiTrayOpen) populateEmojiTrayCb?.invoke()
+                        }
+                    )
+                }
                 addForwardedBadgeIfAny(stkWrap, onBlueBg = false)
                 addQuotedReplyStripIfAny(stkWrap, onBlueBg = false)
 
@@ -11726,11 +11847,20 @@ internal object NovaChatUi {
         closeChatAction = { closeChatSmoothly() }
         btnBack.setOnClickListener { closeChatSmoothly() }
 
+        var stickerTrayRebuildTask: Runnable? = null
         val stickerPackWatcher: () -> Unit = {
             stickerTabDirty = true
+            stickerTabBuilt = false
             if (dlg.isShowing && !isClosingChat) {
-                prewarmStickerThumbsAsync(activity, 144)
-                if (activeTrayMode == "STICKER" && emojiTrayOpen) populateEmojiTray()
+                stickerTrayRebuildTask?.let { mainHandler.removeCallbacks(it) }
+                val r = Runnable {
+                    if (dlg.isShowing && !isClosingChat) {
+                        prewarmStickerThumbsAsync(activity, 220)
+                        if (activeTrayMode == "STICKER" && emojiTrayOpen) populateEmojiTray()
+                    }
+                }
+                stickerTrayRebuildTask = r
+                mainHandler.postDelayed(r, 110L)
             }
         }
         addStickerPackChangeListener(stickerPackWatcher)

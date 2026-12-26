@@ -1472,6 +1472,7 @@ internal object NovaChatUi {
         composerDock.addView(aiMentionSuggestPill)
 
         // On-Demand Smart Markdown Pill (slides up cleanly ONLY when Markdown syntax is typed — default OFF!)
+        var updateMsgListBottomPaddingCb: (() -> Unit)? = null
         var markdownEnabledForDraft = false
         val markdownTogglePill = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1731,7 +1732,7 @@ internal object NovaChatUi {
                     markdownTogglePill.visibility = View.VISIBLE
                     markdownTogglePill.alpha = 1f
                     markdownTogglePill.translationY = 0f
-                    updateMsgListBottomPadding()
+                    updateMsgListBottomPaddingCb?.invoke()
                 }
                 etMsg.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                 mode?.finish()
@@ -1990,6 +1991,7 @@ internal object NovaChatUi {
                 }
             }
         }
+        updateMsgListBottomPaddingCb = { updateMsgListBottomPadding() }
         floatingBottomWrap.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
             if ((bottom - top) != (oldBottom - oldTop)) {
                 updateMsgListBottomPadding()
@@ -2884,6 +2886,7 @@ internal object NovaChatUi {
         var trayPackGearBtn: View? = null
         var refreshEmojiListCb: (() -> Unit)? = null
         var populateEmojiTrayCb: (() -> Unit)? = null
+        var setEmojiTrayVisibleCb: ((Boolean, Boolean) -> Unit)? = null
 
         fun launchAddStickerPhotoPicker(targetPackId: String = "") {
             val trigger = mediaPickerLauncherHook
@@ -4065,7 +4068,7 @@ internal object NovaChatUi {
                             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                                 val dy = ev.rawY - hdDownY
                                 if (dy > dp(42) || (ev.actionMasked == MotionEvent.ACTION_UP && kotlin.math.abs(dy) < dp(8))) {
-                                    setEmojiTrayVisible(false, instant = false)
+                                    setEmojiTrayVisibleCb?.invoke(false, false)
                                 } else {
                                     floatingBottomWrap.animate().translationY(0f).setDuration(140L).setInterpolator(DecelerateInterpolator()).start()
                                 }
@@ -4353,6 +4356,7 @@ internal object NovaChatUi {
             }
         }
 
+        setEmojiTrayVisibleCb = { show, inst -> setEmojiTrayVisible(show, inst) }
         btnEmojiToggle.setOnClickListener {
             if (emojiTrayOpen) {
                 setEmojiTrayVisible(false, instant = true)
@@ -13755,14 +13759,12 @@ internal object NovaChatUi {
 
         fun closeChatSmoothly() {
             if (isClosingChat) return
-            if (chatLockShield.visibility != View.VISIBLE) {
-                if (msgPopupBackdrop.visibility == View.VISIBLE) { closeMsgPopup(); return }
-                if (menuBackdrop.visibility == View.VISIBLE) { closeMenu(); return }
-                if (activeEditTarget != null) { cancelInlineEditMessage(restoreDraft = true); return }
-                if (chatSearchActive) { exitChatSearchMode(); return }
-                if (multiSelectActive) { exitMultiSelectMode(); return }
-                if (emojiTrayOpen) { setEmojiTrayVisible(false, instant = false); return }
-            }
+            if (msgPopupBackdrop.visibility == View.VISIBLE) { closeMsgPopup(); return }
+            if (menuBackdrop.visibility == View.VISIBLE) { closeMenu(); return }
+            if (activeEditTarget != null) { cancelInlineEditMessage(restoreDraft = true); return }
+            if (chatSearchActive) { exitChatSearchMode(); return }
+            if (multiSelectActive) { exitMultiSelectMode(); return }
+            if (emojiTrayOpen) { setEmojiTrayVisible(false, instant = false); return }
             isClosingChat = true
             // Stop all live UI callbacks BEFORE sliding so ZERO redraws or keyboard relayouts stutter the exit!
             activeChatRefreshListeners.remove(chatListener)

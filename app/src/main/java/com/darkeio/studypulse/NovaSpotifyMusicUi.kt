@@ -7666,29 +7666,134 @@ class NovaSpotifyMusicUi(
         }
         profileTasteContent.addView(premCard)
 
-        // 3. ONLY MUSIC MODE (Clean Compact Toggle Row)
-        val omActiveNow = isOnlyMusicMode()
-        val onlyMusicCard = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = GradientDrawable().apply {
+        // 3. DEDICATED "MUSIC PERFORMANCE & PLAYBACK" CARD (All playback/FPS/crossfade controls cleanly grouped!)
+        profileTasteContent.addView(TextView(activity).apply {
+            text = "MUSIC PERFORMANCE & PLAYBACK"
+            setTextColor(Color.parseColor("#7DD3FC")); textSize = 10.5f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.12f
+            setPadding(dp(4), dp(16), 0, dp(8))
+        })
+
+        val perfCard = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#161B29"), SP_CARD)
+            ).apply {
                 cornerRadius = dp(18).toFloat()
-                setColor(SP_CARD)
-                setStroke(dp(1), Color.parseColor(if (omActiveNow) "#441ED760" else "#18FFFFFF"))
+                setStroke(dp(1), Color.parseColor("#3838BDF8"))
             }
-            setPadding(dp(16), dp(14), dp(14), dp(14))
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) }
+            setPadding(dp(14), dp(4), dp(14), dp(4))
+        }
+
+        fun addPerfDivider() {
+            perfCard.addView(View(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1))
+                setBackgroundColor(Color.parseColor("#14FFFFFF"))
+            })
+        }
+
+        // Perf Row 1: Crossfade (Next Song Fade-In/Out) + 30s Pre-Load
+        val cfSecNow = NovaMusicEngine.getCrossfadeSeconds(activity)
+        val cfSub = if (cfSecNow > 0) {
+            "${cfSecNow}s fade-in/out  •  Next song pre-loads 30s before end"
+        } else {
+            "Off  •  Next song still pre-loads 30s early for 0ms gapless"
+        }
+        val cfRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(2), dp(13), dp(2), dp(13))
+            setOnClickListener {
+                val opts = listOf(
+                    "0" to "Off — 0ms Gapless (No Fade)",
+                    "2" to "2s — Crisp Fade",
+                    "4" to "4s — Balanced Smooth",
+                    "5" to "5s — Studio Smooth (Recommended)",
+                    "6" to "6s — Deep Blend",
+                    "8" to "8s — Long DJ Mix",
+                    "10" to "10s — Club Seamless",
+                    "12" to "12s — Max Crossfade"
+                )
+                openSmokedSelectorSheet("Crossfade (Next Song)", opts, cfSecNow.toString()) { chosen ->
+                    val sec = chosen.toIntOrNull()?.coerceIn(0, 12) ?: 5
+                    NovaMusicEngine.setCrossfadeSeconds(activity, sec)
+                    renderProfileTastePage()
+                    NovaMotionEngine.showGlassToast(
+                        activity = activity,
+                        message = if (sec > 0) "Crossfade: ${sec}s Fade • Pre-loads 30s early" else "Crossfade OFF • 0ms Gapless Active",
+                        accentColor = SP_GREEN,
+                        bottomClearanceDp = if (::miniBar.isInitialized && miniBar.visibility == View.VISIBLE) 176 else 112
+                    )
+                }
+            }
+        }
+        applySmoothSpring(cfRow, 0.97f)
+        val cfCol = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(10) }
+        }
+        cfCol.addView(TextView(activity).apply { text = "Crossfade (Next Song)"; setTextColor(Color.WHITE); textSize = 14.2f; setTypeface(null, Typeface.BOLD) })
+        cfCol.addView(TextView(activity).apply { text = cfSub; setTextColor(SP_SUB); textSize = 11f; setPadding(0, dp(2), 0, 0) })
+        val cfPill = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat(); setColor(SP_CARD_2)
+                setStroke(dp(1), Color.parseColor(if (cfSecNow > 0) "#441ED760" else "#20FFFFFF"))
+            }
+            setPadding(dp(11), dp(7), dp(9), dp(7))
+            addView(TextView(activity).apply {
+                text = NovaMusicEngine.formatCrossfadeLabel(cfSecNow)
+                setTextColor(if (cfSecNow > 0) SP_GREEN else Color.WHITE); textSize = 12f; setTypeface(null, Typeface.BOLD)
+            })
+            addView(ImageView(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(14), dp(14)).apply { marginStart = dp(5) }
+                setImageDrawable(glyph("chevron_down", if (cfSecNow > 0) SP_GREEN else SP_SUB))
+            })
+        }
+        cfRow.addView(cfCol); cfRow.addView(cfPill)
+        perfCard.addView(cfRow)
+        addPerfDivider()
+
+        // Perf Row 2: Graphics & Refresh Rate (FPS)
+        val gfxRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(2), dp(13), dp(2), dp(13))
+            setOnClickListener {
+                NovaMotionEngine.openGraphicsAndFpsStudioDialog(activity) { renderProfileTastePage() }
+            }
+        }
+        applySmoothSpring(gfxRow, 0.97f)
+        val gfxCol = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(10) }
+        }
+        gfxCol.addView(TextView(activity).apply { text = "Graphics & Refresh Rate (FPS)"; setTextColor(Color.WHITE); textSize = 14.2f; setTypeface(null, Typeface.BOLD) })
+        gfxCol.addView(TextView(activity).apply {
+            text = "Active: ${NovaMotionEngine.getActiveSummaryBadge(activity)}  •  Tap to tune"
+            setTextColor(Color.parseColor("#7DD3FC")); textSize = 11f; setPadding(0, dp(2), 0, 0)
+        })
+        val gfxPill = TextView(activity).apply {
+            text = "Tune"; setTextColor(Color.parseColor("#0B0C10")); textSize = 11.4f; setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(Color.parseColor("#38BDF8")) }
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+        }
+        gfxRow.addView(gfxCol); gfxRow.addView(gfxPill)
+        perfCard.addView(gfxRow)
+        addPerfDivider()
+
+        // Perf Row 3: Only Music Mode
+        val omActiveNow = isOnlyMusicMode()
+        val omRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(2), dp(12), dp(0), dp(12))
         }
         val omCol = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(10) }
         }
-        omCol.addView(TextView(activity).apply {
-            text = "Only Music Mode"; setTextColor(Color.WHITE); textSize = 14.8f; setTypeface(null, Typeface.BOLD)
-        })
+        omCol.addView(TextView(activity).apply { text = "Only Music Mode"; setTextColor(Color.WHITE); textSize = 14.2f; setTypeface(null, Typeface.BOLD) })
         omCol.addView(TextView(activity).apply {
             text = if (omActiveNow) "Active • Only NovaMusic & Room Invites run" else "Launch straight into NovaMusic with zero extra load"
-            setTextColor(if (omActiveNow) SP_GREEN else SP_SUB); textSize = 11.2f; setPadding(0, dp(3), 0, 0)
+            setTextColor(if (omActiveNow) SP_GREEN else SP_SUB); textSize = 11f; setPadding(0, dp(2), 0, 0)
         })
         val swOnlyMusic = SwitchCompat(activity).apply {
             isChecked = omActiveNow
@@ -7698,47 +7803,80 @@ class NovaSpotifyMusicUi(
                 renderProfileTastePage()
             }
         }
-        onlyMusicCard.addView(omCol); onlyMusicCard.addView(swOnlyMusic)
-        profileTasteContent.addView(onlyMusicCard)
+        omRow.addView(omCol); omRow.addView(swOnlyMusic)
+        perfCard.addView(omRow)
+        addPerfDivider()
 
-        // 3b. OWNER PLAYLIST AUTO-PLAY TOGGLE (User decides whether Owner Playlist songs auto-play!)
+        // Perf Row 4: Auto-Play Owner Playlist
         val ownerAutoOn = NovaSpotifyTasteEngine.isOwnerPlaylistAutoPlayEnabled(activity)
-        val ownerAutoCard = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = GradientDrawable().apply {
-                cornerRadius = dp(18).toFloat()
-                setColor(SP_CARD)
-                setStroke(dp(1), Color.parseColor(if (ownerAutoOn) "#44FACC15" else "#18FFFFFF"))
-            }
-            setPadding(dp(16), dp(14), dp(14), dp(14))
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) }
+        val oaRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(2), dp(12), dp(0), dp(12))
         }
         val oaCol = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(10) }
         }
+        oaCol.addView(TextView(activity).apply { text = "Auto-Play Owner Playlist"; setTextColor(Color.WHITE); textSize = 14.2f; setTypeface(null, Typeface.BOLD) })
         oaCol.addView(TextView(activity).apply {
-            text = "Auto-Play Owner Playlist"; setTextColor(Color.WHITE); textSize = 14.8f; setTypeface(null, Typeface.BOLD)
-        })
-        oaCol.addView(TextView(activity).apply {
-            text = if (ownerAutoOn) "ON • Owner Playlist songs auto-play continuously" else "OFF • Only plays the song you tap (no auto Owner Playlist)"
-            setTextColor(if (ownerAutoOn) Color.parseColor("#FEF08A") else SP_SUB); textSize = 11.2f; setPadding(0, dp(3), 0, 0)
+            text = if (ownerAutoOn) "ON • Owner Playlist songs auto-play continuously" else "OFF • Plays only what you tap (no auto Owner loop)"
+            setTextColor(if (ownerAutoOn) Color.parseColor("#FEF08A") else SP_SUB); textSize = 11f; setPadding(0, dp(2), 0, 0)
         })
         val swOwnerAuto = SwitchCompat(activity).apply {
             isChecked = ownerAutoOn
             setOnCheckedChangeListener { _, checked ->
                 NovaSpotifyTasteEngine.setOwnerPlaylistAutoPlayEnabled(activity, checked)
                 renderProfileTastePage()
-                Toast.makeText(
-                    activity,
-                    if (checked) "Auto-Play Owner Playlist ON" else "Auto-Play Owner Playlist OFF",
-                    Toast.LENGTH_SHORT
-                ).show()
+                Toast.makeText(activity, if (checked) "Auto-Play Owner Playlist ON" else "Auto-Play Owner Playlist OFF", Toast.LENGTH_SHORT).show()
             }
         }
-        ownerAutoCard.addView(oaCol); ownerAutoCard.addView(swOwnerAuto)
-        profileTasteContent.addView(ownerAutoCard)
+        oaRow.addView(oaCol); oaRow.addView(swOwnerAuto)
+        perfCard.addView(oaRow)
+        profileTasteContent.addView(perfCard)
+
+        // 3b. BACKUP & RESTORE STUDIO CARD (Google Drive appDataFolder + Local Encrypted Vault!)
+        val backupEnabledNow = NovaCloudHub.isHybridBackupEnabled(activity)
+        val backupStatusTxt = NovaCloudHub.getHybridBackupStatusSummary(activity)
+        val backupCard = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#1D1ED760"), Color.parseColor("#151B28"))
+            ).apply {
+                cornerRadius = dp(18).toFloat()
+                setStroke(dp(1), Color.parseColor(if (backupEnabledNow) "#551ED760" else "#28FFFFFF"))
+            }
+            setPadding(dp(16), dp(14), dp(14), dp(14))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) }
+            setOnClickListener {
+                NovaCloudHub.openBackupStudioDialog(activity) {
+                    renderProfileTastePage()
+                    refreshHomeShelvesIfNeeded(force = true)
+                }
+            }
+        }
+        applySmoothSpring(backupCard, 0.96f)
+        val bkCol = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(10) }
+        }
+        bkCol.addView(TextView(activity).apply {
+            text = "Backup & Restore (Drive + Vault)"
+            setTextColor(Color.WHITE); textSize = 14.6f; setTypeface(null, Typeface.BOLD)
+        })
+        bkCol.addView(TextView(activity).apply {
+            text = backupStatusTxt
+            setTextColor(if (backupEnabledNow) SP_GREEN else SP_SUB); textSize = 11.1f; setPadding(0, dp(3), 0, 0)
+        })
+        val bkPill = TextView(activity).apply {
+            text = if (backupEnabledNow) "Manage" else "Set Up"
+            setTextColor(Color.parseColor("#0B0C10")); textSize = 11.4f; setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply { cornerRadius = dp(13).toFloat(); setColor(SP_GREEN) }
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+        }
+        backupCard.addView(bkCol); backupCard.addView(bkPill)
+        profileTasteContent.addView(backupCard)
 
         // 3c. REAL-LIFE MOON AVATAR (9 PM - 5 AM Replaces Header PFP with Live Real-Time Lunar Phase!)
         val nightFeatOn = isNightHeaderFeatureEnabled()
@@ -7823,46 +7961,7 @@ class NovaSpotifyMusicUi(
         }
         profileTasteContent.addView(nightCard)
 
-        // 3d. GRAPHICS & REFRESH RATE (FPS) ENGINE SHORTCUT CARD
-        val gfxMusicCard = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(Color.parseColor("#1D1ED760"), SP_CARD)
-            ).apply {
-                cornerRadius = dp(18).toFloat()
-                setStroke(dp(1), Color.parseColor("#4D38BDF8"))
-            }
-            setPadding(dp(16), dp(14), dp(14), dp(14))
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) }
-            setOnClickListener {
-                NovaMotionEngine.openGraphicsAndFpsStudioDialog(activity) {
-                    renderProfileTastePage()
-                }
-            }
-        }
-        applySmoothSpring(gfxMusicCard, 0.96f)
-        val gfxCol = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(10) }
-        }
-        gfxCol.addView(TextView(activity).apply {
-            text = "Graphics & Refresh Rate (FPS)"
-            setTextColor(Color.WHITE); textSize = 14.6f; setTypeface(null, Typeface.BOLD)
-        })
-        gfxCol.addView(TextView(activity).apply {
-            text = "Active: ${NovaMotionEngine.getActiveSummaryBadge(activity)}  •  Tap to tune & relaunch"
-            setTextColor(Color.parseColor("#7DD3FC")); textSize = 11.2f; setPadding(0, dp(3), 0, 0)
-        })
-        val gfxPill = TextView(activity).apply {
-            text = "Tune"
-            setTextColor(Color.parseColor("#0B0C10")); textSize = 11.4f; setTypeface(null, Typeface.BOLD)
-            background = GradientDrawable().apply { cornerRadius = dp(13).toFloat(); setColor(Color.parseColor("#38BDF8")) }
-            setPadding(dp(12), dp(6), dp(12), dp(6))
-        }
-        gfxMusicCard.addView(gfxCol); gfxMusicCard.addView(gfxPill)
-        profileTasteContent.addView(gfxMusicCard)
+
 
         // 4. PREFERENCES LIST CARD — Clean [ Title   [ Selector Pill v ] ] Architecture!
         profileTasteContent.addView(TextView(activity).apply {
@@ -8026,10 +8125,10 @@ class NovaSpotifyMusicUi(
             }
         }
 
-        // Row 6: Min Plays for Suggested Songs (Home + Radio Autoplay)
+        // Row 6: Min Plays for Suggested Songs (Strict Hard Lock across Home & Autoplay!)
         val minPlaysNow = NovaMusicEngine.getMinSuggestPlays(activity)
         val minPlaysSub = if (minPlaysNow > 0L) {
-            "Suggesting songs with ${NovaMusicEngine.formatPlayCountShort(minPlaysNow)}+ first"
+            "Strict lock • Only songs with ${NovaMusicEngine.formatPlayCountShort(minPlaysNow)}+"
         } else {
             "Suggest songs with any play count"
         }
@@ -8038,7 +8137,7 @@ class NovaSpotifyMusicUi(
             subtitle = minPlaysSub,
             selectedLabel = NovaMusicEngine.formatSuggestThresholdLabel(minPlaysNow),
             accentValue = minPlaysNow > 0L,
-            isLast = false
+            isLast = true
         ) {
             val opts = listOf(
                 "0" to "Any Plays (Default)",
@@ -8083,103 +8182,6 @@ class NovaSpotifyMusicUi(
                     renderProfileTastePage()
                     Toast.makeText(activity, "Min Plays: ${NovaMusicEngine.formatSuggestThresholdLabel(valLong)}", Toast.LENGTH_SHORT).show()
                 }
-            }
-        }
-
-        // Row 7: Min Likes for Suggested Songs (Home + Radio Autoplay)
-        val minLikesNow = NovaMusicEngine.getMinSuggestLikes(activity)
-        val minLikesSub = if (minLikesNow > 0L) {
-            "Prioritizing songs with ${NovaMusicEngine.formatLikeCountShort(minLikesNow)}+"
-        } else {
-            "Suggest songs with any like count"
-        }
-        addSettingSelectorRow(
-            title = "Suggest Min Likes",
-            subtitle = minLikesSub,
-            selectedLabel = NovaMusicEngine.formatSuggestThresholdLabel(minLikesNow),
-            accentValue = minLikesNow > 0L,
-            isLast = false
-        ) {
-            val opts = listOf(
-                "0" to "Any Likes (Default)",
-                "1" to "1+ Likes (Liked Songs)",
-                "5" to "5+ Likes",
-                "10" to "10+ Likes",
-                "50" to "50+ Likes",
-                "100" to "100+ Likes",
-                "1000" to "1K+ Likes",
-                "10000" to "10K+ Likes",
-                "CUSTOM" to "Custom Like Count..."
-            )
-            openSmokedSelectorSheet("Min Likes for Suggestions", opts, minLikesNow.toString()) { chosen ->
-                if (chosen == "CUSTOM") {
-                    val et = EditText(activity).apply {
-                        hint = "e.g. 5, 50, 1K (0 = Any)"
-                        setSingleLine(true)
-                        if (minLikesNow > 0L) setText(NovaMusicEngine.formatCompactMetric(minLikesNow))
-                    }
-                    AlertDialog.Builder(activity)
-                        .setTitle("Custom Min Likes")
-                        .setView(et)
-                        .setPositiveButton("Apply") { _, _ ->
-                            val parsed = NovaMusicEngine.parseHumanMetricInput(et.text.toString())
-                            if (parsed == null) {
-                                Toast.makeText(activity, "Enter a valid number like 10 or 1K", Toast.LENGTH_SHORT).show()
-                            } else {
-                                NovaMusicEngine.setMinSuggestLikes(activity, parsed)
-                                NovaMusicEngine.clearSearchCacheForQualityChange()
-                                loadFreshHomeFeed(reset = true, bypassCache = true)
-                                renderProfileTastePage()
-                                Toast.makeText(activity, "Min Likes: ${NovaMusicEngine.formatSuggestThresholdLabel(parsed)}", Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                        .setNegativeButton("Cancel", null)
-                        .show()
-                } else {
-                    val valLong = chosen.toLongOrNull() ?: 0L
-                    NovaMusicEngine.setMinSuggestLikes(activity, valLong)
-                    NovaMusicEngine.clearSearchCacheForQualityChange()
-                    loadFreshHomeFeed(reset = true, bypassCache = true)
-                    renderProfileTastePage()
-                    Toast.makeText(activity, "Min Likes: ${NovaMusicEngine.formatSuggestThresholdLabel(valLong)}", Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
-
-        // Row 8: Crossfade (Next Song Fade-In/Out) + 30s Pre-Load
-        val cfSecNow = NovaMusicEngine.getCrossfadeSeconds(activity)
-        val cfSub = if (cfSecNow > 0) {
-            "${cfSecNow}s fade-in/out  •  Next song pre-loads 30s before end"
-        } else {
-            "Off  •  Next song still pre-loads 30s early for 0ms gapless"
-        }
-        addSettingSelectorRow(
-            title = "Crossfade (Next Song)",
-            subtitle = cfSub,
-            selectedLabel = NovaMusicEngine.formatCrossfadeLabel(cfSecNow),
-            accentValue = cfSecNow > 0,
-            isLast = true
-        ) {
-            val opts = listOf(
-                "0" to "Off — 0ms Gapless (No Fade)",
-                "2" to "2s — Crisp Fade",
-                "4" to "4s — Balanced Smooth",
-                "5" to "5s — Studio Smooth (Recommended)",
-                "6" to "6s — Deep Blend",
-                "8" to "8s — Long DJ Mix",
-                "10" to "10s — Club Seamless",
-                "12" to "12s — Max Crossfade"
-            )
-            openSmokedSelectorSheet("Crossfade (Next Song)", opts, cfSecNow.toString()) { chosen ->
-                val sec = chosen.toIntOrNull()?.coerceIn(0, 12) ?: 5
-                NovaMusicEngine.setCrossfadeSeconds(activity, sec)
-                renderProfileTastePage()
-                NovaMotionEngine.showGlassToast(
-                    activity = activity,
-                    message = if (sec > 0) "Crossfade: ${sec}s Fade • Pre-loads 30s early" else "Crossfade OFF • 0ms Gapless Active",
-                    accentColor = SP_GREEN,
-                    bottomClearanceDp = if (::miniBar.isInitialized && miniBar.visibility == View.VISIBLE) 176 else 112
-                )
             }
         }
 
@@ -11011,13 +11013,7 @@ class NovaSpotifyMusicUi(
         val liked = prefs.isTrackLiked(track.id)
         ivNpHeart.setImageDrawable(glyph(if (liked) "heart" else "heart_outline", if (liked) SP_GREEN else Color.WHITE))
         fun applyNpStatsUi(meta: NovaTrackRichMeta?, likeCnt: Long) {
-            if (likeCnt > 0L) {
-                tvNpHeartCount.text = NovaMusicEngine.formatCompactMetric(likeCnt)
-                tvNpHeartCount.setTextColor(if (prefs.isTrackLiked(track.id)) SP_GREEN else SP_SUB)
-                tvNpHeartCount.visibility = View.VISIBLE
-            } else {
-                tvNpHeartCount.visibility = View.GONE
-            }
+            tvNpHeartCount.visibility = View.GONE
             val pCnt = meta?.playCount ?: 0L
             if (pCnt > 0L) {
                 tvNpStatsLine.text = "\u25B6 ${NovaMusicEngine.formatPlayCountShort(pCnt)}"
@@ -11033,13 +11029,7 @@ class NovaSpotifyMusicUi(
                 if (NovaMusicEngine.currentTrack?.id == reqTrackId && !activity.isFinishing && !activity.isDestroyed) {
                     applyNpStatsUi(freshMeta, freshLikes)
                     if (::tvMiniHeartCount.isInitialized) {
-                        if (freshLikes > 0L) {
-                            tvMiniHeartCount.text = NovaMusicEngine.formatCompactMetric(freshLikes)
-                            tvMiniHeartCount.setTextColor(if (prefs.isTrackLiked(reqTrackId)) SP_GREEN else SP_SUB)
-                            tvMiniHeartCount.visibility = View.VISIBLE
-                        } else {
-                            tvMiniHeartCount.visibility = View.GONE
-                        }
+                        tvMiniHeartCount.visibility = View.GONE
                     }
                 }
             }
@@ -11505,14 +11495,7 @@ class NovaSpotifyMusicUi(
         tvMiniArtist.text = if (loading) "Loading stream..." else track.artist
         val liked = prefs.isTrackLiked(track.id)
         btnMiniHeart.setImageDrawable(glyph(if (liked) "heart" else "heart_outline", if (liked) SP_GREEN else SP_SUB))
-        val miniLikes = NovaMusicEngine.getTrackEffectiveLikeCount(activity, track.id)
-        if (miniLikes > 0L) {
-            tvMiniHeartCount.text = NovaMusicEngine.formatCompactMetric(miniLikes)
-            tvMiniHeartCount.setTextColor(if (liked) SP_GREEN else SP_SUB)
-            tvMiniHeartCount.visibility = View.VISIBLE
-        } else {
-            tvMiniHeartCount.visibility = View.GONE
-        }
+        tvMiniHeartCount.visibility = View.GONE
         val miniPlays = NovaMusicEngine.getTrackRichMeta(track.id)?.playCount ?: 0L
         if (!loading && miniPlays > 0L) {
             tvMiniArtist.text = "${track.artist}  •  \u25B6 ${NovaMusicEngine.formatCompactMetric(miniPlays)}"

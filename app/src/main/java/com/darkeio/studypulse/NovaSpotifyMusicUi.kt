@@ -194,26 +194,42 @@ class NovaSpotifyMusicUi(
     private var searchHeaderFrostedGlass: NovaChatEngine.LiveFrostedGlassDrawable? = null
     private var libHeaderFrostedGlass: NovaChatEngine.LiveFrostedGlassDrawable? = null
 
-    // Real-Life Astronomical Moon Avatar (9:00 PM - 5:00 AM + Settings Toggle & Preview)
-    // Replaces ONLY the circular header PFP with a photorealistic real-time lunar phase globe!
+    // Real-Life Astronomical Moon Avatar (9:00 PM - 5:00 AM + Session-Only Preview)
+    // Replaces ONLY the circular header PFP with a photorealistic real-time lunar phase globe at night!
     private var nightHeaderClockRunnable: Runnable? = null
     private var cachedMoonAvatarBmp: Bitmap? = null
     private var cachedMoonAvatarPhaseKey: Int = -1
+    private var moonAvatarPreviewActive: Boolean = false
+    private var legacyMoonPreviewCleaned: Boolean = false
 
     private fun isNightHeaderFeatureEnabled(): Boolean =
         musicFeedCachePrefs().getBoolean("night_header_enabled_v1", true)
 
     private fun setNightHeaderFeatureEnabled(enabled: Boolean) {
-        musicFeedCachePrefs().edit().putBoolean("night_header_enabled_v1", enabled).apply()
-        if (!enabled) setNightHeaderPreviewEnabled(false)
+        musicFeedCachePrefs().edit()
+            .putBoolean("night_header_enabled_v1", enabled)
+            .remove("night_header_preview_v1")
+            .apply()
+        if (!enabled) moonAvatarPreviewActive = false
         syncNightHeaderThemeNow()
     }
 
-    private fun isNightHeaderPreviewEnabled(): Boolean =
-        musicFeedCachePrefs().getBoolean("night_header_preview_v1", false)
+    private fun isNightHeaderPreviewEnabled(): Boolean {
+        // Wipe any old persisted preview flag so the Moon NEVER gets stuck ON during daytime!
+        if (!legacyMoonPreviewCleaned) {
+            legacyMoonPreviewCleaned = true
+            try {
+                if (musicFeedCachePrefs().contains("night_header_preview_v1")) {
+                    musicFeedCachePrefs().edit().remove("night_header_preview_v1").apply()
+                }
+            } catch (_: Throwable) {}
+        }
+        return moonAvatarPreviewActive
+    }
 
     private fun setNightHeaderPreviewEnabled(enabled: Boolean) {
-        musicFeedCachePrefs().edit().putBoolean("night_header_preview_v1", enabled).apply()
+        moonAvatarPreviewActive = enabled
+        try { musicFeedCachePrefs().edit().remove("night_header_preview_v1").apply() } catch (_: Throwable) {}
         syncNightHeaderThemeNow()
     }
 
@@ -921,6 +937,12 @@ class NovaSpotifyMusicUi(
     private lateinit var homeAlbumsSection: LinearLayout
     private lateinit var homeAlbumsRow: LinearLayout
     private var homeAlbumsLoaded = false
+    private lateinit var homeChartsSection: LinearLayout
+    private lateinit var homeChartsRow: LinearLayout
+    private lateinit var homeEditorialSection: LinearLayout
+    private lateinit var homeEditorialRow: LinearLayout
+    private var lastChartsSig = ""
+    private var lastEditorialSig = ""
     private lateinit var jumpBackRow: LinearLayout
     private lateinit var jumpBackSection: LinearLayout
     private lateinit var replayMixSection: LinearLayout
@@ -967,14 +989,17 @@ class NovaSpotifyMusicUi(
     private lateinit var searchResultsList: LinearLayout
     private lateinit var searchLoadingBox: LinearLayout
     private lateinit var searchTypeBar: LinearLayout
+    private lateinit var btnSearchTabAll: TextView
     private lateinit var btnSearchTabSongs: TextView
     private lateinit var btnSearchTabPlaylists: TextView
     private lateinit var btnSearchTabAlbums: TextView
+    private lateinit var btnSearchTabArtists: TextView
     private lateinit var tvSearchHeading: TextView
     private lateinit var tvSearchLoader: TextView
-    private var searchTabMode = 0 // 0=Songs, 1=Playlists, 2=Albums
+    private var searchTabMode = 0 // 0=All, 1=Songs, 2=Playlists, 3=Albums, 4=Artists
     private var searchPlaylists = mutableListOf<NovaOnlinePlaylist>()
     private var searchAlbums = mutableListOf<NovaAlbum>()
+    private var searchArtists = mutableListOf<NovaArtistSummary>()
 
     // Library (Card-First Hub + Inside View) + Owner + Profile Views
     private lateinit var libListContainer: LinearLayout
@@ -1613,6 +1638,7 @@ class NovaSpotifyMusicUi(
         searchTracks.clear()
         searchPlaylists.clear()
         searchAlbums.clear()
+        searchArtists.clear()
         activeSearchQuery = ""
         libActiveCardKey = null
         lastOwnerSig = ""
@@ -1693,6 +1719,7 @@ class NovaSpotifyMusicUi(
 
     fun hide() {
         stopAndHidePeekPreview()
+        moonAvatarPreviewActive = false
         stopNightHeaderClockWatcher()
         tasteThrottleRunnable?.let { mainHandler.removeCallbacks(it) }
         tasteThrottleRunnable = null
@@ -2263,6 +2290,64 @@ class NovaSpotifyMusicUi(
         })
         homeContent.addView(homeAlbumsSection)
 
+        // Official JioSaavn Top Charts Shelf (India Top 50, Weekly Top, Viral — 0 extra API calls!)
+        homeChartsSection = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(20)
+            }
+        }
+        val chHead = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        chHead.addView(TextView(activity).apply {
+            text = "Top Charts"
+            setTextColor(Color.WHITE); textSize = 18.5f; setTypeface(null, Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        chHead.addView(TextView(activity).apply {
+            text = "TOP 50"
+            setTextColor(Color.parseColor("#FACC15")); textSize = 9.5f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.10f
+            background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(Color.parseColor("#24FACC15")) }
+            setPadding(dp(8), dp(3), dp(8), dp(3))
+        })
+        homeChartsSection.addView(chHead)
+        homeChartsRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+        homeChartsSection.addView(HorizontalScrollView(activity).apply {
+            isHorizontalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) }
+            addView(homeChartsRow)
+        })
+        homeContent.addView(homeChartsSection)
+
+        // Official JioSaavn Editorial Playlists Shelf (Curated Mood/Hindi/Punjabi/Workout Playlists!)
+        homeEditorialSection = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(20)
+            }
+        }
+        val edHead = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        edHead.addView(TextView(activity).apply {
+            text = "Curated Playlists"
+            setTextColor(Color.WHITE); textSize = 18.5f; setTypeface(null, Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        edHead.addView(TextView(activity).apply {
+            text = "PLAYLISTS"
+            setTextColor(Color.parseColor("#C4B5FD")); textSize = 9.5f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.10f
+            background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(Color.parseColor("#24A78BFA")) }
+            setPadding(dp(8), dp(3), dp(8), dp(3))
+        })
+        homeEditorialSection.addView(edHead)
+        homeEditorialRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+        homeEditorialSection.addView(HorizontalScrollView(activity).apply {
+            isHorizontalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) }
+            addView(homeEditorialRow)
+        })
+        homeContent.addView(homeEditorialSection)
+
         // Horizontal "Jump Back In" Recent Album Cover Shelf (just like Spotify!)
         jumpBackSection = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -2804,6 +2889,20 @@ class NovaSpotifyMusicUi(
             renderReplayMixShelf(replayEntries)
         }
 
+        // 2c. Official Top Charts & Editorial Playlists from JioSaavn Launch Data (signature diffed!)
+        val officialCharts = NovaSpotifyTasteEngine.getOfficialHomeCharts(activity)
+        val cSig = officialCharts.joinToString(",") { it.id }
+        if (force || cSig != lastChartsSig) {
+            lastChartsSig = cSig
+            renderOfficialPlaylistShelf(homeChartsSection, homeChartsRow, officialCharts, "#FACC15")
+        }
+        val officialEditorial = NovaSpotifyTasteEngine.getOfficialEditorialPlaylists(activity)
+        val eSig = officialEditorial.joinToString(",") { it.id }
+        if (force || eSig != lastEditorialSig) {
+            lastEditorialSig = eSig
+            renderOfficialPlaylistShelf(homeEditorialSection, homeEditorialRow, officialEditorial, "#A78BFA")
+        }
+
         // 3. Owner Playlist Strip (signature diffed!)
         val oSig = ownerSongs.take(10).joinToString(",") { it.id }
         val ownerTag = if (NovaCloudHub.isCurrentUserAdmin()) " • Auto-adds your 80%+ songs" else " • Non-Editable (Read-Only)"
@@ -2811,6 +2910,71 @@ class NovaSpotifyMusicUi(
         if (force || oSig != lastOwnerSig) {
             lastOwnerSig = oSig
             renderOwnerHeroStrip(ownerSongs)
+        }
+    }
+
+    private fun renderOfficialPlaylistShelf(
+        section: LinearLayout,
+        row: LinearLayout,
+        playlists: List<NovaOnlinePlaylist>,
+        accentHex: String
+    ) {
+        row.removeAllViews()
+        if (playlists.isEmpty()) {
+            section.visibility = View.GONE
+            return
+        }
+        section.visibility = View.VISIBLE
+        val strokeCol = Color.argb(42, Color.red(Color.parseColor(accentHex)), Color.green(Color.parseColor(accentHex)), Color.blue(Color.parseColor(accentHex)))
+        for (pl in playlists) {
+            val card = LinearLayout(activity).apply {
+                tag = NOVA_WAVE_ROW_TAG
+                orientation = LinearLayout.VERTICAL
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(16).toFloat()
+                    setColor(SP_CARD)
+                    setStroke(dp(1), strokeCol)
+                }
+                setPadding(dp(8), dp(8), dp(8), dp(10))
+                layoutParams = LinearLayout.LayoutParams(dp(144), ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = dp(11)
+                }
+                setOnClickListener { openOnlinePlaylistDetail(pl) }
+            }
+            val artFrame = FrameLayout(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(128), dp(128))
+            }
+            val iv = ImageView(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                scaleType = ImageView.ScaleType.CENTER_CROP
+            }
+            loadThumb(iv, pl.artworkUrl, 220, cornerDp = 11)
+            artFrame.addView(iv)
+            artFrame.addView(FrameLayout(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(26), dp(26), Gravity.BOTTOM or Gravity.END).apply {
+                    marginEnd = dp(6); bottomMargin = dp(6)
+                }
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#EB1ED760")) }
+                addView(ImageView(activity).apply {
+                    layoutParams = FrameLayout.LayoutParams(dp(11), dp(11), Gravity.CENTER)
+                    setImageResource(R.drawable.ic_play); setColorFilter(Color.BLACK)
+                })
+            })
+            card.addView(artFrame)
+            card.addView(TextView(activity).apply {
+                text = pl.title; setTextColor(Color.WHITE); textSize = 12.5f; setTypeface(null, Typeface.BOLD)
+                maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                setPadding(dp(2), dp(8), dp(2), 0)
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            })
+            card.addView(TextView(activity).apply {
+                text = pl.subtitle; setTextColor(SP_SUB); textSize = 10.5f
+                maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                setPadding(dp(2), dp(2), dp(2), 0)
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            })
+            applySmoothSpring(card, 0.94f)
+            row.addView(card)
         }
     }
 
@@ -3762,59 +3926,51 @@ class NovaSpotifyMusicUi(
         })
         col.addView(devanagariHintCard)
 
-        // Spotify-Style Songs | Playlists | Albums Segmented Filter Bar (shown when searching!)
+        // Spotify-Style 5-Tab Filter Strip: All | Songs | Playlists | Albums | Artists!
         searchTypeBar = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             visibility = View.GONE
-            background = GradientDrawable().apply {
-                cornerRadius = dp(14).toFloat()
-                setColor(SP_CARD)
-                setStroke(dp(1), Color.parseColor("#18FFFFFF"))
-            }
-            setPadding(dp(4), dp(4), dp(4), dp(4))
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = dp(10)
             }
         }
-        btnSearchTabSongs = TextView(activity).apply {
-            text = "Songs"; textSize = 12.2f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
-            setPadding(dp(10), dp(8), dp(10), dp(8))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            setOnClickListener {
-                if (searchTabMode != 0) {
-                    searchTabMode = 0
-                    styleSearchTypeTabs()
-                    if (activeSearchQuery.isNotBlank()) runSpotifySearch(activeSearchQuery)
+        val tabStripInner = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        fun makeSearchPillTab(label: String, modeVal: Int): TextView {
+            return TextView(activity).apply {
+                text = label; textSize = 12.2f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                setPadding(dp(14), dp(8), dp(14), dp(8))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = dp(8)
                 }
+                setOnClickListener {
+                    if (searchTabMode != modeVal) {
+                        searchTabMode = modeVal
+                        styleSearchTypeTabs()
+                        if (activeSearchQuery.isNotBlank()) runSpotifySearch(activeSearchQuery)
+                    }
+                }
+                applySmoothSpring(this, 0.92f)
             }
         }
-        btnSearchTabPlaylists = TextView(activity).apply {
-            text = "Playlists"; textSize = 12.2f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
-            setPadding(dp(10), dp(8), dp(10), dp(8))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            setOnClickListener {
-                if (searchTabMode != 1) {
-                    searchTabMode = 1
-                    styleSearchTypeTabs()
-                    if (activeSearchQuery.isNotBlank()) runSpotifySearch(activeSearchQuery)
-                }
-            }
-        }
-        btnSearchTabAlbums = TextView(activity).apply {
-            text = "Albums"; textSize = 12.2f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
-            setPadding(dp(10), dp(8), dp(10), dp(8))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            setOnClickListener {
-                if (searchTabMode != 2) {
-                    searchTabMode = 2
-                    styleSearchTypeTabs()
-                    if (activeSearchQuery.isNotBlank()) runSpotifySearch(activeSearchQuery)
-                }
-            }
-        }
-        searchTypeBar.addView(btnSearchTabSongs)
-        searchTypeBar.addView(btnSearchTabPlaylists)
-        searchTypeBar.addView(btnSearchTabAlbums)
+        btnSearchTabAll = makeSearchPillTab("All", 0)
+        btnSearchTabSongs = makeSearchPillTab("Songs", 1)
+        btnSearchTabPlaylists = makeSearchPillTab("Playlists", 2)
+        btnSearchTabAlbums = makeSearchPillTab("Albums", 3)
+        btnSearchTabArtists = makeSearchPillTab("Artists", 4)
+        tabStripInner.addView(btnSearchTabAll)
+        tabStripInner.addView(btnSearchTabSongs)
+        tabStripInner.addView(btnSearchTabPlaylists)
+        tabStripInner.addView(btnSearchTabAlbums)
+        tabStripInner.addView(btnSearchTabArtists)
+        searchTypeBar.addView(HorizontalScrollView(activity).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            addView(tabStripInner)
+        })
         styleSearchTypeTabs()
         col.addView(searchTypeBar)
 
@@ -4139,12 +4295,18 @@ class NovaSpotifyMusicUi(
 
     private fun styleSearchTypeTabs() {
         fun styleTab(tv: TextView, active: Boolean) {
-            tv.setTextColor(if (active) Color.BLACK else SP_SUB)
-            tv.background = if (active) GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(SP_GREEN) } else null
+            tv.setTextColor(if (active) Color.BLACK else Color.parseColor("#E2E8F0"))
+            tv.background = GradientDrawable().apply {
+                cornerRadius = dp(18).toFloat()
+                setColor(if (active) SP_GREEN else SP_CARD)
+                if (!active) setStroke(dp(1), Color.parseColor("#24FFFFFF"))
+            }
         }
-        styleTab(btnSearchTabSongs, searchTabMode == 0)
-        styleTab(btnSearchTabPlaylists, searchTabMode == 1)
-        styleTab(btnSearchTabAlbums, searchTabMode == 2)
+        styleTab(btnSearchTabAll, searchTabMode == 0)
+        styleTab(btnSearchTabSongs, searchTabMode == 1)
+        styleTab(btnSearchTabPlaylists, searchTabMode == 2)
+        styleTab(btnSearchTabAlbums, searchTabMode == 3)
+        styleTab(btnSearchTabArtists, searchTabMode == 4)
     }
 
     private var activeSearchFromVoice = false
@@ -4155,7 +4317,8 @@ class NovaSpotifyMusicUi(
     private fun showSplashSearchLoading(isAiLyricsMode: Boolean, tabMode: Int) {
         searchLoadingBox.removeAllViews()
         val accent = when {
-            tabMode == 1 -> SP_GREEN
+            tabMode == 2 -> SP_GREEN
+            tabMode == 4 -> Color.parseColor("#A78BFA")
             isAiLyricsMode -> AI_GOLD
             else -> Color.parseColor("#38BDF8")
         }
@@ -4163,16 +4326,18 @@ class NovaSpotifyMusicUi(
         searchLoadingBox.addView(
             buildSpiralLoadingScreen(
                 titleText = when {
-                    tabMode == 1 -> "Loading Playlists"
-                    tabMode == 2 -> "Loading Albums"
+                    tabMode == 2 -> "Loading Playlists"
+                    tabMode == 3 -> "Loading Albums"
+                    tabMode == 4 -> "Finding Artists"
                     isAiLyricsMode -> "AI Lyrics Search"
                     else -> "Searching Catalog"
                 },
                 subtitleText = when {
-                    tabMode == 1 -> "Finding curated & trending playlists..."
-                    tabMode == 2 -> "Fetching HD collections..."
+                    tabMode == 2 -> "Finding curated & trending playlists..."
+                    tabMode == 3 -> "Fetching HD collections..."
+                    tabMode == 4 -> "Finding verified singers..."
                     isAiLyricsMode -> "Verifying exact official song..."
-                    else -> "Finding best tracks..."
+                    else -> "Finding songs, playlists & artists..."
                 },
                 skeletonCount = 5,
                 accentColor = accent
@@ -4194,6 +4359,40 @@ class NovaSpotifyMusicUi(
         if (q.isEmpty()) return
         pendingSearchDebounce?.let { mainHandler.removeCallbacks(it) }
         val reqSeq = ++activeSearchRequestSeq
+
+        // Instant JioSaavn Share Link Detection (jiosaavn.com/song|album|featured/...)
+        if (NovaMusicEngine.isJioSaavnShareLink(q)) {
+            searchHistorySection.visibility = View.GONE
+            searchBrowseGrid.visibility = View.GONE
+            searchResultsList.removeAllViews()
+            searchResultsList.visibility = View.GONE
+            tvSearchHeading.text = "Opening JioSaavn Link..."
+            showSplashSearchLoading(isAiLyricsMode = false, tabMode = 2)
+            NovaMusicEngine.resolveJioSaavnLink(activity, q) { resolved ->
+                if (activeSearchRequestSeq != reqSeq) return@resolveJioSaavnLink
+                hideSplashSearchLoading()
+                if (resolved == null || resolved.tracks.isEmpty()) {
+                    tvSearchHeading.text = "Link Unavailable"
+                    Toast.makeText(activity, "Could not resolve that JioSaavn link", Toast.LENGTH_SHORT).show()
+                    return@resolveJioSaavnLink
+                }
+                if (resolved.type == "SONG") {
+                    val trk = resolved.tracks.first()
+                    NovaSpotifyTasteEngine.playSearchTrackWithYtRadio(activity, trk)
+                    NovaMotionEngine.showGlassToast(activity, "Playing: ${trk.title}", SP_GREEN, bottomClearanceDp = 128)
+                } else {
+                    openPreloadedCollectionDetail(
+                        title = resolved.title,
+                        subtitle = resolved.subtitle,
+                        artworkUrl = resolved.artworkUrl,
+                        tracks = resolved.tracks,
+                        isPlaylist = resolved.type == "PLAYLIST"
+                    )
+                }
+            }
+            return
+        }
+
         activeSearchQuery = q
         activeSearchFromVoice = fromVoice
         activeSearchIsLyricsMode = false
@@ -4203,6 +4402,7 @@ class NovaSpotifyMusicUi(
         searchTracks.clear()
         searchPlaylists.clear()
         searchAlbums.clear()
+        searchArtists.clear()
         cancelSearchBarGlow()
         searchTypeBar.visibility = View.VISIBLE
         searchHistorySection.visibility = View.GONE
@@ -4212,12 +4412,13 @@ class NovaSpotifyMusicUi(
         searchResultsList.visibility = View.GONE
 
         val modeNow = searchTabMode
-        val prelimIntent = if (modeNow == 0) NovaMusicEngine.normalizeLyricsSearchQuery(q).intent else "collection_search"
-        val isLikelyLyrics = modeNow == 0 && prelimIntent == "lyrics_search"
+        val prelimIntent = if (modeNow == 0 || modeNow == 1) NovaMusicEngine.normalizeLyricsSearchQuery(q).intent else "collection_search"
+        val isLikelyLyrics = (modeNow == 0 || modeNow == 1) && prelimIntent == "lyrics_search"
 
         tvSearchHeading.text = when {
-            modeNow == 1 -> "Searching Playlists..."
-            modeNow == 2 -> "Searching Albums..."
+            modeNow == 2 -> "Searching Playlists..."
+            modeNow == 3 -> "Searching Albums..."
+            modeNow == 4 -> "Searching Artists..."
             isLikelyLyrics -> "Smart AI Search"
             else -> "Searching..."
         }
@@ -4244,15 +4445,101 @@ class NovaSpotifyMusicUi(
         if (pageNow > 1) {
             tvSearchLoader.visibility = View.VISIBLE
             tvSearchLoader.text = when (modeNow) {
-                1 -> "Loading more playlists..."
-                2 -> "Loading more albums..."
+                2 -> "Loading more playlists..."
+                3 -> "Loading more albums..."
+                4 -> "Loading more artists..."
                 else -> "Loading more songs..."
             }
         }
 
-        if (modeNow == 1) {
+        // TAB 0: SPOTIFY-STYLE "ALL" (Mixed Playlists + Top Songs + Artists + Albums! Auto-routes to AI Lyrics if lyrics query!)
+        if (modeNow == 0) {
+            val isLyricsNow = NovaMusicEngine.normalizeLyricsSearchQuery(q).intent == "lyrics_search"
+            if (!isLyricsNow) {
+                hasMoreSearch = false
+                NovaMusicEngine.searchGlobalAll(activity, q) { res ->
+                    if (activeSearchRequestSeq != requestSeqNow || activeSearchQuery != q || searchTabMode != 0) return@searchGlobalAll
+                    isFetchingSearch = false
+                    hideSplashSearchLoading()
+                    searchResultsList.visibility = View.VISIBLE
+                    searchResultsList.removeAllViews()
+                    searchRowHolders.clear()
+                    tvSearchLoader.visibility = View.GONE
+
+                    val totalHits = res.playlists.size + res.topSongs.size + res.artists.size + res.albums.size
+                    tvSearchHeading.text = "Top Results"
+
+                    if (totalHits == 0) {
+                        searchResultsList.addView(buildInstantAiPlaylistPromoCard(q))
+                        searchResultsList.addView(TextView(activity).apply {
+                            text = "No direct results found. Try the Songs tab or tap Instant AI Playlist above."
+                            setTextColor(SP_SUB); textSize = 13f; setPadding(dp(4), dp(10), dp(4), dp(14))
+                        })
+                        return@searchGlobalAll
+                    }
+
+                    fun addAllSectionLabel(title: String, actionText: String, targetMode: Int) {
+                        val r = LinearLayout(activity).apply {
+                            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                                topMargin = dp(10); bottomMargin = dp(6)
+                            }
+                        }
+                        r.addView(TextView(activity).apply {
+                            text = title; setTextColor(Color.WHITE); textSize = 14.5f; setTypeface(null, Typeface.BOLD)
+                            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                        })
+                        r.addView(TextView(activity).apply {
+                            text = actionText; setTextColor(SP_GREEN); textSize = 11.5f; setTypeface(null, Typeface.BOLD)
+                            setPadding(dp(8), dp(4), dp(2), dp(4))
+                            setOnClickListener {
+                                searchTabMode = targetMode
+                                styleSearchTypeTabs()
+                                runSpotifySearch(q)
+                            }
+                        })
+                        searchResultsList.addView(r)
+                    }
+
+                    val qLow = q.lowercase(Locale.ENGLISH)
+                    val playlistsFirst = listOf("trending", "tranding", "instagram", "reel", "viral", "playlist", "party", "workout", "gym", "lofi", "chill", "2025", "2026").any { qLow.contains(it) }
+
+                    if (playlistsFirst && res.playlists.isNotEmpty()) {
+                        addAllSectionLabel("Playlists", "See all", 2)
+                        searchResultsList.addView(buildInstantAiPlaylistPromoCard(q))
+                        appendPlaylistRows(searchResultsList, res.playlists.take(4))
+                    }
+
+                    if (res.topSongs.isNotEmpty()) {
+                        addAllSectionLabel("Songs", "See all", 1)
+                        searchTracks.clear()
+                        searchTracks.addAll(res.topSongs)
+                        appendSpotifyRows(searchResultsList, res.topSongs.take(5), searchRowHolders, searchTracks, fromSearch = true)
+                    }
+
+                    if (!playlistsFirst && res.playlists.isNotEmpty()) {
+                        addAllSectionLabel("Playlists", "See all", 2)
+                        appendPlaylistRows(searchResultsList, res.playlists.take(3))
+                    }
+
+                    if (res.artists.isNotEmpty()) {
+                        addAllSectionLabel("Artists", "See all", 4)
+                        appendArtistRows(searchResultsList, res.artists.take(3))
+                    }
+
+                    if (res.albums.isNotEmpty()) {
+                        addAllSectionLabel("Albums", "See all", 3)
+                        appendAlbumRows(searchResultsList, res.albums.take(3))
+                    }
+                }
+                return
+            }
+        }
+
+        // TAB 2: PLAYLISTS
+        if (modeNow == 2) {
             NovaMusicEngine.searchOnlinePlaylists(activity, q, pageNow) { res ->
-                if (activeSearchRequestSeq != requestSeqNow || activeSearchQuery != q || searchTabMode != 1) return@searchOnlinePlaylists
+                if (activeSearchRequestSeq != requestSeqNow || activeSearchQuery != q || searchTabMode != 2) return@searchOnlinePlaylists
                 isFetchingSearch = false
                 if (pageNow == 1) {
                     hideSplashSearchLoading()
@@ -4286,9 +4573,10 @@ class NovaSpotifyMusicUi(
             return
         }
 
-        if (modeNow == 2) {
+        // TAB 3: ALBUMS
+        if (modeNow == 3) {
             NovaMusicEngine.searchOnlineAlbums(activity, q, pageNow) { res ->
-                if (activeSearchRequestSeq != requestSeqNow || activeSearchQuery != q || searchTabMode != 2) return@searchOnlineAlbums
+                if (activeSearchRequestSeq != requestSeqNow || activeSearchQuery != q || searchTabMode != 3) return@searchOnlineAlbums
                 isFetchingSearch = false
                 if (pageNow == 1) {
                     hideSplashSearchLoading()
@@ -4321,8 +4609,45 @@ class NovaSpotifyMusicUi(
             return
         }
 
+        // TAB 4: ARTISTS
+        if (modeNow == 4) {
+            NovaMusicEngine.searchOnlineArtists(activity, q, pageNow) { res ->
+                if (activeSearchRequestSeq != requestSeqNow || activeSearchQuery != q || searchTabMode != 4) return@searchOnlineArtists
+                isFetchingSearch = false
+                if (pageNow == 1) {
+                    hideSplashSearchLoading()
+                    searchResultsList.visibility = View.VISIBLE
+                }
+                val existing = searchArtists.map { it.id }.toHashSet()
+                val fresh = res.filter { existing.add(it.id) }
+                if (fresh.isNotEmpty()) {
+                    searchArtists.addAll(fresh)
+                    searchPage = pageNow + 1
+                    tvSearchHeading.text = "Artists (${searchArtists.size})"
+                    appendArtistRows(searchResultsList, fresh)
+                    tvSearchLoader.visibility = View.VISIBLE
+                    tvSearchLoader.text = "Load More Artists"
+                } else {
+                    hasMoreSearch = false
+                    if (searchArtists.isEmpty()) {
+                        tvSearchHeading.text = "Artists (0)"
+                        tvSearchLoader.visibility = View.GONE
+                        searchResultsList.addView(TextView(activity).apply {
+                            text = "No artists found. Try another singer name."
+                            setTextColor(SP_SUB); textSize = 13f; setPadding(0, dp(14), 0, dp(14))
+                        })
+                    } else {
+                        tvSearchLoader.visibility = View.VISIBLE
+                        tvSearchLoader.text = "All ${searchArtists.size} artists loaded"
+                    }
+                }
+            }
+            return
+        }
+
+        // TAB 1: SONGS (and AI Lyrics mode from Tab 0!)
         val handleSongsResult: (List<NovaTrack>, Set<String>, Boolean, String, Boolean, Boolean) -> Unit = { res, aiIds, resolvedByAi, matchedLbl, songUnavailable, isLyricsMode ->
-            if (activeSearchRequestSeq == requestSeqNow && activeSearchQuery == q && searchTabMode == 0) {
+            if (activeSearchRequestSeq == requestSeqNow && activeSearchQuery == q && (searchTabMode == 1 || searchTabMode == 0)) {
                 isFetchingSearch = false
                 if (pageNow == 1) {
                     activeSearchIsLyricsMode = isLyricsMode
@@ -4567,6 +4892,81 @@ class NovaSpotifyMusicUi(
             row.addView(iv); row.addView(tc); row.addView(btnQuickSave); row.addView(chev)
             container.addView(row)
         }
+    }
+
+    private fun appendArtistRows(container: LinearLayout, artists: List<NovaArtistSummary>) {
+        for (art in artists) {
+            val row = LinearLayout(activity).apply {
+                tag = NOVA_WAVE_ROW_TAG
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(14).toFloat()
+                    setColor(Color.parseColor("#12141B"))
+                    setStroke(dp(1), Color.parseColor("#18FFFFFF"))
+                }
+                setPadding(dp(8), dp(8), dp(10), dp(8))
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(7)
+                }
+                setOnClickListener { openArtistInfoSheet(art.name) }
+            }
+            val iv = ImageView(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(50), dp(50)).apply { marginEnd = dp(12) }
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(SP_CARD_2) }
+                setImageDrawable(glyph("artist", SP_SUB))
+            }
+            clipCircle(iv)
+            if (!art.artworkUrl.isNullOrBlank()) loadThumb(iv, art.artworkUrl, 120)
+
+            val tc = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+            }
+            tc.addView(TextView(activity).apply {
+                text = art.name; setTextColor(Color.WHITE); textSize = 14.4f; setTypeface(null, Typeface.BOLD)
+                maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+            })
+            tc.addView(TextView(activity).apply {
+                text = art.role.ifBlank { "Artist" }; setTextColor(SP_SUB); textSize = 11.2f
+                maxLines = 1; ellipsize = TextUtils.TruncateAt.END; setPadding(0, dp(2), 0, 0)
+            })
+            val chev = ImageView(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(16), dp(16))
+                setImageDrawable(glyph("chevron_right", SP_SUB))
+            }
+            row.addView(iv); row.addView(tc); row.addView(chev)
+            container.addView(row)
+        }
+    }
+
+    private fun openPreloadedCollectionDetail(
+        title: String,
+        subtitle: String,
+        artworkUrl: String?,
+        tracks: List<NovaTrack>,
+        isPlaylist: Boolean
+    ) {
+        activeDetailTitle = title
+        activeDetailIsPlaylist = isPlaylist
+        tvAlbumPlayAllLbl.text = if (isPlaylist) "Play All" else "Play Album"
+        tvAlbumSaveLbl.text = "Save"; tvAlbumSaveLbl.setTextColor(Color.WHITE)
+        switchSubPage(5)
+        loadThumb(ivAlbumDetailArt, artworkUrl, 240)
+        tvAlbumDetailTitle.text = title
+        tvAlbumDetailSub.text = subtitle
+        activeAlbumTracks = tracks
+        albumDetailList.removeAllViews()
+        albumRowHolders.clear()
+        appendSpotifyRows(
+            albumDetailList,
+            tracks,
+            albumRowHolders,
+            tracks,
+            fromSearch = false,
+            contextType = if (isPlaylist) "PLAYLIST" else "ALBUM"
+        )
     }
 
     private fun appendAlbumRows(container: LinearLayout, albums: List<NovaAlbum>) {
@@ -7067,13 +7467,8 @@ class NovaSpotifyMusicUi(
         hero.addView(heroBottomRow)
         profileTasteContent.addView(hero)
 
-        // 2a. LISTENING STATS CARD (Daily / Weekly / Monthly / Lifetime Songs Listened + Daily Anti-Repeat Badge!)
+        // 2a. LISTENING TIME STATS CARD (Today / Weekly / Monthly / Lifetime Active Listening Time!)
         val lStats = NovaSpotifyTasteEngine.getListeningStats(activity)
-        fun fmtStatCount(v: Long): String = when {
-            v >= 1_000_000L -> String.format(Locale.ENGLISH, "%.1fM", v / 1_000_000.0)
-            v >= 10_000L -> String.format(Locale.ENGLISH, "%.1fK", v / 1_000.0)
-            else -> String.format(Locale.ENGLISH, "%,d", v)
-        }
         val listenStatsCard = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable(
@@ -7095,10 +7490,10 @@ class NovaSpotifyMusicUi(
         }
         lsHeader.addView(ImageView(activity).apply {
             layoutParams = LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginEnd = dp(8) }
-            setImageDrawable(glyph("headphones", SP_GREEN))
+            setImageDrawable(glyph("clock", SP_GREEN))
         })
         lsHeader.addView(TextView(activity).apply {
-            text = "Songs Listened"
+            text = "Listening Time"
             setTextColor(Color.WHITE)
             textSize = 14.8f
             setTypeface(null, Typeface.BOLD)
@@ -7125,12 +7520,12 @@ class NovaSpotifyMusicUi(
             }
         }
         val statItems = listOf(
-            Triple("Today", fmtStatCount(lStats.dailyCount.toLong()), SP_GREEN),
-            Triple("Weekly", fmtStatCount(lStats.weeklyCount.toLong()), Color.parseColor("#38BDF8")),
-            Triple("Monthly", fmtStatCount(lStats.monthlyCount.toLong()), Color.parseColor("#A78BFA")),
-            Triple("Lifetime", fmtStatCount(lStats.lifetimeCount), Color.parseColor("#FACC15"))
+            Triple("Today", NovaSpotifyTasteEngine.formatListeningTimeCompact(lStats.dailySeconds), SP_GREEN),
+            Triple("Weekly", NovaSpotifyTasteEngine.formatListeningTimeCompact(lStats.weeklySeconds), Color.parseColor("#38BDF8")),
+            Triple("Monthly", NovaSpotifyTasteEngine.formatListeningTimeCompact(lStats.monthlySeconds), Color.parseColor("#A78BFA")),
+            Triple("Lifetime", NovaSpotifyTasteEngine.formatListeningTimeCompact(lStats.lifetimeSeconds), Color.parseColor("#FACC15"))
         )
-        statItems.forEachIndexed { idx, (label, numText, accentCol) ->
+        statItems.forEachIndexed { idx, (label, timeText, accentCol) ->
             val tile = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
@@ -7139,23 +7534,24 @@ class NovaSpotifyMusicUi(
                     setColor(Color.parseColor("#CC0D1017"))
                     setStroke(dp(1), Color.argb(72, Color.red(accentCol), Color.green(accentCol), Color.blue(accentCol)))
                 }
-                setPadding(dp(6), dp(10), dp(6), dp(10))
+                setPadding(dp(5), dp(10), dp(5), dp(10))
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                     if (idx > 0) marginStart = dp(7)
                 }
             }
             tile.addView(TextView(activity).apply {
-                text = numText
+                text = timeText
                 setTextColor(accentCol)
-                textSize = 17.5f
+                textSize = 15.2f
                 setTypeface(null, Typeface.BOLD)
                 maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
                 gravity = Gravity.CENTER
             })
             tile.addView(TextView(activity).apply {
                 text = label
                 setTextColor(Color.parseColor("#CBD5E1"))
-                textSize = 10.6f
+                textSize = 10.4f
                 setTypeface(null, Typeface.BOLD)
                 maxLines = 1
                 gravity = Gravity.CENTER
@@ -7165,7 +7561,7 @@ class NovaSpotifyMusicUi(
         }
         listenStatsCard.addView(statTilesRow)
         listenStatsCard.addView(TextView(activity).apply {
-            text = "Tracks real listens (20s+ or 30%+)  •  Weekly = 7d  •  Monthly = 30d  •  Cloud synced"
+            text = "Active music playback time  •  Weekly = 7d  •  Monthly = 30d  •  Cloud synced"
             setTextColor(SP_SUB)
             textSize = 10.3f
             setPadding(0, dp(9), 0, 0)
@@ -7343,12 +7739,12 @@ class NovaSpotifyMusicUi(
             text = "Real Moon Avatar (9 PM – 5 AM)"
             setTextColor(Color.WHITE); textSize = 14.6f; setTypeface(null, Typeface.BOLD)
         })
-        val moonStatusSub = if (!nightFeatOn) {
-            "OFF • Always shows your normal Profile Photo"
-        } else if (moonToday.isAmavasya) {
-            "Tonight: Amavasya • Dark Moon silhouette in PFP"
-        } else {
-            "Tonight: ${moonToday.phaseName} ($moonPct% lit) • Shows in PFP"
+        val nightActiveNow = isNightHeaderActiveNow()
+        val moonStatusSub = when {
+            !nightFeatOn -> "OFF • Always shows your normal Profile Photo"
+            !nightActiveNow -> "Daytime • Your normal PFP is active (Moon starts at 9 PM)"
+            moonToday.isAmavasya -> "Active: Amavasya • Dark Moon silhouette in PFP"
+            else -> "Active: ${moonToday.phaseName} ($moonPct% lit) in PFP"
         }
         nhCol.addView(TextView(activity).apply {
             text = moonStatusSub
@@ -8590,8 +8986,49 @@ class NovaSpotifyMusicUi(
                 setTextColor(SP_SUB); textSize = 10.5f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.12f
                 setPadding(dp(2), dp(18), 0, dp(8))
             })
+            val artistSongsCol = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+            artistSheetBody.addView(artistSongsCol)
+            val allArtistSongs = info.topSongs.toMutableList()
             val tempHolders = LinkedHashMap<String, SpRowHolder>()
-            appendSpotifyRows(artistSheetBody, info.topSongs.take(8), tempHolders, info.topSongs, fromSearch = false)
+            appendSpotifyRows(artistSongsCol, allArtistSongs.take(8), tempHolders, allArtistSongs, fromSearch = false)
+
+            if (info.id.isNotBlank()) {
+                var artistPage = 1
+                var artistLoadingMore = false
+                val btnMoreArtistSongs = TextView(activity).apply {
+                    text = "Load More ${info.name} Songs"
+                    setTextColor(SP_GREEN); textSize = 12f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(16).toFloat()
+                        setColor(Color.parseColor("#1D1ED760"))
+                        setStroke(dp(1), Color.parseColor("#441ED760"))
+                    }
+                    setPadding(dp(12), dp(9), dp(12), dp(9))
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        topMargin = dp(8)
+                    }
+                    setOnClickListener { btn ->
+                        if (artistLoadingMore) return@setOnClickListener
+                        artistLoadingMore = true
+                        (btn as TextView).text = "Loading..."
+                        val pgNow = artistPage++
+                        NovaMusicEngine.fetchArtistMoreSongs(activity, info.id, pgNow) { more ->
+                            artistLoadingMore = false
+                            val seen = allArtistSongs.map { it.id }.toHashSet()
+                            val fresh = more.filter { seen.add(it.id) }
+                            if (fresh.isNotEmpty()) {
+                                allArtistSongs.addAll(fresh)
+                                appendSpotifyRows(artistSongsCol, fresh, tempHolders, allArtistSongs, fromSearch = false)
+                                btn.text = "Load More ${info.name} Songs"
+                            } else {
+                                btn.visibility = View.GONE
+                            }
+                        }
+                    }
+                }
+                applySmoothSpring(btnMoreArtistSongs, 0.95f)
+                artistSheetBody.addView(btnMoreArtistSongs)
+            }
         }
 
         if (info.topAlbums.isNotEmpty()) {
@@ -9357,6 +9794,22 @@ class NovaSpotifyMusicUi(
         }
         addMenuAction("playlist_add", "Add to Playlist", Color.parseColor("#C4B5FD")) {
             openAddToPlaylistSheet(track)
+        }
+        val richMetaForMenu = NovaMusicEngine.getTrackRichMeta(track.id)
+        if (!track.isLocal && richMetaForMenu != null && richMetaForMenu.albumId.isNotBlank()) {
+            val albTitle = richMetaForMenu.albumName.ifBlank { "Album" }
+            addMenuAction("album", "Go to Album", Color.parseColor("#7DD3FC")) {
+                if (npVisible) closeNowPlaying()
+                openAlbumDetail(
+                    NovaAlbum(
+                        id = richMetaForMenu.albumId,
+                        title = albTitle,
+                        artist = track.artist,
+                        artworkUrl = track.artworkUrl,
+                        year = richMetaForMenu.year
+                    )
+                )
+            }
         }
         if (!insidePlaylistId.isNullOrBlank()) {
             addMenuAction("trash", "Remove from Playlist", Color.parseColor("#F87171")) {
@@ -10325,7 +10778,7 @@ class NovaSpotifyMusicUi(
             tvNpLyricsBadge.visibility = View.GONE
             tvNpLyricsToggle.text = "Expand"
             val reqId = track.id
-            NovaSpotifyTasteEngine.fetchSyncedLyricsForTrack(track.title, track.artist, dur / 1000) { payload ->
+            NovaSpotifyTasteEngine.fetchSyncedLyricsForTrack(track.title, track.artist, dur / 1000, track.id) { payload ->
                 if (reqId != npLastLyricsTrackId) return@fetchSyncedLyricsForTrack
                 if (payload == null) {
                     npLyricsCard.visibility = View.GONE
@@ -10456,8 +10909,43 @@ class NovaSpotifyMusicUi(
             })
             npInfoBody.addView(r)
         }
-        addInfoRow("Title", track.title)
+        val rMeta = NovaMusicEngine.getTrackRichMeta(track.id)
+        val titleWithExplicit = if (rMeta?.isExplicit == true) "${track.title}  [E]" else track.title
+        addInfoRow("Title", titleWithExplicit)
         addInfoRow("Artist", track.artist)
+        if (rMeta != null) {
+            if (rMeta.albumName.isNotBlank()) {
+                val albRow = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    setPadding(0, dp(4), 0, dp(4))
+                    if (rMeta.albumId.isNotBlank()) {
+                        setOnClickListener {
+                            closeNowPlaying()
+                            openAlbumDetail(NovaAlbum(rMeta.albumId, rMeta.albumName, track.artist, track.artworkUrl, rMeta.year))
+                        }
+                    }
+                }
+                albRow.addView(TextView(activity).apply {
+                    text = "Album"; setTextColor(SP_SUB); textSize = 12f
+                    layoutParams = LinearLayout.LayoutParams(dp(96), ViewGroup.LayoutParams.WRAP_CONTENT)
+                })
+                albRow.addView(TextView(activity).apply {
+                    text = if (rMeta.albumId.isNotBlank()) "${rMeta.albumName}  ›" else rMeta.albumName
+                    setTextColor(if (rMeta.albumId.isNotBlank()) Color.parseColor("#7DD3FC") else Color.WHITE)
+                    textSize = 12.5f; setTypeface(null, Typeface.BOLD)
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                npInfoBody.addView(albRow)
+            }
+            val statsLine = listOfNotNull(
+                NovaMusicEngine.formatPlayCountShort(rMeta.playCount).takeIf { it.isNotBlank() },
+                rMeta.year.takeIf { it.isNotBlank() },
+                rMeta.label.takeIf { it.isNotBlank() }
+            ).joinToString("  •  ")
+            if (statsLine.isNotBlank()) addInfoRow("Release", statsLine)
+            if (rMeta.musicDirectors.isNotBlank()) addInfoRow("Music", rMeta.musicDirectors)
+            if (rMeta.lyricists.isNotBlank()) addInfoRow("Lyrics By", rMeta.lyricists)
+        }
         addInfoRow("Language", lang)
         addInfoRow("Mood", mood)
         addInfoRow("Audio", "$sourceStr  •  ${NovaPremiumSystem.getAudioQualityShortTag(activity)}")

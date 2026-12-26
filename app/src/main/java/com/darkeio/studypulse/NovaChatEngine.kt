@@ -200,6 +200,7 @@ internal object NovaChatEngine {
     internal val chatScreenshotListeners = CopyOnWriteArrayList<(String, Boolean) -> Unit>()
     internal val chatPinListeners = CopyOnWriteArrayList<(String, String) -> Unit>()
     internal val chatWallpaperListeners = CopyOnWriteArrayList<(String, ChatWallpaperConfig) -> Unit>()
+    internal val chatBubbleStyleListeners = CopyOnWriteArrayList<(String, ChatBubbleConfig) -> Unit>()
     internal val voicePlaybackListeners = CopyOnWriteArrayList<(String, Boolean, Int, Int, Float) -> Unit>()
     internal val pendingChatFileWrites = ConcurrentHashMap<String, Boolean>()
     internal var lastFriendsCacheSaveMs = 0L
@@ -1509,10 +1510,10 @@ internal object NovaChatEngine {
                 val wpForBoth = (map["forBothSides"] as? Boolean) ?: true
                 val who = fromName.ifBlank { friendProfiles[fromUid]?.name ?: "Friend" }
                 val sysTxt = when {
-                    wpKind == "DEFAULT" && wpForBoth -> "$who reset the chat background for both sides"
-                    wpKind == "DEFAULT" -> "$who reset the chat background"
-                    wpForBoth -> "$who changed the chat background for both sides"
-                    else -> "$who changed the chat background"
+                    wpKind == "DEFAULT" && wpForBoth -> "$who reset the chat wallpaper for both sides"
+                    wpKind == "DEFAULT" -> "$who reset the chat wallpaper"
+                    wpForBoth -> "$who set a new wallpaper for both sides"
+                    else -> "$who set a new wallpaper for this chat"
                 }
                 val sysMsgId = "sys_wp_${now}_${(10..99).random()}"
                 val initCfg = ChatWallpaperConfig(wpKind, wpPreset, "", wpUrl, wpDim, isSyncedBoth = wpForBoth, blurred = wpBlurred, motion = wpMotion)
@@ -1580,6 +1581,54 @@ internal object NovaChatEngine {
                         }
                     }
                 }
+            }
+            "CHAT_BUBBLE_STYLE" -> {
+                val styleId = map["styleId"]?.toString()?.trim()?.uppercase(Locale.ENGLISH).orEmpty().ifBlank { "DEFAULT" }
+                val styleName = map["styleName"]?.toString()?.trim().orEmpty()
+                    .ifBlank { CHAT_BUBBLE_STYLES.firstOrNull { it.id == styleId }?.name ?: "Classic Glass" }
+                val forBoth = (map["forBothSides"] as? Boolean) ?: true
+                val who = fromName.ifBlank { friendProfiles[fromUid]?.name ?: "Friend" }
+                if (forBoth) {
+                    val cfg = ChatBubbleConfig(styleId = styleId, isSyncedBoth = true)
+                    setChatBubbleConfigLocal(app, myUid, fromUid, cfg)
+                    val sysTxt = if (styleId == "DEFAULT") {
+                        "$who reset the chat bubbles to Classic for both sides"
+                    } else {
+                        "$who changed the chat bubbles to $styleName for both sides"
+                    }
+                    curList.add(
+                        DirectChatMessage(
+                            id = "sys_bub_${now}_${(10..99).random()}",
+                            senderUid = "__system__",
+                            text = sysTxt,
+                            tsMs = now,
+                            sentToCloud = true,
+                            isSystemMsg = true
+                        )
+                    )
+                    saveLocalMessagesWith(app, fKey, curList)
+                    notifyChatUpdated(fKey)
+                    mainHandler.post {
+                        for (bl in chatBubbleStyleListeners) {
+                            try { bl.invoke(fKey, cfg) } catch (_: Throwable) {}
+                        }
+                    }
+                }
+            }
+            "CHAT_WALLPAPER_ADOPTED" -> {
+                val who = fromName.ifBlank { friendProfiles[fromUid]?.name ?: "Friend" }
+                curList.add(
+                    DirectChatMessage(
+                        id = "sys_wpa_${now}_${(10..99).random()}",
+                        senderUid = "__system__",
+                        text = "$who set your wallpaper as their own for this chat",
+                        tsMs = now,
+                        sentToCloud = true,
+                        isSystemMsg = true
+                    )
+                )
+                saveLocalMessagesWith(app, fKey, curList)
+                notifyChatUpdated(fKey)
             }
             "VIEW_ONCE_OPENED" -> {
                 val msgId = map["msgId"]?.toString()?.trim().orEmpty()
@@ -2678,22 +2727,27 @@ internal object NovaChatEngine {
         title: String,
         subtitle: String,
         lightMode: Boolean,
+        onCancel: (() -> Unit)? = null,
         onSuccess: () -> Unit
     ) {
         val mode = getChatLockMode(activity)
         val hasBio = canUseNativeBiometric(activity)
         if (!hasBio || mode == LOCK_MODE_PIN_ONLY || Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
-            showChatLockPinGate(activity, title, subtitle, isSetupMode = false, lightMode = lightMode) { onSuccess() }
+            showChatLockPinGate(activity, title, subtitle, isSetupMode = false, lightMode = lightMode, onCancel = onCancel) { onSuccess() }
             return
         }
         try {
+            var handledNegativePin = false
             val cancelSig = CancellationSignal()
             val prompt = BiometricPrompt.Builder(activity)
                 .setTitle(title)
                 .setSubtitle(if (mode == LOCK_MODE_BIO_AND_PIN) "Step 1 of 2 • Verify Fingerprint first" else subtitle)
                 .setNegativeButton(if (mode == LOCK_MODE_BIO_AND_PIN) "Cancel" else "Use PIN", activity.mainExecutor) { _, _ ->
                     if (mode == LOCK_MODE_BIO_OR_PIN) {
-                        showChatLockPinGate(activity, title, subtitle, isSetupMode = false, lightMode = lightMode) { onSuccess() }
+                        handledNegativePin = true
+                        showChatLockPinGate(activity, title, subtitle, isSetupMode = false, lightMode = lightMode, onCancel = onCancel) { onSuccess() }
+                    } else {
+                        onCancel?.invoke()
                     }
                 }
                 .build()
@@ -2707,7 +2761,8 @@ internal object NovaChatEngine {
                                 title = "Step 2 of 2 • Enter PIN",
                                 subtitle = "Fingerprint verified! Enter your 4-digit PIN",
                                 isSetupMode = false,
-                                lightMode = lightMode
+                                lightMode = lightMode,
+                                onCancel = onCancel
                             ) { onSuccess() }
                         } else {
                             onSuccess()
@@ -2721,14 +2776,16 @@ internal object NovaChatEngine {
                     ) {
                         mainHandler.post {
                             if (!activity.isFinishing && !activity.isDestroyed) {
-                                showChatLockPinGate(activity, title, subtitle, isSetupMode = false, lightMode = lightMode) { onSuccess() }
+                                showChatLockPinGate(activity, title, subtitle, isSetupMode = false, lightMode = lightMode, onCancel = onCancel) { onSuccess() }
                             }
                         }
+                    } else if (!handledNegativePin) {
+                        mainHandler.post { onCancel?.invoke() }
                     }
                 }
             })
         } catch (_: Throwable) {
-            showChatLockPinGate(activity, title, subtitle, isSetupMode = false, lightMode = lightMode) { onSuccess() }
+            showChatLockPinGate(activity, title, subtitle, isSetupMode = false, lightMode = lightMode, onCancel = onCancel) { onSuccess() }
         }
     }
 
@@ -4768,10 +4825,12 @@ internal object NovaChatEngine {
         subtitle: String,
         isSetupMode: Boolean,
         lightMode: Boolean,
+        onCancel: (() -> Unit)? = null,
         onSuccess: (String) -> Unit
     ) {
         val d = activity.resources.displayMetrics.density
         fun dp(v: Int): Int = (v * d).toInt()
+        var pinSucceeded = false
         val pDlg = Dialog(activity)
         pDlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
 
@@ -4858,12 +4917,14 @@ internal object NovaChatEngine {
                 return
             }
             if (isSetupMode) {
+                pinSucceeded = true
                 setChatLockPin(activity, entered)
                 pDlg.dismiss()
                 onSuccess(entered)
             } else {
                 val saved = getChatLockPin(activity)
                 if (saved.isBlank() || entered == saved) {
+                    pinSucceeded = true
                     pDlg.dismiss()
                     onSuccess(entered)
                 } else {
@@ -4901,6 +4962,9 @@ internal object NovaChatEngine {
         btnRow.addView(btnCancel); btnRow.addView(btnConfirm)
         card.addView(btnRow)
 
+        pDlg.setOnDismissListener {
+            if (!pinSucceeded) onCancel?.invoke()
+        }
         pDlg.setContentView(card)
         pDlg.window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
@@ -5425,7 +5489,82 @@ internal object NovaChatEngine {
     internal val MD_ITALIC_STAR_RX = Regex("""(?<!\*)\*([^\s*](?:[^*\n]*?[^\s*])?)\*(?!\*)""")
     internal val MD_ITALIC_RX = Regex("""(?<!\w)_([^\s_](?:[^_\n]*?[^\s_])?)_(?!\w)""")
     internal val MD_STRIKE_RX = Regex("""~~([^\s~](?:[^~\n]*?[^\s~])?)~~""")
+    internal val MD_SPOILER_RX = Regex("""\|\|([^\|\n]+)\|\|""")
     internal val MD_CODE_RX = Regex("""`([^`\n]+)`""")
+
+    /**
+     * Static Zero-Lag Telegram Spoiler Span (0% idle CPU/GPU, tap to reveal/hide instantly!).
+     * Draws a frosted concealed capsule with deterministic starry micro-speckles while hidden.
+     */
+    internal class ChatSpoilerSpan(
+        private val onDarkBg: Boolean,
+        private val density: Float,
+        private val seed: Int
+    ) : android.text.style.ReplacementSpan() {
+        var revealed: Boolean = false
+        private val padH = 5.5f * density
+        private val padV = 1.6f * density
+        private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 0.9f * density
+        }
+        private val speckPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val tmpRect = RectF()
+
+        override fun getSize(paint: Paint, text: CharSequence, start: Int, end: Int, fm: Paint.FontMetricsInt?): Int {
+            return (paint.measureText(text, start, end) + padH * 2f + 2f * density).toInt()
+        }
+
+        override fun draw(
+            canvas: Canvas,
+            text: CharSequence,
+            start: Int,
+            end: Int,
+            x: Float,
+            top: Int,
+            y: Int,
+            bottom: Int,
+            paint: Paint
+        ) {
+            val tw = paint.measureText(text, start, end)
+            val fm = paint.fontMetrics
+            val rLeft = x + 1f * density
+            val rTop = y + fm.ascent - padV
+            val rRight = rLeft + tw + padH * 2f
+            val rBot = y + fm.descent + padV
+            tmpRect.set(rLeft, rTop, rRight, rBot)
+            val rad = 7f * density
+
+            if (revealed) {
+                bgPaint.color = if (onDarkBg) Color.parseColor("#26FFFFFF") else Color.parseColor("#180F172A")
+                canvas.drawRoundRect(tmpRect, rad, rad, bgPaint)
+                canvas.drawText(text, start, end, rLeft + padH, y.toFloat(), paint)
+                return
+            }
+
+            // Static Frosted Starry Dust Concealer (ZERO ValueAnimator -> 0% lag!)
+            bgPaint.color = if (onDarkBg) Color.parseColor("#54CBD5E1") else Color.parseColor("#4D475569")
+            rimPaint.color = if (onDarkBg) Color.parseColor("#55FFFFFF") else Color.parseColor("#380F172A")
+            canvas.drawRoundRect(tmpRect, rad, rad, bgPaint)
+            canvas.drawRoundRect(tmpRect, rad, rad, rimPaint)
+
+            val w = (tmpRect.width() - 6f * density).coerceAtLeast(8f)
+            val h = (tmpRect.height() - 4f * density).coerceAtLeast(6f)
+            val speckCount = (w / (3.9f * density)).toInt().coerceIn(8, 56)
+            var s = (seed * 1103515245 + 12345) xor ((end - start) * 2654435761L).toInt()
+            for (k in 0 until speckCount) {
+                s = s * 1664525 + 1013904223
+                val ux = ((s ushr 16) and 0xFFFF) / 65535f
+                s = s * 1664525 + 1013904223
+                val uy = ((s ushr 16) and 0xFFFF) / 65535f
+                val alpha = 115 + ((s ushr 8) and 0x7F)
+                val radDot = (0.75f + (((s ushr 4) and 0x7) / 7f) * 0.95f) * density
+                speckPaint.color = if (onDarkBg) Color.argb(alpha, 255, 255, 255) else Color.argb(alpha, 15, 23, 42)
+                canvas.drawCircle(tmpRect.left + 3f * density + ux * w, tmpRect.top + 2f * density + uy * h, radDot, speckPaint)
+            }
+        }
+    }
     internal val MD_PILL_LINK_RX = Regex("""\[\[([a-zA-Z]+):\[([^\]\n]+)\]\((https?://[^\s)]+|www\.[^\s)]+)\)\]\]""", RegexOption.IGNORE_CASE)
     internal val MD_ESCAPE_RX = Regex("""\\([\\`*_{}\[\]()#+\-.!~|>$])""")
 
@@ -5535,7 +5674,7 @@ internal object NovaChatEngine {
         if (MD_BOLD_ITALIC_STAR_RX.containsMatchIn(s) || MD_BOLD_ITALIC_UND_RX.containsMatchIn(s)) return true
         if (MD_BOLD2_RX.containsMatchIn(s) || MD_BOLD_UND_RX.containsMatchIn(s)) return true
         if (MD_ITALIC_STAR_RX.containsMatchIn(s) || MD_ITALIC_RX.containsMatchIn(s)) return true
-        if (MD_STRIKE_RX.containsMatchIn(s) || MD_CODE_RX.containsMatchIn(s)) return true
+        if (MD_STRIKE_RX.containsMatchIn(s) || MD_SPOILER_RX.containsMatchIn(s) || MD_CODE_RX.containsMatchIn(s)) return true
         if (MD_PILL_LINK_RX.containsMatchIn(s) || MD_LINK_RX.containsMatchIn(s)) return true
         if (Regex("""\[\[[a-zA-Z]+:[^\]]+\]\]""").containsMatchIn(s)) return true
         if (Regex("""(?m)^(#{1,6}\s+\S|>{1,4}\s+\S|\s*[-*+]\s+\[[ xX]\]\s+\S)""").containsMatchIn(s)) return true
@@ -5621,7 +5760,7 @@ internal object NovaChatEngine {
         val hasMention = raw.contains('@')
         val hasUrl = raw.contains("http", ignoreCase = true) || raw.contains("www.", ignoreCase = true)
         val hasEmoji = containsPossibleEmojiChar(raw)
-        val hasMd = enableMarkdown && (raw.contains('*') || raw.contains('_') || raw.contains('~') || raw.contains('`') || raw.contains('\\'))
+        val hasMd = enableMarkdown && (raw.contains('*') || raw.contains('_') || raw.contains('~') || raw.contains("||") || raw.contains('`') || raw.contains('\\'))
         val hasRich = enableMarkdown && hasInlineRichMathOrPillFast(raw)
         val hasSearch = searchHighlightQuery.isNotBlank()
         if (!hasMention && !hasUrl && !hasEmoji && !hasMd && !hasRich && !hasSearch) return "$raw\u200A"
@@ -5864,6 +6003,25 @@ internal object NovaChatEngine {
             applyMd(MD_ITALIC_STAR_RX) { StyleSpan(Typeface.ITALIC) }
             applyMd(MD_ITALIC_RX) { StyleSpan(Typeface.ITALIC) }
             applyMd(MD_STRIKE_RX) { StrikethroughSpan() }
+            if (ssb.toString().contains("||")) {
+                val spHits = MD_SPOILER_RX.findAll(ssb.toString()).toList().reversed()
+                for ((idxHit, sm) in spHits.withIndex()) {
+                    val s = sm.range.first; val e = sm.range.last + 1
+                    val inner = sm.groupValues[1]
+                    ssb.replace(s, e, inner)
+                    val spoilerSpan = ChatSpoilerSpan(onDarkBg = onDarkBg, density = dNow, seed = inner.hashCode() + idxHit * 31)
+                    ssb.setSpan(spoilerSpan, s, s + inner.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    ssb.setSpan(object : android.text.style.ClickableSpan() {
+                        override fun onClick(widget: View) {
+                            spoilerSpan.revealed = !spoilerSpan.revealed
+                            widget.invalidate()
+                        }
+                        override fun updateDrawState(ds: android.text.TextPaint) {
+                            ds.isUnderlineText = false
+                        }
+                    }, s, s + inner.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+            }
         }
 
         // 10. Restore stashed inline `code` spans as clean monospace chips
@@ -5939,6 +6097,562 @@ internal object NovaChatEngine {
         }
         ssb.append("\u200A")
         return ssb
+    }
+
+    // ================= PRO-LEVEL STATIC CHAT BUBBLE STYLE ENGINE (ZERO-LAG 144Hz CANVAS) =================
+
+    internal data class ChatBubbleConfig(
+        val styleId: String = "DEFAULT", // DEFAULT | MOCHI | BUNNY | STARRY | STITCH | CHROME | WASHI
+        val isSyncedBoth: Boolean = false
+    )
+
+    internal data class ChatBubbleStyleDef(
+        val id: String,
+        val name: String,
+        val badge: String, // CLASSIC | CUTE | ALAG
+        val tagline: String,
+        val swatchMineStart: Int,
+        val swatchMineEnd: Int,
+        val swatchAccent: Int
+    )
+
+    internal data class BubbleStylePalette(
+        val textColor: Int,
+        val metaColor: Int,
+        val mentionColor: Int,
+        val onDarkBg: Boolean,
+        val extraTopPadDp: Int,
+        val extraBottomPadDp: Int,
+        val extraHorizPadDp: Int
+    )
+
+    internal val CHAT_BUBBLE_STYLES: List<ChatBubbleStyleDef> = listOf(
+        ChatBubbleStyleDef("DEFAULT", "Classic Glass", "CLASSIC", "Clean signature NovaPulse look", Color.parseColor("#3B82F6"), Color.parseColor("#2563EB"), Color.parseColor("#93C5FD")),
+        ChatBubbleStyleDef("MOCHI", "Mochi Clay", "CUTE", "3D squishy marshmallow blush", Color.parseColor("#FB7185"), Color.parseColor("#E11D48"), Color.parseColor("#FDA4AF")),
+        ChatBubbleStyleDef("BUNNY", "Bunny Hop", "CUTE", "Sculpted kawaii bunny ears", Color.parseColor("#A78BFA"), Color.parseColor("#7C3AED"), Color.parseColor("#F9A8D4")),
+        ChatBubbleStyleDef("STARRY", "Starry Milk", "CUTE", "Crescent moon & gold sparkles", Color.parseColor("#60A5FA"), Color.parseColor("#4F46E5"), Color.parseColor("#FDE68A")),
+        ChatBubbleStyleDef("STITCH", "Cozy Stitch", "CUTE", "Plush fabric + thread stitch", Color.parseColor("#2DD4BF"), Color.parseColor("#0D9488"), Color.parseColor("#99F6E4")),
+        ChatBubbleStyleDef("CHROME", "Liquid Chrome", "ALAG", "Polished prism titanium glass", Color.parseColor("#1E3A8A"), Color.parseColor("#0F172A"), Color.parseColor("#38BDF8")),
+        ChatBubbleStyleDef("WASHI", "Washi Tape", "ALAG", "Aesthetic taped paper note", Color.parseColor("#FFE4E6"), Color.parseColor("#FECDD3"), Color.parseColor("#FB7185"))
+    )
+
+    internal fun getChatBubbleConfig(ctx: Context, myUid: String, friendUid: String): ChatBubbleConfig {
+        val ck = canonicalChatKey(myUid, friendUid)
+        val raw = fPrefs(ctx).getString("chat_bubble_v1_$ck", "").orEmpty()
+        if (raw.isBlank()) return ChatBubbleConfig()
+        return try {
+            val o = JSONObject(raw)
+            val id = o.optString("styleId", "DEFAULT").trim().uppercase(Locale.ENGLISH)
+            val valid = if (CHAT_BUBBLE_STYLES.any { it.id == id }) id else "DEFAULT"
+            ChatBubbleConfig(styleId = valid, isSyncedBoth = o.optBoolean("isSyncedBoth", false))
+        } catch (_: Throwable) { ChatBubbleConfig() }
+    }
+
+    internal fun setChatBubbleConfigLocal(ctx: Context, myUid: String, friendUid: String, cfg: ChatBubbleConfig) {
+        val ck = canonicalChatKey(myUid, friendUid)
+        val ed = fPrefs(ctx).edit()
+        if (cfg.styleId == "DEFAULT" && !cfg.isSyncedBoth) {
+            ed.remove("chat_bubble_v1_$ck")
+        } else {
+            val o = JSONObject().apply {
+                put("styleId", cfg.styleId)
+                put("isSyncedBoth", cfg.isSyncedBoth)
+            }
+            ed.putString("chat_bubble_v1_$ck", o.toString())
+        }
+        ed.apply()
+    }
+
+    internal fun formatChatBubbleStyleLabel(cfg: ChatBubbleConfig): String {
+        val nm = CHAT_BUBBLE_STYLES.firstOrNull { it.id == cfg.styleId }?.name ?: "Classic Glass"
+        if (cfg.styleId == "DEFAULT") return nm
+        val scope = if (cfg.isSyncedBoth) "Both Sides" else "Only You"
+        return "$nm • $scope"
+    }
+
+    internal fun applyChatBubbleStyle(
+        ctx: Context,
+        friendUid: String,
+        styleIdRaw: String,
+        forBothSides: Boolean
+    ) {
+        val app = ctx.applicationContext
+        val myUid = resolveMyUid(app)
+        val myName = resolveMyName(app)
+        val fKey = safeKey(friendUid)
+        val styleId = styleIdRaw.trim().uppercase(Locale.ENGLISH).takeIf { id -> CHAT_BUBBLE_STYLES.any { it.id == id } } ?: "DEFAULT"
+        val styleName = CHAT_BUBBLE_STYLES.firstOrNull { it.id == styleId }?.name ?: "Classic Glass"
+        val cfg = ChatBubbleConfig(styleId = styleId, isSyncedBoth = forBothSides)
+        setChatBubbleConfigLocal(app, myUid, friendUid, cfg)
+        mainHandler.post {
+            for (bl in chatBubbleStyleListeners) {
+                try { bl.invoke(fKey, cfg) } catch (_: Throwable) {}
+            }
+        }
+
+        if (forBothSides) {
+            val now = System.currentTimeMillis()
+            val sysTxt = if (styleId == "DEFAULT") {
+                "You reset the chat bubbles to Classic for both sides"
+            } else {
+                "You changed the chat bubbles to $styleName for both sides"
+            }
+            val cur = getLocalMessagesWith(app, fKey).toMutableList()
+            cur.add(
+                DirectChatMessage(
+                    id = "sys_bub_${now}_${(10..99).random()}",
+                    senderUid = "__system__",
+                    text = sysTxt,
+                    tsMs = now,
+                    sentToCloud = true,
+                    isSystemMsg = true
+                )
+            )
+            saveLocalMessagesWith(app, fKey, cur)
+            notifyChatUpdated(fKey)
+            ioExec.execute {
+                pushEphemeralBridgePacket(
+                    targetUid = friendUid,
+                    pktId = "bub_${myUid}_$now",
+                    payload = hashMapOf<String, Any>(
+                        "type" to "CHAT_BUBBLE_STYLE",
+                        "fromUid" to myUid,
+                        "fromName" to myName,
+                        "styleId" to styleId,
+                        "styleName" to styleName,
+                        "forBothSides" to true,
+                        "tsMs" to now
+                    )
+                )
+            }
+        }
+    }
+
+    internal fun resolveBubbleStylePalette(styleId: String, isMine: Boolean, isLight: Boolean): BubbleStylePalette {
+        return when (styleId.uppercase(Locale.ENGLISH)) {
+            "MOCHI" -> if (isMine) {
+                BubbleStylePalette(Color.WHITE, Color.parseColor("#FFE4E6"), Color.parseColor("#FEF08A"), true, 3, 3, 4)
+            } else if (isLight) {
+                BubbleStylePalette(Color.parseColor("#3B1C2E"), Color.parseColor("#9D4B72"), Color.parseColor("#E11D48"), false, 3, 3, 4)
+            } else {
+                BubbleStylePalette(Color.parseColor("#FFF1F2"), Color.parseColor("#FDA4AF"), Color.parseColor("#FDE047"), true, 3, 3, 4)
+            }
+            "BUNNY" -> if (isMine) {
+                BubbleStylePalette(Color.WHITE, Color.parseColor("#EDE9FE"), Color.parseColor("#FEF08A"), true, 14, 2, 3)
+            } else if (isLight) {
+                BubbleStylePalette(Color.parseColor("#2E1065"), Color.parseColor("#7C3AED"), Color.parseColor("#6D28D9"), false, 14, 2, 3)
+            } else {
+                BubbleStylePalette(Color.parseColor("#F5F3FF"), Color.parseColor("#C4B5FD"), Color.parseColor("#F9A8D4"), true, 14, 2, 3)
+            }
+            "STARRY" -> if (isMine) {
+                BubbleStylePalette(Color.WHITE, Color.parseColor("#E0E7FF"), Color.parseColor("#FDE68A"), true, 3, 3, 4)
+            } else if (isLight) {
+                BubbleStylePalette(Color.parseColor("#1E293B"), Color.parseColor("#6366F1"), Color.parseColor("#2563EB"), false, 3, 3, 4)
+            } else {
+                BubbleStylePalette(Color.parseColor("#F8FAFC"), Color.parseColor("#BAE6FD"), Color.parseColor("#FDE68A"), true, 3, 3, 4)
+            }
+            "STITCH" -> if (isMine) {
+                BubbleStylePalette(Color.WHITE, Color.parseColor("#CCFBF1"), Color.parseColor("#FEF08A"), true, 4, 4, 6)
+            } else if (isLight) {
+                BubbleStylePalette(Color.parseColor("#3F2E21"), Color.parseColor("#926B48"), Color.parseColor("#0F766E"), false, 4, 4, 6)
+            } else {
+                BubbleStylePalette(Color.parseColor("#FEF3C7"), Color.parseColor("#D6B688"), Color.parseColor("#5EEAD4"), true, 4, 4, 6)
+            }
+            "CHROME" -> if (isMine) {
+                BubbleStylePalette(Color.parseColor("#F0F9FF"), Color.parseColor("#7DD3FC"), Color.parseColor("#FDE047"), true, 2, 2, 3)
+            } else if (isLight) {
+                BubbleStylePalette(Color.parseColor("#0F172A"), Color.parseColor("#475569"), Color.parseColor("#2563EB"), false, 2, 2, 3)
+            } else {
+                BubbleStylePalette(Color.parseColor("#F1F5F9"), Color.parseColor("#CBD5E1"), Color.parseColor("#38BDF8"), true, 2, 2, 3)
+            }
+            "WASHI" -> if (isMine) {
+                if (isLight) {
+                    BubbleStylePalette(Color.parseColor("#3B1427"), Color.parseColor("#9F1239"), Color.parseColor("#BE123C"), false, 11, 4, 4)
+                } else {
+                    BubbleStylePalette(Color.parseColor("#341322"), Color.parseColor("#9F1239"), Color.parseColor("#BE123C"), false, 11, 4, 4)
+                }
+            } else if (isLight) {
+                BubbleStylePalette(Color.parseColor("#1E293B"), Color.parseColor("#64748B"), Color.parseColor("#0284C7"), false, 11, 4, 4)
+            } else {
+                BubbleStylePalette(Color.parseColor("#F8FAFC"), Color.parseColor("#94A3B8"), Color.parseColor("#7DD3FC"), true, 11, 4, 4)
+            }
+            else -> if (isMine) {
+                BubbleStylePalette(Color.WHITE, Color.parseColor("#DBEAFE"), Color.parseColor("#FEF08A"), true, 0, 0, 0)
+            } else if (isLight) {
+                BubbleStylePalette(Color.parseColor("#0F172A"), Color.parseColor("#94A3B8"), Color.parseColor("#2563EB"), false, 0, 0, 0)
+            } else {
+                BubbleStylePalette(Color.parseColor("#F1F5F9"), Color.parseColor("#7C8DA6"), Color.parseColor("#93C5FD"), true, 0, 0, 0)
+            }
+        }
+    }
+
+    /**
+     * Ultra-Real 144Hz Static Custom Canvas Chat Bubble Drawable:
+     * Zero per-frame allocations, zero infinite animators, crisp tactile realism on every style!
+     */
+    internal class NovaChatBubbleDrawable(
+        ctx: Context,
+        private val styleId: String,
+        private val isMine: Boolean,
+        private val isLight: Boolean,
+        private val samePrev: Boolean,
+        private val sameNext: Boolean
+    ) : Drawable() {
+        private val d = ctx.resources.displayMetrics.density
+        private fun dp(v: Float): Float = v * d
+
+        private val bodyPath = Path()
+        private val accentPath = Path()
+        private val extraPath = Path()
+        private val bodyRect = RectF()
+        private val glossRect = RectF()
+        private val innerRect = RectF()
+
+        private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val glossPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+        private val detailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val detailStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+
+        private var cachedW = -1
+        private var cachedH = -1
+
+        private fun cornerRadiiFor(rBig: Float, rJoin: Float, rTail: Float): FloatArray {
+            return if (isMine) {
+                val tr = if (samePrev) rJoin else rBig
+                val br = if (sameNext) rJoin else rTail
+                floatArrayOf(rBig, rBig, tr, tr, br, br, rBig, rBig)
+            } else {
+                val tl = if (samePrev) rJoin else rBig
+                val bl = if (sameNext) rJoin else rTail
+                floatArrayOf(tl, tl, rBig, rBig, rBig, rBig, bl, bl)
+            }
+        }
+
+        private fun addFourPointStar(path: Path, cx: Float, cy: Float, outerR: Float, innerR: Float) {
+            path.moveTo(cx, cy - outerR)
+            path.quadTo(cx + innerR * 0.4f, cy - innerR * 0.4f, cx + outerR, cy)
+            path.quadTo(cx + innerR * 0.4f, cy + innerR * 0.4f, cx, cy + outerR)
+            path.quadTo(cx - innerR * 0.4f, cy + innerR * 0.4f, cx - outerR, cy)
+            path.quadTo(cx - innerR * 0.4f, cy - innerR * 0.4f, cx, cy - outerR)
+            path.close()
+        }
+
+        override fun onBoundsChange(bounds: android.graphics.Rect) {
+            super.onBoundsChange(bounds)
+            val w = bounds.width().toFloat()
+            val h = bounds.height().toFloat()
+            if (w <= 2f || h <= 2f) return
+            cachedW = bounds.width(); cachedH = bounds.height()
+
+            bodyPath.reset(); accentPath.reset(); extraPath.reset()
+            fillPaint.shader = null; glossPaint.shader = null; strokePaint.shader = null
+            strokePaint.pathEffect = null; detailStrokePaint.pathEffect = null
+
+            when (styleId) {
+                "MOCHI" -> {
+                    val m = dp(1.5f)
+                    bodyRect.set(m, dp(1f), w - m, h - dp(2.2f))
+                    val rad = cornerRadiiFor(dp(23f), dp(9f), dp(8f))
+                    bodyPath.addRoundRect(bodyRect, rad, Path.Direction.CW)
+                    val cols = when {
+                        isMine -> intArrayOf(Color.parseColor("#FDA4AF"), Color.parseColor("#FB7185"), Color.parseColor("#E11D48"))
+                        isLight -> intArrayOf(Color.parseColor("#FFFFFF"), Color.parseColor("#FFF5F7"), Color.parseColor("#FCE7F3"))
+                        else -> intArrayOf(Color.parseColor("#38283E"), Color.parseColor("#2B1E31"), Color.parseColor("#211726"))
+                    }
+                    fillPaint.shader = LinearGradient(0f, bodyRect.top, w * 0.55f, bodyRect.bottom, cols, floatArrayOf(0f, 0.48f, 1f), Shader.TileMode.CLAMP)
+                    shadowPaint.color = if (isMine) Color.parseColor("#3DE11D48") else Color.parseColor("#28000000")
+                    // 3D squishy top specular highlight capsule
+                    val gw = (bodyRect.width() - dp(26f)).coerceAtLeast(dp(24f))
+                    glossRect.set(bodyRect.left + dp(13f), bodyRect.top + dp(3.2f), bodyRect.left + dp(13f) + gw, bodyRect.top + dp(11.5f))
+                    glossPaint.shader = LinearGradient(
+                        0f, glossRect.top, 0f, glossRect.bottom,
+                        if (isMine) Color.parseColor("#54FFFFFF") else if (isLight) Color.parseColor("#88FFFFFF") else Color.parseColor("#26FFFFFF"),
+                        Color.TRANSPARENT,
+                        Shader.TileMode.CLAMP
+                    )
+                    strokePaint.strokeWidth = dp(1.4f)
+                    strokePaint.shader = LinearGradient(
+                        0f, bodyRect.top, 0f, bodyRect.bottom,
+                        if (isMine) Color.parseColor("#88FFF1F2") else if (isLight) Color.parseColor("#66FBCFE8") else Color.parseColor("#55FDA4AF"),
+                        if (isMine) Color.parseColor("#55FECDD3") else if (isLight) Color.parseColor("#44F472B6") else Color.parseColor("#28FB7185"),
+                        Shader.TileMode.CLAMP
+                    )
+                }
+
+                "BUNNY" -> {
+                    val earTopSpace = dp(13.5f)
+                    val m = dp(1.5f)
+                    bodyRect.set(m, earTopSpace, w - m, h - dp(2f))
+                    val rad = cornerRadiiFor(dp(21f), dp(9f), dp(8f))
+                    bodyPath.addRoundRect(bodyRect, rad, Path.Direction.CW)
+
+                    // Sculpted upright bunny ears anchored cleanly on top corner (ZERO clipping!)
+                    val earBaseX = if (isMine) (bodyRect.right - dp(38f)).coerceAtLeast(bodyRect.left + dp(14f)) else bodyRect.left + dp(16f)
+                    val ear1 = RectF(earBaseX, dp(1.2f), earBaseX + dp(10.5f), earTopSpace + dp(8f))
+                    val ear2 = RectF(earBaseX + dp(13f), dp(2.2f), earBaseX + dp(23.5f), earTopSpace + dp(8f))
+                    accentPath.addOval(ear1, Path.Direction.CW)
+                    accentPath.addOval(ear2, Path.Direction.CW)
+
+                    val in1 = RectF(ear1.left + dp(2.8f), ear1.top + dp(2.8f), ear1.right - dp(2.8f), earTopSpace + dp(2f))
+                    val in2 = RectF(ear2.left + dp(2.8f), ear2.top + dp(2.8f), ear2.right - dp(2.8f), earTopSpace + dp(2f))
+                    extraPath.addOval(in1, Path.Direction.CW)
+                    extraPath.addOval(in2, Path.Direction.CW)
+
+                    val cols = when {
+                        isMine -> intArrayOf(Color.parseColor("#C4B5FD"), Color.parseColor("#8B5CF6"), Color.parseColor("#6D28D9"))
+                        isLight -> intArrayOf(Color.parseColor("#FFFFFF"), Color.parseColor("#FAF5FF"), Color.parseColor("#F3E8FF"))
+                        else -> intArrayOf(Color.parseColor("#322749"), Color.parseColor("#251D38"), Color.parseColor("#1D162D"))
+                    }
+                    fillPaint.shader = LinearGradient(0f, dp(1f), w * 0.45f, bodyRect.bottom, cols, floatArrayOf(0f, 0.52f, 1f), Shader.TileMode.CLAMP)
+                    shadowPaint.color = if (isMine) Color.parseColor("#387C3AED") else Color.parseColor("#28000000")
+                    detailPaint.color = if (isMine) Color.parseColor("#FBCFE8") else Color.parseColor("#F472B6")
+                    glossRect.set(bodyRect.left + dp(14f), bodyRect.top + dp(3f), bodyRect.right - dp(14f), bodyRect.top + dp(10f))
+                    glossPaint.shader = LinearGradient(
+                        0f, glossRect.top, 0f, glossRect.bottom,
+                        if (isMine) Color.parseColor("#44FFFFFF") else Color.parseColor("#1FFFFFFF"),
+                        Color.TRANSPARENT, Shader.TileMode.CLAMP
+                    )
+                    strokePaint.strokeWidth = dp(1.3f)
+                    strokePaint.color = if (isMine) Color.parseColor("#88EDE9FE") else if (isLight) Color.parseColor("#77C4B5FD") else Color.parseColor("#55A78BFA")
+                }
+
+                "STARRY" -> {
+                    val m = dp(1.5f)
+                    bodyRect.set(m, dp(1f), w - m, h - dp(2f))
+                    val rad = cornerRadiiFor(dp(20f), dp(8f), dp(7f))
+                    bodyPath.addRoundRect(bodyRect, rad, Path.Direction.CW)
+                    val cols = when {
+                        isMine -> intArrayOf(Color.parseColor("#60A5FA"), Color.parseColor("#6366F1"), Color.parseColor("#4338CA"))
+                        isLight -> intArrayOf(Color.parseColor("#FFFDF2"), Color.parseColor("#F0F7FF"), Color.parseColor("#E8EEFF"))
+                        else -> intArrayOf(Color.parseColor("#1E2949"), Color.parseColor("#151D36"), Color.parseColor("#10162B"))
+                    }
+                    fillPaint.shader = LinearGradient(0f, bodyRect.top, w, bodyRect.bottom, cols, floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
+                    shadowPaint.color = if (isMine) Color.parseColor("#344F46E5") else Color.parseColor("#24000000")
+                    strokePaint.strokeWidth = dp(1.3f)
+                    strokePaint.shader = LinearGradient(
+                        0f, bodyRect.top, w, bodyRect.bottom,
+                        if (isMine) Color.parseColor("#88FDE68A") else if (isLight) Color.parseColor("#8893C5FD") else Color.parseColor("#66FDE68A"),
+                        if (isMine) Color.parseColor("#66BAE6FD") else if (isLight) Color.parseColor("#77C4B5FD") else Color.parseColor("#4460A5FA"),
+                        Shader.TileMode.CLAMP
+                    )
+                    // Static crisp 4-point sparkles tucked neatly on edges (never blocking text!)
+                    val sx1 = if (isMine) bodyRect.left + dp(9.5f) else bodyRect.right - dp(10.5f)
+                    addFourPointStar(accentPath, sx1, bodyRect.top + dp(9.5f), dp(4.6f), dp(1.6f))
+                    addFourPointStar(accentPath, if (isMine) bodyRect.right - dp(9f) else bodyRect.left + dp(9.5f), bodyRect.top + dp(8.5f), dp(3.0f), dp(1.1f))
+                    if (bodyRect.height() > dp(42f)) {
+                        addFourPointStar(accentPath, sx1 + dp(6f), bodyRect.top + dp(16f), dp(2.2f), dp(0.8f))
+                    }
+                    detailPaint.color = if (isMine) Color.parseColor("#CCFEF08A") else if (isLight) Color.parseColor("#BBF59E0B") else Color.parseColor("#BBFDE68A")
+                }
+
+                "STITCH" -> {
+                    val m = dp(1.5f)
+                    bodyRect.set(m, dp(1f), w - m, h - dp(2.2f))
+                    val rad = cornerRadiiFor(dp(19f), dp(9f), dp(8f))
+                    bodyPath.addRoundRect(bodyRect, rad, Path.Direction.CW)
+                    val cols = when {
+                        isMine -> intArrayOf(Color.parseColor("#2DD4BF"), Color.parseColor("#14B8A6"), Color.parseColor("#0D9488"))
+                        isLight -> intArrayOf(Color.parseColor("#FFFDF5"), Color.parseColor("#FEF9E7"), Color.parseColor("#FEF3C7"))
+                        else -> intArrayOf(Color.parseColor("#332C26"), Color.parseColor("#28221D"), Color.parseColor("#1F1A16"))
+                    }
+                    fillPaint.shader = LinearGradient(0f, bodyRect.top, w * 0.4f, bodyRect.bottom, cols, floatArrayOf(0f, 0.52f, 1f), Shader.TileMode.CLAMP)
+                    shadowPaint.color = if (isMine) Color.parseColor("#300D9488") else Color.parseColor("#2A000000")
+                    strokePaint.strokeWidth = dp(1.2f)
+                    strokePaint.color = if (isMine) Color.parseColor("#55CCFBF1") else if (isLight) Color.parseColor("#66D6B688") else Color.parseColor("#44FDE68A")
+
+                    // Realistic inset sewing thread dashed line
+                    val inset = dp(4.2f)
+                    innerRect.set(bodyRect.left + inset, bodyRect.top + inset, bodyRect.right - inset, bodyRect.bottom - inset)
+                    val inRad = cornerRadiiFor(dp(15f), dp(6f), dp(5f))
+                    accentPath.addRoundRect(innerRect, inRad, Path.Direction.CW)
+                    detailStrokePaint.strokeWidth = dp(1.25f)
+                    detailStrokePaint.color = if (isMine) Color.parseColor("#B8F0FDFA") else if (isLight) Color.parseColor("#99B45309") else Color.parseColor("#88FDE68A")
+                    detailStrokePaint.pathEffect = android.graphics.DashPathEffect(floatArrayOf(dp(4.6f), dp(3.4f)), 0f)
+
+                    // Tiny cute stitched heart charm in opposite top corner
+                    val hx = if (isMine) bodyRect.left + dp(10.5f) else bodyRect.right - dp(10.5f)
+                    val hy = bodyRect.top + dp(10.5f)
+                    val hs = dp(3.0f)
+                    extraPath.moveTo(hx, hy + hs * 0.85f)
+                    extraPath.cubicTo(hx - hs * 1.45f, hy - hs * 0.1f, hx - hs * 0.85f, hy - hs * 1.35f, hx, hy - hs * 0.45f)
+                    extraPath.cubicTo(hx + hs * 0.85f, hy - hs * 1.35f, hx + hs * 1.45f, hy - hs * 0.1f, hx, hy + hs * 0.85f)
+                    extraPath.close()
+                    detailPaint.color = if (isMine) Color.parseColor("#BBFEF08A") else Color.parseColor("#AAFB7185")
+                }
+
+                "CHROME" -> {
+                    val m = dp(1.5f)
+                    bodyRect.set(m, dp(1f), w - m, h - dp(2f))
+                    val rad = cornerRadiiFor(dp(17f), dp(6f), dp(4f))
+                    bodyPath.addRoundRect(bodyRect, rad, Path.Direction.CW)
+                    val cols = when {
+                        isMine -> intArrayOf(Color.parseColor("#1D4ED8"), Color.parseColor("#0F172A"), Color.parseColor("#1E3A8A"), Color.parseColor("#0B1120"))
+                        isLight -> intArrayOf(Color.parseColor("#F8FAFC"), Color.parseColor("#E2E8F0"), Color.parseColor("#FFFFFF"), Color.parseColor("#CBD5E1"))
+                        else -> intArrayOf(Color.parseColor("#253047"), Color.parseColor("#111726"), Color.parseColor("#1E293B"), Color.parseColor("#0B0F1A"))
+                    }
+                    fillPaint.shader = LinearGradient(0f, bodyRect.top, w, bodyRect.bottom, cols, floatArrayOf(0f, 0.38f, 0.70f, 1f), Shader.TileMode.CLAMP)
+                    shadowPaint.color = if (isMine) Color.parseColor("#4438BDF8") else Color.parseColor("#33000000")
+
+                    // Razor-sharp diagonal liquid-chrome specular reflection band
+                    val bw = bodyRect.width()
+                    accentPath.moveTo(bodyRect.left + bw * 0.10f, bodyRect.top)
+                    accentPath.lineTo(bodyRect.left + bw * 0.40f, bodyRect.top)
+                    accentPath.lineTo(bodyRect.left + bw * 0.16f, bodyRect.bottom)
+                    accentPath.lineTo(bodyRect.left - bw * 0.04f, bodyRect.bottom)
+                    accentPath.close()
+                    glossPaint.shader = LinearGradient(
+                        bodyRect.left, bodyRect.top, bodyRect.left + bw * 0.45f, bodyRect.bottom,
+                        if (isMine) Color.parseColor("#34FFFFFF") else if (isLight) Color.parseColor("#77FFFFFF") else Color.parseColor("#24FFFFFF"),
+                        Color.TRANSPARENT, Shader.TileMode.CLAMP
+                    )
+                    // Prismatic titanium bevel border
+                    strokePaint.strokeWidth = dp(1.55f)
+                    strokePaint.shader = LinearGradient(
+                        0f, bodyRect.top, w, bodyRect.bottom,
+                        if (isMine) intArrayOf(Color.parseColor("#7DD3FC"), Color.parseColor("#F8FAFC"), Color.parseColor("#C084FC"), Color.parseColor("#38BDF8"))
+                        else if (isLight) intArrayOf(Color.parseColor("#FFFFFF"), Color.parseColor("#94A3B8"), Color.parseColor("#38BDF8"), Color.parseColor("#CBD5E1"))
+                        else intArrayOf(Color.parseColor("#94A3B8"), Color.parseColor("#F8FAFC"), Color.parseColor("#38BDF8"), Color.parseColor("#64748B")),
+                        floatArrayOf(0f, 0.35f, 0.72f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                }
+
+                "WASHI" -> {
+                    val tapeHead = dp(9.5f)
+                    val m = dp(2f)
+                    bodyRect.set(m, tapeHead, w - m, h - dp(3f))
+                    bodyPath.addRoundRect(bodyRect, dp(10f), dp(10f), Path.Direction.CW)
+                    val cols = when {
+                        isMine -> intArrayOf(Color.parseColor("#FFF1F2"), Color.parseColor("#FFE4E6"))
+                        isLight -> intArrayOf(Color.parseColor("#FFFDF7"), Color.parseColor("#FEF9E7"))
+                        else -> intArrayOf(Color.parseColor("#232938"), Color.parseColor("#191E2A"))
+                    }
+                    fillPaint.shader = LinearGradient(0f, bodyRect.top, 0f, bodyRect.bottom, cols, null, Shader.TileMode.CLAMP)
+                    shadowPaint.color = Color.parseColor("#3A05070D")
+                    strokePaint.strokeWidth = dp(1.1f)
+                    strokePaint.color = if (isMine) Color.parseColor("#88FDA4AF") else if (isLight) Color.parseColor("#55CBD5E1") else Color.parseColor("#33FFFFFF")
+
+                    // Subtle stationery notebook ruling lines
+                    detailStrokePaint.strokeWidth = dp(0.7f)
+                    detailStrokePaint.color = if (isMine) Color.parseColor("#16BE123C") else if (isLight) Color.parseColor("#120F172A") else Color.parseColor("#14FFFFFF")
+
+                    // Realistic translucent diagonal Washi Tape strip at top-center/corner
+                    val tapeW = dp(44f).coerceAtMost(bodyRect.width() * 0.44f)
+                    val tapeH = dp(12.5f)
+                    val tx = if (isMine) (bodyRect.right - tapeW - dp(12f)).coerceAtLeast(bodyRect.left + dp(8f)) else bodyRect.left + dp(12f)
+                    val ty = dp(2.2f)
+                    val slant = if (isMine) dp(3.5f) else -dp(3.5f)
+                    accentPath.moveTo(tx, ty + (if (slant > 0) 0f else -slant))
+                    accentPath.lineTo(tx + tapeW, ty + (if (slant > 0) slant else 0f))
+                    // Serrated right tape edge
+                    accentPath.lineTo(tx + tapeW - dp(2.2f), ty + tapeH * 0.35f + (if (slant > 0) slant else 0f))
+                    accentPath.lineTo(tx + tapeW, ty + tapeH * 0.68f + (if (slant > 0) slant else 0f))
+                    accentPath.lineTo(tx + tapeW - dp(1.5f), ty + tapeH + (if (slant > 0) slant else 0f))
+                    accentPath.lineTo(tx, ty + tapeH + (if (slant > 0) 0f else -slant))
+                    // Serrated left tape edge
+                    accentPath.lineTo(tx + dp(2.2f), ty + tapeH * 0.65f + (if (slant > 0) 0f else -slant))
+                    accentPath.lineTo(tx, ty + tapeH * 0.32f + (if (slant > 0) 0f else -slant))
+                    accentPath.close()
+                    detailPaint.color = if (isMine) Color.parseColor("#CCFB7185") else Color.parseColor("#CC38BDF8")
+                }
+            }
+        }
+
+        override fun draw(canvas: Canvas) {
+            if (cachedW <= 2 || cachedH <= 2) return
+            when (styleId) {
+                "MOCHI" -> {
+                    canvas.save()
+                    canvas.translate(0f, dp(1.8f))
+                    canvas.drawPath(bodyPath, shadowPaint)
+                    canvas.restore()
+                    canvas.drawPath(bodyPath, fillPaint)
+                    canvas.save()
+                    canvas.clipPath(bodyPath)
+                    canvas.drawRoundRect(glossRect, dp(6f), dp(6f), glossPaint)
+                    canvas.restore()
+                    canvas.drawPath(bodyPath, strokePaint)
+                }
+                "BUNNY" -> {
+                    canvas.save()
+                    canvas.translate(0f, dp(1.6f))
+                    canvas.drawPath(bodyPath, shadowPaint)
+                    canvas.restore()
+                    // Ears behind + seamlessly merged with body
+                    canvas.drawPath(accentPath, fillPaint)
+                    canvas.drawPath(accentPath, strokePaint)
+                    canvas.drawPath(extraPath, detailPaint)
+                    canvas.drawPath(bodyPath, fillPaint)
+                    canvas.save()
+                    canvas.clipPath(bodyPath)
+                    canvas.drawRoundRect(glossRect, dp(5f), dp(5f), glossPaint)
+                    canvas.restore()
+                    canvas.drawPath(bodyPath, strokePaint)
+                }
+                "STARRY" -> {
+                    canvas.save()
+                    canvas.translate(0f, dp(1.5f))
+                    canvas.drawPath(bodyPath, shadowPaint)
+                    canvas.restore()
+                    canvas.drawPath(bodyPath, fillPaint)
+                    canvas.save()
+                    canvas.clipPath(bodyPath)
+                    canvas.drawPath(accentPath, detailPaint)
+                    canvas.restore()
+                    canvas.drawPath(bodyPath, strokePaint)
+                }
+                "STITCH" -> {
+                    canvas.save()
+                    canvas.translate(0f, dp(1.6f))
+                    canvas.drawPath(bodyPath, shadowPaint)
+                    canvas.restore()
+                    canvas.drawPath(bodyPath, fillPaint)
+                    canvas.drawPath(bodyPath, strokePaint)
+                    canvas.drawPath(accentPath, detailStrokePaint)
+                    canvas.drawPath(extraPath, detailPaint)
+                }
+                "CHROME" -> {
+                    canvas.save()
+                    canvas.translate(0f, dp(1.5f))
+                    canvas.drawPath(bodyPath, shadowPaint)
+                    canvas.restore()
+                    canvas.drawPath(bodyPath, fillPaint)
+                    canvas.save()
+                    canvas.clipPath(bodyPath)
+                    canvas.drawPath(accentPath, glossPaint)
+                    canvas.restore()
+                    canvas.drawPath(bodyPath, strokePaint)
+                }
+                "WASHI" -> {
+                    canvas.save()
+                    canvas.translate(dp(2.2f), dp(2.4f))
+                    canvas.drawPath(bodyPath, shadowPaint)
+                    canvas.restore()
+                    canvas.drawPath(bodyPath, fillPaint)
+                    canvas.save()
+                    canvas.clipPath(bodyPath)
+                    var ly = bodyRect.top + dp(18f)
+                    while (ly < bodyRect.bottom - dp(6f)) {
+                        canvas.drawLine(bodyRect.left + dp(8f), ly, bodyRect.right - dp(8f), ly, detailStrokePaint)
+                        ly += dp(16f)
+                    }
+                    canvas.restore()
+                    canvas.drawPath(bodyPath, strokePaint)
+                    canvas.drawPath(accentPath, detailPaint)
+                }
+            }
+        }
+
+        override fun setAlpha(alpha: Int) {}
+        override fun setColorFilter(colorFilter: ColorFilter?) {}
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
     }
 
     // ================= BOTH-SIDE & SINGLE-SIDE CHAT WALLPAPER ENGINE =================
@@ -6111,12 +6825,45 @@ internal object NovaChatEngine {
     internal fun applyChatWallpaperLocallyOnly(
         ctx: Context,
         friendUid: String,
-        cfg: ChatWallpaperConfig
+        cfg: ChatWallpaperConfig,
+        adoptedFromFriend: Boolean = false,
+        adoptedFriendName: String = ""
     ) {
         val app = ctx.applicationContext
         val myUid = resolveMyUid(app)
+        val myName = resolveMyName(app)
         val fKey = safeKey(friendUid)
         val finalCfg = cfg.copy(isSyncedBoth = false)
+
+        fun emitAdoptedNoticeBothSides() {
+            if (!adoptedFromFriend) return
+            val now = System.currentTimeMillis()
+            val peerLbl = adoptedFriendName.ifBlank { friendProfiles[friendUid]?.name ?: "Friend" }
+            val cur = getLocalMessagesWith(app, fKey).toMutableList()
+            cur.add(
+                DirectChatMessage(
+                    id = "sys_wpa_${now}_${(10..99).random()}",
+                    senderUid = "__system__",
+                    text = "You set ${peerLbl}'s wallpaper as your own for this chat",
+                    tsMs = now,
+                    sentToCloud = true,
+                    isSystemMsg = true
+                )
+            )
+            saveLocalMessagesWith(app, fKey, cur)
+            notifyChatUpdated(fKey)
+            pushEphemeralBridgePacket(
+                targetUid = friendUid,
+                pktId = "wpa_${myUid}_$now",
+                payload = hashMapOf<String, Any>(
+                    "type" to "CHAT_WALLPAPER_ADOPTED",
+                    "fromUid" to myUid,
+                    "fromName" to myName,
+                    "tsMs" to now
+                )
+            )
+        }
+
         if (finalCfg.kind == "PHOTO" && (finalCfg.localPath.isBlank() || !java.io.File(finalCfg.localPath).exists()) && finalCfg.cloudUrl.startsWith("http")) {
             mediaIoExec.execute {
                 var savedPath = ""
@@ -6142,6 +6889,7 @@ internal object NovaChatEngine {
                             try { wl.invoke(fKey, ready) } catch (_: Throwable) {}
                         }
                     }
+                    emitAdoptedNoticeBothSides()
                 }
             }
             return
@@ -6152,6 +6900,7 @@ internal object NovaChatEngine {
                 try { wl.invoke(fKey, finalCfg) } catch (_: Throwable) {}
             }
         }
+        emitAdoptedNoticeBothSides()
     }
 
     internal fun applyChatWallpaper(
@@ -6175,10 +6924,10 @@ internal object NovaChatEngine {
         val now = System.currentTimeMillis()
         val sysMsgId = "sys_wp_${now}_${(10..99).random()}"
         val labelTxt = when {
-            finalCfg.kind == "DEFAULT" && forBothSides -> "You reset the chat background for both sides"
-            finalCfg.kind == "DEFAULT" -> "You reset the chat background"
-            forBothSides -> "You changed the chat background for both sides"
-            else -> "You changed the chat background"
+            finalCfg.kind == "DEFAULT" && forBothSides -> "You reset the chat wallpaper for both sides"
+            finalCfg.kind == "DEFAULT" -> "You reset the chat wallpaper"
+            forBothSides -> "You set a new wallpaper for both sides"
+            else -> "You set a new wallpaper for this chat"
         }
         val metaJson = buildWallpaperEventMetaJson(finalCfg, forBothSides, myName, changedByMe = true)
         val cur = getLocalMessagesWith(app, fKey).toMutableList()
@@ -8288,7 +9037,10 @@ internal object NovaChatEngine {
         val name: String,
         val authorName: String = "",
         val createdAtMs: Long = 0L,
-        val items: MutableList<StickerPackItem> = mutableListOf()
+        val items: MutableList<StickerPackItem> = mutableListOf(),
+        val useCount: Int = 0,
+        val sortWeight: Int = 0,
+        val lastUsedMs: Long = 0L
     )
 
     private val stickerPacksLock = Any()
@@ -8826,18 +9578,141 @@ internal object NovaChatEngine {
         }
     }
 
+    internal fun getLastTargetStickerPackId(ctx: Context): String =
+        try { getRecentStickersPref(ctx).getString("last_target_pack_id_v1", "").orEmpty().trim() } catch (_: Throwable) { "" }
+
+    internal fun setLastTargetStickerPackId(ctx: Context, packId: String) {
+        val clean = packId.trim()
+        if (clean.isBlank()) return
+        try { getRecentStickersPref(ctx).edit().putString("last_target_pack_id_v1", clean).apply() } catch (_: Throwable) {}
+    }
+
     internal fun recordRecentStickerUsed(ctx: Context, hash: String) {
         val clean = hash.trim().lowercase(Locale.ENGLISH)
         if (clean.isBlank()) return
+        val app = ctx.applicationContext
         ioExec.execute {
             try {
-                val sp = getRecentStickersPref(ctx)
+                val sp = getRecentStickersPref(app)
                 val cur = sp.getString("recent_hashes", "").orEmpty()
                     .split(",").map { it.trim() }.filter { it.isNotBlank() && it != clean }.toMutableList()
                 cur.add(0, clean)
                 sp.edit().putString("recent_hashes", cur.take(36).joinToString(",")).apply()
+
+                // Auto-boost usage & bubble most-used packs forward automatically!
+                var orderChanged = false
+                val now = System.currentTimeMillis()
+                synchronized(stickerPacksLock) {
+                    val packs = loadStickerPacksLocked(app)
+                    val prevIds = packs.map { it.id }
+                    var touched = false
+                    for (i in packs.indices) {
+                        val p = packs[i]
+                        if (p.items.any { it.hash.equals(clean, ignoreCase = true) }) {
+                            packs[i] = p.copy(
+                                useCount = p.useCount + 1,
+                                sortWeight = p.sortWeight + 1,
+                                lastUsedMs = now
+                            )
+                            touched = true
+                        }
+                    }
+                    if (touched) {
+                        packs.sortWith(
+                            compareByDescending<StickerPack> { it.sortWeight }
+                                .thenByDescending { it.useCount }
+                                .thenByDescending { it.lastUsedMs }
+                        )
+                        orderChanged = packs.map { it.id } != prevIds
+                        saveStickerPacksLocked(app, packs)
+                    }
+                }
+                if (orderChanged) notifyStickerPacksChanged()
             } catch (_: Throwable) {}
         }
+    }
+
+    internal fun reorderStickerPackToIndex(ctx: Context, packId: String, targetNonEmptyIdx: Int): Boolean {
+        val app = ctx.applicationContext
+        val moved = synchronized(stickerPacksLock) {
+            val packs = loadStickerPacksLocked(app)
+            val fromAllIdx = packs.indexOfFirst { it.id == packId }
+            if (fromAllIdx < 0) return@synchronized false
+            val nonEmpty = packs.filter { it.items.isNotEmpty() }.toMutableList()
+            val emptyOnes = packs.filter { it.items.isEmpty() }
+            val curNeIdx = nonEmpty.indexOfFirst { it.id == packId }
+            if (curNeIdx < 0) {
+                val item = packs.removeAt(fromAllIdx)
+                val clamped = targetNonEmptyIdx.coerceIn(0, packs.size)
+                packs.add(clamped, item)
+            } else {
+                val clamped = targetNonEmptyIdx.coerceIn(0, nonEmpty.lastIndex)
+                if (clamped == curNeIdx) return@synchronized false
+                val item = nonEmpty.removeAt(curNeIdx)
+                nonEmpty.add(clamped, item)
+                packs.clear()
+                packs.addAll(nonEmpty)
+                packs.addAll(emptyOnes)
+            }
+            // Assign descending sortWeight with a 4-point cushion so dragged order sticks immediately
+            // while still allowing a heavily-used pack to naturally bubble ahead later!
+            val total = packs.size
+            val baseMax = (packs.maxOfOrNull { maxOf(it.useCount, it.sortWeight) } ?: 0).coerceAtMost(5000)
+            for (i in packs.indices) {
+                val w = baseMax + (total - i) * 4
+                packs[i] = packs[i].copy(sortWeight = w)
+            }
+            saveStickerPacksLocked(app, packs)
+            true
+        }
+        if (moved) {
+            notifyStickerPacksChanged()
+            pushStickerPacksToCloudAsync(app)
+        }
+        return moved
+    }
+
+    internal fun moveStickerPackStep(ctx: Context, packId: String, delta: Int): Boolean {
+        val app = ctx.applicationContext
+        val moved = synchronized(stickerPacksLock) {
+            val packs = loadStickerPacksLocked(app)
+            val idx = packs.indexOfFirst { it.id == packId }
+            if (idx < 0) return@synchronized false
+            val dst = (idx + delta).coerceIn(0, packs.lastIndex)
+            if (dst == idx) return@synchronized false
+            val item = packs.removeAt(idx)
+            packs.add(dst, item)
+            val total = packs.size
+            val baseMax = (packs.maxOfOrNull { maxOf(it.useCount, it.sortWeight) } ?: 0).coerceAtMost(5000)
+            for (i in packs.indices) {
+                packs[i] = packs[i].copy(sortWeight = baseMax + (total - i) * 4)
+            }
+            saveStickerPacksLocked(app, packs)
+            true
+        }
+        if (moved) {
+            notifyStickerPacksChanged()
+            pushStickerPacksToCloudAsync(app)
+        }
+        return moved
+    }
+
+    internal fun sortStickerPacksByMostUsed(ctx: Context) {
+        val app = ctx.applicationContext
+        synchronized(stickerPacksLock) {
+            val packs = loadStickerPacksLocked(app)
+            for (i in packs.indices) {
+                packs[i] = packs[i].copy(sortWeight = packs[i].useCount)
+            }
+            packs.sortWith(
+                compareByDescending<StickerPack> { it.useCount }
+                    .thenByDescending { it.lastUsedMs }
+                    .thenByDescending { it.items.size }
+            )
+            saveStickerPacksLocked(app, packs)
+        }
+        notifyStickerPacksChanged()
+        pushStickerPacksToCloudAsync(app)
     }
 
     internal fun getRecentStickerHashes(ctx: Context): List<String> {
@@ -8879,6 +9754,9 @@ internal object NovaChatEngine {
                     put("name", p.name)
                     put("authorName", p.authorName)
                     put("createdAtMs", p.createdAtMs)
+                    if (p.useCount > 0) put("useCount", p.useCount)
+                    if (p.sortWeight > 0) put("sortWeight", p.sortWeight)
+                    if (p.lastUsedMs > 0L) put("lastUsedMs", p.lastUsedMs)
                 }
                 val iArr = JSONArray()
                 for (it in p.items) {
@@ -8945,7 +9823,10 @@ internal object NovaChatEngine {
                             )
                         )
                     }
-                    list.add(StickerPack(pid, pName, author, created, items))
+                    val useCnt = o.optInt("useCount", 0)
+                    val sortW = o.optInt("sortWeight", useCnt)
+                    val lastUse = o.optLong("lastUsedMs", 0L)
+                    list.add(StickerPack(pid, pName, author, created, items, useCnt, sortW, lastUse))
                 }
             } catch (_: Throwable) {}
         }
@@ -9108,6 +9989,7 @@ internal object NovaChatEngine {
                 created
             }
         }
+        if (packId.isNotBlank()) setLastTargetStickerPackId(app, packId)
         cacheSingleStickerThumbSync(app, cachedF, 220)
         if (notifyChange) notifyStickerPacksChanged()
         if (syncCloud) {
@@ -9835,9 +10717,12 @@ internal object NovaChatEngine {
         fun dp(v: Int): Int = (v * d).toInt()
         val textP = if (lightMode) Color.parseColor("#0F172A") else Color.parseColor("#F1F5F9")
         val textS = if (lightMode) Color.parseColor("#64748B") else Color.parseColor("#94A3B8")
-        val pillBg = if (lightMode) Color.parseColor("#F1F5F9") else Color.parseColor("#1C2436")
-        val strokeCol = if (lightMode) Color.parseColor("#180F172A") else Color.parseColor("#24FFFFFF")
+        val pillBg = if (lightMode) Color.parseColor("#F1F5F9") else Color.parseColor("#182032")
+        val strokeCol = if (lightMode) Color.parseColor("#1A0F172A") else Color.parseColor("#2AFFFFFF")
         val accent = Color.parseColor("#2563EB")
+        val accentSky = Color.parseColor("#3B82F6")
+        val green = Color.parseColor("#10B981")
+        val emojiTf = getIosEmojiTypeface(activity) ?: Typeface.DEFAULT
 
         val dlg = Dialog(activity)
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
@@ -9845,43 +10730,49 @@ internal object NovaChatEngine {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                if (lightMode) intArrayOf(Color.WHITE, Color.parseColor("#F4F7FC"))
-                else intArrayOf(Color.parseColor("#FA151C2C"), Color.parseColor("#FC090D16"))
+                if (lightMode) intArrayOf(Color.WHITE, Color.parseColor("#F3F7FD"))
+                else intArrayOf(Color.parseColor("#FC141B2D"), Color.parseColor("#FC090D16"))
             ).apply {
-                val r = dp(24).toFloat()
+                val r = dp(26).toFloat()
                 cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
                 setStroke(dp(1), strokeCol)
             }
-            setPadding(dp(16), dp(12), dp(16), dp(20))
+            setPadding(dp(16), dp(12), dp(16), dp(22))
         }
         sheet.addView(View(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(40), dp(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(10) }
-            background = GradientDrawable().apply { cornerRadius = dp(2).toFloat(); setColor(textS) }
+            layoutParams = LinearLayout.LayoutParams(dp(42), dp(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(12) }
+            background = GradientDrawable().apply { cornerRadius = dp(2).toFloat(); setColor(Color.parseColor("#6638BDF8")) }
         })
 
+        // Hero Preview Header
         val topRow = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) }
         }
         val ivPrev = ImageView(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(54), dp(54)).apply { marginEnd = dp(12) }
+            layoutParams = LinearLayout.LayoutParams(dp(62), dp(62)).apply { marginEnd = dp(13) }
             scaleType = ImageView.ScaleType.FIT_CENTER
-            background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(pillBg) }
-            setPadding(dp(4), dp(4), dp(4), dp(4))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(16).toFloat()
+                setColor(pillBg)
+                setStroke(dp(1), strokeCol)
+            }
+            setPadding(dp(5), dp(5), dp(5), dp(5))
         }
-        try { Glide.with(activity).load(stickerFile).override(140, 140).fitCenter().into(ivPrev) } catch (_: Throwable) {}
+        loadStickerIntoImageView(activity, stickerFile, ivPrev, 160)
         val tCol = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
-        tCol.addView(TextView(activity).apply { text = "Save Sticker to Pack"; setTextColor(textP); textSize = 16f; setTypeface(null, Typeface.BOLD) })
-        tCol.addView(TextView(activity).apply { text = "Assign an emoji for instant TG suggestions"; setTextColor(textS); textSize = 11.2f })
+        tCol.addView(TextView(activity).apply { text = "Add Sticker to Pack"; setTextColor(textP); textSize = 17f; setTypeface(null, Typeface.BOLD) })
+        tCol.addView(TextView(activity).apply { text = "Your last-used pack stays pinned at top for 1-tap save"; setTextColor(textS); textSize = 11.4f; setPadding(0, dp(2), 0, 0) })
         topRow.addView(ivPrev); topRow.addView(tCol)
         sheet.addView(topRow)
 
         val etEmoji = EditText(activity).apply {
             setText(initialEmoji)
-            hint = "Emoji tag (e.g. 😂 🔥 ❤️)"
+            hint = "Optional emoji tag (e.g. 😂 🔥 ❤️)"
             setHintTextColor(textS); setTextColor(textP); textSize = 14f; setSingleLine(true)
-            background = GradientDrawable().apply { cornerRadius = dp(13).toFloat(); setColor(pillBg); setStroke(dp(1), strokeCol) }
-            setPadding(dp(12), dp(9), dp(12), dp(9))
+            typeface = emojiTf
+            background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(pillBg); setStroke(dp(1), strokeCol) }
+            setPadding(dp(13), dp(9), dp(13), dp(9))
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
         }
         sheet.addView(etEmoji)
@@ -9889,10 +10780,10 @@ internal object NovaChatEngine {
         val quickRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         for (em in STICKER_EMOJI_QUICK_PICKS) {
             quickRow.addView(TextView(activity).apply {
-                text = em; textSize = 18f; gravity = Gravity.CENTER
-                background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(pillBg) }
-                setPadding(dp(8), dp(4), dp(8), dp(4))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(5) }
+                text = em; textSize = 19f; gravity = Gravity.CENTER; typeface = emojiTf
+                background = GradientDrawable().apply { cornerRadius = dp(11).toFloat(); setColor(pillBg) }
+                setPadding(dp(9), dp(4), dp(9), dp(4))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) }
                 setOnClickListener {
                     val cur = etEmoji.text.toString()
                     if (!cur.contains(em)) etEmoji.setText((cur + em).take(12))
@@ -9909,14 +10800,59 @@ internal object NovaChatEngine {
         val packListCol = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         val packScroll = ScrollView(activity).apply {
             isVerticalScrollBarEnabled = false
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(220))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(252))
             addView(packListCol)
         }
         sheet.addView(packScroll)
 
         fun renderPacks() {
             packListCol.removeAllViews()
-            // + Create New Pack button at top
+            val allPacks = getAllStickerPacks(activity)
+            val lastId = getLastTargetStickerPackId(activity)
+            val quickPack = allPacks.firstOrNull { it.id == lastId } ?: allPacks.firstOrNull()
+
+            // 1. Hero 1-Tap Quick-Add Card for the Last Used Pack!
+            if (quickPack != null) {
+                val hero = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    background = GradientDrawable(
+                        GradientDrawable.Orientation.LEFT_RIGHT,
+                        intArrayOf(accentSky, accent)
+                    ).apply { cornerRadius = dp(17).toFloat() }
+                    setPadding(dp(12), dp(11), dp(13), dp(11))
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) }
+                    setOnClickListener {
+                        setLastTargetStickerPackId(activity, quickPack.id)
+                        val added = addStickerFileToPack(activity, quickPack.id, stickerFile, emojiTag = etEmoji.text.toString().trim())
+                        if (added != null) {
+                            dlg.dismiss()
+                            onSaved(quickPack, added)
+                        }
+                    }
+                }
+                val hThumb = ImageView(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(42), dp(42)).apply { marginEnd = dp(11) }
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    background = GradientDrawable().apply { cornerRadius = dp(11).toFloat(); setColor(Color.parseColor("#33FFFFFF")) }
+                    setPadding(dp(3), dp(3), dp(3), dp(3))
+                }
+                val covF = quickPack.items.firstOrNull()?.filePath?.let { java.io.File(it) }?.takeIf { it.exists() }
+                if (covF != null) loadStickerIntoImageView(activity, covF, hThumb, 120)
+                else hThumb.setImageDrawable(FzGlyph("sticker_add", Color.WHITE))
+                val hCol = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
+                hCol.addView(TextView(activity).apply { text = "Quick Add → ${quickPack.name}"; setTextColor(Color.WHITE); textSize = 14.4f; setTypeface(null, Typeface.BOLD); maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
+                hCol.addView(TextView(activity).apply { text = "Last used • ${quickPack.items.size} stickers • 1-Tap Save"; setTextColor(Color.parseColor("#DBEAFE")); textSize = 11f })
+                hero.addView(hThumb); hero.addView(hCol)
+                hero.addView(TextView(activity).apply {
+                    text = "Save"
+                    setTextColor(accent); textSize = 12f; setTypeface(null, Typeface.BOLD)
+                    background = GradientDrawable().apply { cornerRadius = dp(11).toFloat(); setColor(Color.WHITE) }
+                    setPadding(dp(12), dp(6), dp(12), dp(6))
+                })
+                packListCol.addView(hero)
+            }
+
+            // 2. + Create New Pack pill
             val newPackRow = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                 background = GradientDrawable().apply {
@@ -9924,10 +10860,11 @@ internal object NovaChatEngine {
                     setColor(Color.argb(26, 16, 185, 129))
                     setStroke(dp(1), Color.parseColor("#6610B981"))
                 }
-                setPadding(dp(12), dp(11), dp(12), dp(11))
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(9) }
                 setOnClickListener {
                     openCreateStickerPackDialog(activity, lightMode) { createdPack ->
+                        setLastTargetStickerPackId(activity, createdPack.id)
                         val added = addStickerFileToPack(activity, createdPack.id, stickerFile, emojiTag = etEmoji.text.toString().trim())
                         if (added != null) {
                             dlg.dismiss()
@@ -9937,23 +10874,26 @@ internal object NovaChatEngine {
                 }
             }
             newPackRow.addView(FrameLayout(activity).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(10) }
-                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#10B981")) }
-                addView(ImageView(activity).apply { layoutParams = FrameLayout.LayoutParams(dp(17), dp(17), Gravity.CENTER); setImageDrawable(FzGlyph("plus", Color.WHITE)) })
+                layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(10) }
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(green) }
+                addView(ImageView(activity).apply { layoutParams = FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER); setImageDrawable(FzGlyph("plus", Color.WHITE)) })
             })
             newPackRow.addView(TextView(activity).apply {
-                text = "Create New Pack & Add Sticker"
-                setTextColor(Color.parseColor("#10B981")); textSize = 13.8f; setTypeface(null, Typeface.BOLD)
+                text = "Create New Pack & Save"
+                setTextColor(green); textSize = 13.6f; setTypeface(null, Typeface.BOLD)
             })
             packListCol.addView(newPackRow)
 
-            for (p in getAllStickerPacks(activity)) {
+            // 3. Remaining Packs
+            for (p in allPacks) {
+                if (quickPack != null && p.id == quickPack.id) continue
                 val row = LinearLayout(activity).apply {
                     orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                     background = GradientDrawable().apply { cornerRadius = dp(15).toFloat(); setColor(pillBg); setStroke(dp(1), strokeCol) }
                     setPadding(dp(10), dp(9), dp(12), dp(9))
                     layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(7) }
                     setOnClickListener {
+                        setLastTargetStickerPackId(activity, p.id)
                         val added = addStickerFileToPack(activity, p.id, stickerFile, emojiTag = etEmoji.text.toString().trim())
                         if (added != null) {
                             dlg.dismiss()
@@ -9968,7 +10908,7 @@ internal object NovaChatEngine {
                     setPadding(dp(3), dp(3), dp(3), dp(3))
                 }
                 val firstFile = p.items.firstOrNull()?.filePath?.let { java.io.File(it) }?.takeIf { it.exists() }
-                if (firstFile != null) try { Glide.with(activity).load(firstFile).override(96, 96).fitCenter().into(thumb) } catch (_: Throwable) {}
+                if (firstFile != null) loadStickerIntoImageView(activity, firstFile, thumb, 110)
                 else thumb.setImageDrawable(FzGlyph("sticker_add", accent))
 
                 val cCol = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
@@ -9991,7 +10931,7 @@ internal object NovaChatEngine {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             setGravity(Gravity.BOTTOM)
             setLayout(WindowManager.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            setDimAmount(0.55f)
+            setDimAmount(0.58f)
         }
         dlg.show()
     }
@@ -10704,7 +11644,7 @@ internal object NovaChatEngine {
 
         val headR = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) }
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(4) }
         }
         headR.addView(TextView(activity).apply {
             text = "My Sticker Packs"
@@ -10714,8 +11654,8 @@ internal object NovaChatEngine {
         if (onImportZip != null) {
             val btnZip = TextView(activity).apply {
                 text = "Import ZIP"
-                setTextColor(Color.WHITE); textSize = 11.4f; setTypeface(null, Typeface.BOLD)
-                background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(accent) }
+                setTextColor(Color.WHITE); textSize = 11.2f; setTypeface(null, Typeface.BOLD)
+                background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(Color.parseColor("#8B5CF6")) }
                 setPadding(dp(10), dp(7), dp(10), dp(7))
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) }
                 setOnClickListener {
@@ -10727,24 +11667,47 @@ internal object NovaChatEngine {
         }
         val btnNew = TextView(activity).apply {
             text = "+ New Pack"
-            setTextColor(Color.WHITE); textSize = 11.8f; setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE); textSize = 11.4f; setTypeface(null, Typeface.BOLD)
             background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(green) }
-            setPadding(dp(12), dp(7), dp(12), dp(7))
+            setPadding(dp(11), dp(7), dp(11), dp(7))
         }
         headR.addView(btnNew)
         sheet.addView(headR)
 
+        val subToolsRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) }
+        }
+        subToolsRow.addView(TextView(activity).apply {
+            text = "Hold & drag packs in tray or use ↑ ↓ • Most-used rises automatically"
+            setTextColor(textS); textSize = 10.6f
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+        })
+        val btnAutoSort = TextView(activity).apply {
+            text = "Auto-Sort"
+            setTextColor(accent); textSize = 11f; setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(Color.argb(26, 37, 99, 235))
+                setStroke(dp(1), Color.parseColor("#553B82F6"))
+            }
+            setPadding(dp(10), dp(5), dp(10), dp(5))
+        }
+        subToolsRow.addView(btnAutoSort)
+        sheet.addView(subToolsRow)
+
         val listCol = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         val scrollV = ScrollView(activity).apply {
             isVerticalScrollBarEnabled = false
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(310))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(320))
             addView(listCol)
         }
         sheet.addView(scrollV)
 
         fun renderList() {
             listCol.removeAllViews()
-            for (p in getAllStickerPacks(activity)) {
+            val packsNow = getAllStickerPacks(activity)
+            packsNow.forEachIndexed { idx, p ->
                 val row = LinearLayout(activity).apply {
                     orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                     background = GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(pillBg); setStroke(dp(1), strokeCol) }
@@ -10759,26 +11722,64 @@ internal object NovaChatEngine {
                     }
                 }
                 val ivCov = ImageView(activity).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(46), dp(46)).apply { marginEnd = dp(11) }
+                    layoutParams = LinearLayout.LayoutParams(dp(46), dp(46)).apply { marginEnd = dp(10) }
                     scaleType = ImageView.ScaleType.FIT_CENTER
                     background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(if (lightMode) Color.WHITE else Color.parseColor("#111726")) }
                     setPadding(dp(4), dp(4), dp(4), dp(4))
                 }
                 val covF = p.items.firstOrNull()?.filePath?.let { java.io.File(it) }?.takeIf { it.exists() }
-                if (covF != null) try { Glide.with(activity).load(covF).override(110, 110).fitCenter().into(ivCov) } catch (_: Throwable) {}
+                if (covF != null) loadStickerIntoImageView(activity, covF, ivCov, 110)
                 else ivCov.setImageDrawable(FzGlyph("sticker_add", accent))
 
-                val cCol = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) } }
-                cCol.addView(TextView(activity).apply { text = p.name; setTextColor(textP); textSize = 14.5f; setTypeface(null, Typeface.BOLD); maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
-                cCol.addView(TextView(activity).apply { text = "${p.items.size} sticker${if (p.items.size == 1) "" else "s"} • Tap to edit"; setTextColor(textS); textSize = 11f })
+                val cCol = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) } }
+                cCol.addView(TextView(activity).apply { text = p.name; setTextColor(textP); textSize = 14.2f; setTypeface(null, Typeface.BOLD); maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
+                val useInfo = if (p.useCount > 0) " • Used ${p.useCount}x" else ""
+                cCol.addView(TextView(activity).apply { text = "${p.items.size} sticker${if (p.items.size == 1) "" else "s"}$useInfo"; setTextColor(textS); textSize = 10.8f })
                 row.addView(ivCov); row.addView(cCol)
+
+                if (packsNow.size > 1) {
+                    val mvRow = LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) }
+                    }
+                    val btnUp = FrameLayout(activity).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(30), dp(30)).apply { marginEnd = dp(4) }
+                        background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(if (idx > 0) Color.argb(30, 59, 130, 246) else Color.TRANSPARENT) }
+                        alpha = if (idx > 0) 1f else 0.30f
+                        addView(ImageView(activity).apply {
+                            layoutParams = FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER)
+                            setImageDrawable(FzGlyph("arrow_up", if (idx > 0) accent else textS))
+                        })
+                        setOnClickListener {
+                            if (idx > 0 && moveStickerPackStep(activity, p.id, -1)) {
+                                renderList(); onChanged?.invoke()
+                            }
+                        }
+                    }
+                    val btnDn = FrameLayout(activity).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
+                        background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(if (idx < packsNow.lastIndex) Color.argb(30, 59, 130, 246) else Color.TRANSPARENT) }
+                        alpha = if (idx < packsNow.lastIndex) 1f else 0.30f
+                        addView(ImageView(activity).apply {
+                            layoutParams = FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER)
+                            setImageDrawable(FzGlyph("arrow_down", if (idx < packsNow.lastIndex) accent else textS))
+                        })
+                        setOnClickListener {
+                            if (idx < packsNow.lastIndex && moveStickerPackStep(activity, p.id, 1)) {
+                                renderList(); onChanged?.invoke()
+                            }
+                        }
+                    }
+                    mvRow.addView(btnUp); mvRow.addView(btnDn)
+                    row.addView(mvRow)
+                }
 
                 if (onSharePack != null && p.items.isNotEmpty()) {
                     row.addView(TextView(activity).apply {
                         text = "Share"
-                        setTextColor(Color.WHITE); textSize = 11.2f; setTypeface(null, Typeface.BOLD)
+                        setTextColor(Color.WHITE); textSize = 11f; setTypeface(null, Typeface.BOLD)
                         background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(accent) }
-                        setPadding(dp(11), dp(6), dp(11), dp(6))
+                        setPadding(dp(10), dp(6), dp(10), dp(6))
                         setOnClickListener {
                             mDlg.dismiss()
                             onSharePack(p)
@@ -10787,6 +11788,12 @@ internal object NovaChatEngine {
                 }
                 listCol.addView(row)
             }
+        }
+        btnAutoSort.setOnClickListener {
+            sortStickerPacksByMostUsed(activity)
+            renderList()
+            onChanged?.invoke()
+            Toast.makeText(activity, "Sorted by most used packs!", Toast.LENGTH_SHORT).show()
         }
 
         btnNew.setOnClickListener {
@@ -11266,7 +12273,8 @@ internal object NovaChatEngine {
                 var clipStartMs = 0L
                 var sizeTier = "BALANCED" // ULTRA (~35KB) | BALANCED (~55KB) | CRISP (~85KB)
                 val allPacksInit = getAllStickerPacks(app)
-                var selectedPackId = defaultPackId.ifBlank { allPacksInit.firstOrNull()?.id ?: "pack_default" }
+                val lastSavedVidPack = getLastTargetStickerPackId(app).takeIf { id -> allPacksInit.any { it.id == id } }
+                var selectedPackId = defaultPackId.ifBlank { lastSavedVidPack ?: allPacksInit.firstOrNull()?.id ?: "pack_default" }
                 var isExporting = false
                 var previewPlayer: MediaPlayer? = null
                 var previewSurface: android.view.Surface? = null
@@ -11570,7 +12578,7 @@ internal object NovaChatEngine {
                             }
                             setPadding(dp(11), dp(7), dp(11), dp(7))
                             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) }
-                            setOnClickListener { selectedPackId = p.id; rebuildPackPills() }
+                            setOnClickListener { selectedPackId = p.id; setLastTargetStickerPackId(app, p.id); rebuildPackPills() }
                         })
                     }
                 }
@@ -11785,23 +12793,33 @@ internal object NovaChatEngine {
         var isDraggingText = false
         val textBounds512 = RectF()
         val allPacksInit = getAllStickerPacks(app)
-        var selectedPackId = defaultPackId.ifBlank { allPacksInit.firstOrNull()?.id ?: "pack_default" }
+        val rememberedPackId = getLastTargetStickerPackId(app).takeIf { id -> allPacksInit.any { it.id == id } }
+        var selectedPackId = defaultPackId.ifBlank { rememberedPackId ?: allPacksInit.firstOrNull()?.id ?: "pack_default" }
+        val iosEmojiTf = getIosEmojiTypeface(activity) ?: Typeface.DEFAULT
 
         val sDlg = Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
         val root = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#FF080A10"))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.parseColor("#FF070A12"), Color.parseColor("#FF0B101D"), Color.parseColor("#FF070A11"))
+            )
             layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-            setPadding(dp(14), dp(34), dp(14), dp(16))
+            setPadding(0, dp(32), 0, 0)
         }
 
         val topR = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
+            setPadding(dp(14), dp(4), dp(14), dp(10))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
         val btnClose = FrameLayout(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginEnd = dp(10) }
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#24FFFFFF")) }
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(11) }
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#1D2538"))
+                setStroke(dp(1), Color.parseColor("#2EFFFFFF"))
+            }
             addView(ImageView(activity).apply {
                 layoutParams = FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER)
                 setImageDrawable(FzGlyph("close", Color.WHITE))
@@ -11809,18 +12827,32 @@ internal object NovaChatEngine {
             setOnClickListener { sDlg.dismiss() }
         }
         topR.addView(btnClose)
-        topR.addView(TextView(activity).apply {
-            text = "Create Sticker"
-            setTextColor(Color.WHITE); textSize = 16.5f; setTypeface(null, Typeface.BOLD)
+        val topTitleCol = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        topTitleCol.addView(TextView(activity).apply {
+            text = "Sticker Studio"
+            setTextColor(Color.WHITE); textSize = 17.5f; setTypeface(null, Typeface.BOLD)
         })
         val tvEditorHintPill = TextView(activity).apply {
-            text = "Pinch & Drag"
-            setTextColor(Color.parseColor("#93C5FD")); textSize = 11f; setTypeface(null, Typeface.BOLD)
-            background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(Color.parseColor("#243B82F6")) }
-            setPadding(dp(9), dp(4), dp(9), dp(4))
+            text = "Pinch to zoom • Drag to frame"
+            setTextColor(Color.parseColor("#93C5FD")); textSize = 11.2f
         }
-        topR.addView(tvEditorHintPill)
+        topTitleCol.addView(tvEditorHintPill)
+        topR.addView(topTitleCol)
+
+        val btnResetTransform = TextView(activity).apply {
+            text = "Reset"
+            setTextColor(Color.parseColor("#E2E8F0")); textSize = 11.6f; setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(Color.parseColor("#1D2538"))
+                setStroke(dp(1), Color.parseColor("#2AFFFFFF"))
+            }
+            setPadding(dp(12), dp(7), dp(12), dp(7))
+        }
+        topR.addView(btnResetTransform)
         root.addView(topR)
 
         fun renderStickerBitmap512(previewW: Int = 512, showDragGuide: Boolean = false): Bitmap {
@@ -11908,16 +12940,42 @@ internal object NovaChatEngine {
             return out
         }
 
-        val previewSize = (activity.resources.displayMetrics.widthPixels * 0.68f).toInt().coerceIn(dp(210), dp(290))
+        val previewSize = (activity.resources.displayMetrics.widthPixels * 0.64f).toInt().coerceIn(dp(208), dp(274))
+        val checkerDrawable = object : Drawable() {
+            private val pLight = Paint().apply { color = Color.parseColor("#1D2538") }
+            private val pDark = Paint().apply { color = Color.parseColor("#121826") }
+            private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE; strokeWidth = dp(1).toFloat(); color = Color.parseColor("#3B82F6")
+                alpha = 110
+            }
+            private val cell = dp(14)
+            override fun draw(canvas: Canvas) {
+                val b = bounds
+                var y = b.top; var row = 0
+                while (y < b.bottom) {
+                    var x = b.left; var col = row % 2
+                    while (x < b.right) {
+                        canvas.drawRect(x.toFloat(), y.toFloat(), (x + cell).coerceAtMost(b.right).toFloat(), (y + cell).coerceAtMost(b.bottom).toFloat(), if (col % 2 == 0) pLight else pDark)
+                        x += cell; col++
+                    }
+                    y += cell; row++
+                }
+                canvas.drawRoundRect(RectF(b.left + 1f, b.top + 1f, b.right - 1f, b.bottom - 1f), dp(24).toFloat(), dp(24).toFloat(), rim)
+            }
+            override fun setAlpha(alpha: Int) {}
+            override fun setColorFilter(colorFilter: ColorFilter?) {}
+            @Deprecated("Deprecated in Java")
+            override fun getOpacity(): Int = PixelFormat.OPAQUE
+        }
         val previewBox = FrameLayout(activity).apply {
             layoutParams = LinearLayout.LayoutParams(previewSize, previewSize).apply {
-                gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(4); bottomMargin = dp(10)
+                gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(2); bottomMargin = dp(12)
             }
-            background = GradientDrawable().apply {
-                cornerRadius = dp(22).toFloat()
-                setColor(Color.parseColor("#141926"))
-                setStroke(dp(2), Color.parseColor("#66FFFFFF"), dp(8).toFloat(), dp(6).toFloat())
+            background = checkerDrawable
+            outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(24).toFloat()) }
             }
+            clipToOutline = true
         }
         val ivPreview = ImageView(activity).apply {
             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
@@ -11987,84 +13045,225 @@ internal object NovaChatEngine {
             true
         }
 
+        btnResetTransform.setOnClickListener {
+            userScale = 1f; userPanX = 0f; userPanY = 0f
+            textX = 256f; textY = 442f; textScale = 1f
+            refreshPreview()
+        }
+
+        // Frosted Obsidian Bottom Studio Dock (Smooth Scrollable + Sticky Pack Card + Clean Controls!)
+        val studioDock = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.parseColor("#F5131A2C"), Color.parseColor("#FC0B0F1A"))
+            ).apply {
+                val r = dp(28).toFloat()
+                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+                setStroke(dp(1), Color.parseColor("#28FFFFFF"))
+            }
+            setPadding(dp(14), dp(12), dp(14), dp(18))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+        val dockScroll = ScrollView(activity).apply {
+            isVerticalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+        val dockInner = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        dockScroll.addView(dockInner)
+        studioDock.addView(dockScroll)
+
+        // 1. Visual Target Pack Card + Horizontal Thumbnail Strip (Remembers your pack — ZERO repeated picking!)
+        val packHeaderRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(7) }
+        }
+        val tvActivePackLabel = TextView(activity).apply {
+            text = "Saving to Pack"
+            setTextColor(Color.parseColor("#93C5FD")); textSize = 11.6f; setTypeface(null, Typeface.BOLD)
+            maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val btnNewPackInline = TextView(activity).apply {
+            text = "+ New Pack"
+            setTextColor(Color.parseColor("#34D399")); textSize = 11.4f; setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(11).toFloat()
+                setColor(Color.parseColor("#2210B981"))
+                setStroke(dp(1), Color.parseColor("#6610B981"))
+            }
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+        }
+        packHeaderRow.addView(tvActivePackLabel); packHeaderRow.addView(btnNewPackInline)
+        dockInner.addView(packHeaderRow)
+
+        val packStripRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val packStripScroll = HorizontalScrollView(activity).apply {
+            isHorizontalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(11) }
+            addView(packStripRow)
+        }
+        fun rebuildPackSelectorPills() {
+            packStripRow.removeAllViews()
+            val packsNow = getAllStickerPacks(app)
+            val activePack = packsNow.firstOrNull { it.id == selectedPackId } ?: packsNow.firstOrNull()
+            if (activePack != null) {
+                selectedPackId = activePack.id
+                tvActivePackLabel.text = "Saving to: ${activePack.name} (${activePack.items.size})"
+            }
+            var activeChipView: View? = null
+            for (p in packsNow) {
+                val sel = p.id == selectedPackId
+                val chip = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(15).toFloat()
+                        setColor(if (sel) Color.parseColor("#2B3B82F6") else Color.parseColor("#182033"))
+                        setStroke(dp(if (sel) 2 else 1), if (sel) Color.parseColor("#38BDF8") else Color.parseColor("#22FFFFFF"))
+                    }
+                    setPadding(dp(6), dp(5), dp(11), dp(5))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(7) }
+                    setOnClickListener {
+                        selectedPackId = p.id
+                        setLastTargetStickerPackId(app, p.id)
+                        rebuildPackSelectorPills()
+                    }
+                }
+                val thumbWrap = FrameLayout(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(28), dp(28)).apply { marginEnd = dp(7) }
+                    background = GradientDrawable().apply { cornerRadius = dp(8).toFloat(); setColor(Color.parseColor("#101522")) }
+                    setPadding(dp(2), dp(2), dp(2), dp(2))
+                }
+                val ivCov = ImageView(activity).apply {
+                    layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                }
+                val covF = p.items.firstOrNull()?.filePath?.let { java.io.File(it) }?.takeIf { it.exists() }
+                if (covF != null) loadStickerIntoImageView(activity, covF, ivCov, 96)
+                else ivCov.setImageDrawable(FzGlyph("sticker_add", if (sel) Color.parseColor("#38BDF8") else Color.parseColor("#94A3B8")))
+                thumbWrap.addView(ivCov)
+                chip.addView(thumbWrap)
+                val txtC = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+                txtC.addView(TextView(activity).apply {
+                    text = p.name; setTextColor(if (sel) Color.WHITE else Color.parseColor("#CBD5E1"))
+                    textSize = 11.8f; setTypeface(null, Typeface.BOLD); maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                })
+                txtC.addView(TextView(activity).apply {
+                    text = if (sel) "✓ Selected • ${p.items.size}" else "${p.items.size} stickers"
+                    setTextColor(if (sel) Color.parseColor("#7DD3FC") else Color.parseColor("#64748B"))
+                    textSize = 9.4f; setTypeface(null, if (sel) Typeface.BOLD else Typeface.NORMAL)
+                })
+                chip.addView(txtC)
+                packStripRow.addView(chip)
+                if (sel) activeChipView = chip
+            }
+            activeChipView?.let { targetV ->
+                packStripScroll.post {
+                    val tx = (targetV.left - dp(24)).coerceAtLeast(0)
+                    packStripScroll.smoothScrollTo(tx, 0)
+                }
+            }
+        }
+        btnNewPackInline.setOnClickListener {
+            openCreateStickerPackDialog(activity, lightMode = false) { created ->
+                selectedPackId = created.id
+                setLastTargetStickerPackId(app, created.id)
+                rebuildPackSelectorPills()
+            }
+        }
+        rebuildPackSelectorPills()
+        dockInner.addView(packStripScroll)
+
+        // 2. Clean Studio Tool Row: Shape Segmented Pills + Clear BG + White Outline
         val ctrlRow = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
         }
         val shapeBtns = LinkedHashMap<String, TextView>()
         fun styleShapeBtns() {
             for ((k, tv) in shapeBtns) {
                 val sel = k == cropShape
-                tv.setTextColor(if (sel) Color.WHITE else Color.parseColor("#CBD5E1"))
+                tv.setTextColor(if (sel) Color.WHITE else Color.parseColor("#94A3B8"))
                 tv.background = GradientDrawable().apply {
-                    cornerRadius = dp(13).toFloat()
-                    setColor(if (sel) Color.parseColor("#2563EB") else Color.parseColor("#1E2638"))
+                    cornerRadius = dp(12).toFloat()
+                    setColor(if (sel) Color.parseColor("#2563EB") else Color.parseColor("#182033"))
+                    if (sel) setStroke(dp(1), Color.parseColor("#7DD3FC"))
                 }
             }
         }
         for ((k, lbl) in listOf("SQUARE" to "Square", "SQUIRCLE" to "Squircle", "CIRCLE" to "Circle")) {
             val tv = TextView(activity).apply {
                 text = lbl; textSize = 11.6f; setTypeface(null, Typeface.BOLD)
-                setPadding(dp(12), dp(7), dp(12), dp(7))
+                setPadding(dp(13), dp(8), dp(13), dp(8))
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) }
                 setOnClickListener { cropShape = k; styleShapeBtns(); refreshPreview() }
             }
             shapeBtns[k] = tv; ctrlRow.addView(tv)
         }
-        val btnBorderToggle = TextView(activity).apply {
-            text = "Border: OFF"; setTextColor(Color.WHITE); textSize = 11.6f; setTypeface(null, Typeface.BOLD)
-            background = GradientDrawable().apply { cornerRadius = dp(13).toFloat(); setColor(Color.parseColor("#1E2638")) }
-            setPadding(dp(12), dp(7), dp(12), dp(7))
-            setOnClickListener {
-                whiteBorder = !whiteBorder
-                text = if (whiteBorder) "Border: ON" else "Border: OFF"
-                (background as GradientDrawable).setColor(Color.parseColor(if (whiteBorder) "#10B981" else "#1E2638"))
-                refreshPreview()
-            }
-        }
         val btnBgToggle = TextView(activity).apply {
-            text = if (removeSolidBg) "BG: Clear" else "BG: Keep"
-            setTextColor(Color.WHITE); textSize = 11.4f; setTypeface(null, Typeface.BOLD)
+            text = if (removeSolidBg) "✓ Clear BG" else "Keep BG"
+            setTextColor(Color.WHITE); textSize = 11.6f; setTypeface(null, Typeface.BOLD)
             background = GradientDrawable().apply {
-                cornerRadius = dp(13).toFloat()
-                setColor(Color.parseColor(if (removeSolidBg) "#10B981" else "#1E2638"))
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.parseColor(if (removeSolidBg) "#10B981" else "#182033"))
+                if (removeSolidBg) setStroke(dp(1), Color.parseColor("#6EE7B7"))
             }
-            setPadding(dp(11), dp(7), dp(11), dp(7))
+            setPadding(dp(12), dp(8), dp(12), dp(8))
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) }
             setOnClickListener {
                 removeSolidBg = !removeSolidBg
                 autoTrimBg = removeSolidBg || detectedSolidBg
-                text = if (removeSolidBg) "BG: Clear" else "BG: Keep"
-                (background as GradientDrawable).setColor(Color.parseColor(if (removeSolidBg) "#10B981" else "#1E2638"))
+                text = if (removeSolidBg) "✓ Clear BG" else "Keep BG"
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(12).toFloat()
+                    setColor(Color.parseColor(if (removeSolidBg) "#10B981" else "#182033"))
+                    if (removeSolidBg) setStroke(dp(1), Color.parseColor("#6EE7B7"))
+                }
                 rebuildWorkingSrc()
+                refreshPreview()
+            }
+        }
+        val btnBorderToggle = TextView(activity).apply {
+            text = "Outline"
+            setTextColor(Color.parseColor("#CBD5E1")); textSize = 11.6f; setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(Color.parseColor("#182033")) }
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            setOnClickListener {
+                whiteBorder = !whiteBorder
+                text = if (whiteBorder) "✓ Outline" else "Outline"
+                setTextColor(if (whiteBorder) Color.WHITE else Color.parseColor("#CBD5E1"))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(12).toFloat()
+                    setColor(Color.parseColor(if (whiteBorder) "#8B5CF6" else "#182033"))
+                    if (whiteBorder) setStroke(dp(1), Color.parseColor("#C4B5FD"))
+                }
                 refreshPreview()
             }
         }
         ctrlRow.addView(btnBgToggle)
         ctrlRow.addView(btnBorderToggle)
         styleShapeBtns()
-        root.addView(HorizontalScrollView(activity).apply {
+        dockInner.addView(HorizontalScrollView(activity).apply {
             isHorizontalScrollBarEnabled = false
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
-            addView(ctrlRow.apply { layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT) })
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) }
+            addView(ctrlRow)
         })
 
-        // Caption + Emoji Tag Row
+        // 3. Sleek Caption + Emoji Tag Row + iOS Quick Emoji Bar
         val inputRow = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
         }
         val etStickCap = EditText(activity).apply {
-            hint = "Text on sticker..."
-            setHintTextColor(Color.parseColor("#94A3B8")); setTextColor(Color.WHITE); textSize = 13.4f; setSingleLine(true)
-            background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(Color.parseColor("#161D2E")); setStroke(dp(1), Color.parseColor("#33FFFFFF")) }
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.35f).apply { marginEnd = dp(7) }
+            hint = "Add text on sticker..."
+            setHintTextColor(Color.parseColor("#64748B")); setTextColor(Color.WHITE); textSize = 13.4f; setSingleLine(true)
+            background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(Color.parseColor("#182033")); setStroke(dp(1), Color.parseColor("#26FFFFFF")) }
+            setPadding(dp(13), dp(10), dp(13), dp(10))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.35f).apply { marginEnd = dp(8) }
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
                 override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {
                     stickerText = s?.toString().orEmpty()
-                    tvEditorHintPill.text = if (stickerText.isNotBlank()) "Drag Text / Photo" else "Pinch & Drag"
+                    tvEditorHintPill.text = if (stickerText.isNotBlank()) "Drag text or photo to position" else "Pinch to zoom • Drag to frame"
                     refreshPreview()
                 }
                 override fun afterTextChanged(s: Editable?) {}
@@ -12072,22 +13271,22 @@ internal object NovaChatEngine {
         }
         val etEmojiTag = EditText(activity).apply {
             hint = "Emoji 😂"
-            setHintTextColor(Color.parseColor("#94A3B8")); setTextColor(Color.WHITE); textSize = 14f; setSingleLine(true)
-            background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(Color.parseColor("#161D2E")); setStroke(dp(1), Color.parseColor("#5538BDF8")) }
-            setPadding(dp(11), dp(10), dp(11), dp(10))
+            setHintTextColor(Color.parseColor("#64748B")); setTextColor(Color.WHITE); textSize = 14.5f; setSingleLine(true)
+            typeface = iosEmojiTf
+            background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(Color.parseColor("#182033")); setStroke(dp(1), Color.parseColor("#4438BDF8")) }
+            setPadding(dp(12), dp(10), dp(12), dp(10))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.85f)
         }
         inputRow.addView(etStickCap); inputRow.addView(etEmojiTag)
-        root.addView(inputRow)
+        dockInner.addView(inputRow)
 
-        // Quick Emoji Tag Chips
         val emStrip = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         for (em in STICKER_EMOJI_QUICK_PICKS) {
             emStrip.addView(TextView(activity).apply {
-                text = em; textSize = 17.5f
-                background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(Color.parseColor("#1B2336")) }
-                setPadding(dp(8), dp(4), dp(8), dp(4))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(5) }
+                text = em; textSize = 19f; typeface = iosEmojiTf; gravity = Gravity.CENTER
+                background = GradientDrawable().apply { cornerRadius = dp(11).toFloat(); setColor(Color.parseColor("#182033")) }
+                setPadding(dp(9), dp(4), dp(9), dp(4))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) }
                 setOnClickListener {
                     val cur = etEmojiTag.text.toString()
                     if (!cur.contains(em)) etEmojiTag.setText((cur + em).take(12))
@@ -12095,57 +13294,11 @@ internal object NovaChatEngine {
                 }
             })
         }
-        root.addView(HorizontalScrollView(activity).apply {
-            isHorizontalScrollBarEnabled = false
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
-            addView(emStrip)
-        })
-
-        // Target Pack Selector Strip (Existing Packs + Create New Pack!)
-        val packStripRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        fun rebuildPackSelectorPills() {
-            packStripRow.removeAllViews()
-            packStripRow.addView(TextView(activity).apply {
-                text = "+ New Pack"
-                setTextColor(Color.WHITE); textSize = 11.4f; setTypeface(null, Typeface.BOLD)
-                background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(Color.parseColor("#10B981")) }
-                setPadding(dp(11), dp(7), dp(11), dp(7))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) }
-                setOnClickListener {
-                    openCreateStickerPackDialog(activity, lightMode = false) { created ->
-                        selectedPackId = created.id
-                        rebuildPackSelectorPills()
-                    }
-                }
-            })
-            for (p in getAllStickerPacks(app)) {
-                val sel = p.id == selectedPackId
-                packStripRow.addView(TextView(activity).apply {
-                    text = "${p.name} (${p.items.size})"
-                    setTextColor(if (sel) Color.WHITE else Color.parseColor("#CBD5E1"))
-                    textSize = 11.4f; setTypeface(null, Typeface.BOLD)
-                    background = GradientDrawable().apply {
-                        cornerRadius = dp(12).toFloat()
-                        setColor(if (sel) Color.parseColor("#2563EB") else Color.parseColor("#1B2336"))
-                        if (sel) setStroke(dp(1), Color.parseColor("#93C5FD"))
-                    }
-                    setPadding(dp(11), dp(7), dp(11), dp(7))
-                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) }
-                    setOnClickListener {
-                        selectedPackId = p.id
-                        rebuildPackSelectorPills()
-                    }
-                })
-            }
-        }
-        rebuildPackSelectorPills()
-        root.addView(HorizontalScrollView(activity).apply {
+        dockInner.addView(HorizontalScrollView(activity).apply {
             isHorizontalScrollBarEnabled = false
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) }
-            addView(packStripRow)
+            addView(emStrip)
         })
-
-        root.addView(View(activity).apply { layoutParams = LinearLayout.LayoutParams(1, 0, 1f) })
 
         fun exportAndClose(sendNow: Boolean) {
             var finalBmp = renderStickerBitmap512(512)
@@ -12165,6 +13318,7 @@ internal object NovaChatEngine {
                 if (tmpFile.length() > 320L * 1024L) writeWebp(finalBmp, 90)
                 if (tmpFile.length() > 420L * 1024L) writeWebp(finalBmp, 84)
                 finalBmp.recycle()
+                setLastTargetStickerPackId(app, selectedPackId)
                 val addedItem = addStickerFileToPack(app, selectedPackId, tmpFile, emojiTag = etEmojiTag.text.toString().trim())
                 try { if (addedItem != null && tmpFile.absolutePath != addedItem.filePath) tmpFile.delete() } catch (_: Throwable) {}
                 val finalFile = addedItem?.filePath?.let { java.io.File(it) } ?: tmpFile
@@ -12176,25 +13330,40 @@ internal object NovaChatEngine {
             }
         }
 
-        val actRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
-        val btnSaveOnly = TextView(activity).apply {
-            text = "Save to Pack"; gravity = Gravity.CENTER; setTextColor(Color.WHITE); textSize = 13.8f; setTypeface(null, Typeface.BOLD)
-            background = GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(Color.parseColor("#1E293B")); setStroke(dp(1), Color.parseColor("#33FFFFFF")) }
+        // 4. Fixed Bottom Dual CTA Row
+        val actRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) }
+        }
+        val btnSaveOnly = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+            background = GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(Color.parseColor("#1D263A")); setStroke(dp(1), Color.parseColor("#33FFFFFF")) }
             setPadding(dp(12), dp(13), dp(12), dp(13))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(9) }
+            addView(ImageView(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginEnd = dp(7) }
+                setImageDrawable(FzGlyph("check", Color.parseColor("#7DD3FC")))
+            })
+            addView(TextView(activity).apply { text = "Save"; setTextColor(Color.WHITE); textSize = 14f; setTypeface(null, Typeface.BOLD) })
             setOnClickListener { exportAndClose(false) }
         }
-        val btnSaveAndSend = TextView(activity).apply {
-            text = "Save & Send"; gravity = Gravity.CENTER; setTextColor(Color.WHITE); textSize = 13.8f; setTypeface(null, Typeface.BOLD)
-            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(Color.parseColor("#3B82F6"), Color.parseColor("#2563EB"))).apply {
+        val btnSaveAndSend = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#2563EB"))).apply {
                 cornerRadius = dp(16).toFloat()
             }
             setPadding(dp(12), dp(13), dp(12), dp(13))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.25f)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.35f)
+            addView(ImageView(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginEnd = dp(7) }
+                setImageDrawable(FzGlyph("send", Color.WHITE))
+            })
+            addView(TextView(activity).apply { text = "Save & Send"; setTextColor(Color.WHITE); textSize = 14f; setTypeface(null, Typeface.BOLD) })
             setOnClickListener { exportAndClose(true) }
         }
         actRow.addView(btnSaveOnly); actRow.addView(btnSaveAndSend)
-        root.addView(actRow)
+        studioDock.addView(actRow)
+        root.addView(studioDock)
 
         refreshPreview()
         sDlg.setOnDismissListener {

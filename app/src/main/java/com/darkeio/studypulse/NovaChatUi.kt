@@ -4997,6 +4997,7 @@ internal object NovaChatUi {
         val renderedStatusIcons = HashMap<String, Pair<ImageView, Boolean>>()
         val renderedReactionBars = HashMap<String, LinearLayout>()
         val renderedReactionJsonById = HashMap<String, String>()
+        val renderedReactionDarkById = HashMap<String, Boolean>()
         val renderedProgressRings = HashMap<String, Triple<View, CircularProgressRingView, TextView>>()
         data class VoiceRowBinding(val ivPlay: ImageView, val wave: VoiceWaveformView, val tvDur: TextView, val tvSpeed: TextView, val totalDurMs: Long, val isMine: Boolean)
         val renderedVoiceRows = HashMap<String, VoiceRowBinding>()
@@ -5720,43 +5721,61 @@ internal object NovaChatUi {
             rdDlg.show()
         }
 
-        // Populates the overlapping native-emoji reaction pill on any bubble in O(1) with snappy pop!
-        fun bindReactionStrip(strip: LinearLayout, m: DirectChatMessage, animatePop: Boolean) {
+        // Populates Telegram-exact in-bubble reaction pills with [ Emoji + Circular User PFP(s) ]!
+        fun bindReactionStrip(
+            strip: LinearLayout,
+            m: DirectChatMessage,
+            animatePop: Boolean,
+            onDarkBubble: Boolean = renderedReactionDarkById[m.id] ?: (!isLight)
+        ) {
             val rMap = parseReactionsMap(m.reactionsJson)
-            val counts = LinkedHashMap<String, Int>()
-            val mineSet = HashSet<String>()
+            val emojiReactors = LinkedHashMap<String, ArrayList<Boolean>>() // true = me, false = friend
             val seenU = HashSet<String>()
             for ((uidKey, em) in rMap) {
                 if (em.isNotBlank()) {
                     val normU = safeKey(uidKey)
                     if (!seenU.add(normU)) continue
-                    counts[em] = (counts[em] ?: 0) + 1
-                    if (normU == myUidKey || uidKey == myUid) mineSet.add(em)
+                    val isSelfR = (normU == myUidKey || uidKey == myUid)
+                    emojiReactors.getOrPut(em) { ArrayList(2) }.add(isSelfR)
                 }
             }
             strip.removeAllViews()
-            if (counts.isEmpty()) {
+            if (emojiReactors.isEmpty()) {
                 strip.visibility = View.GONE
                 return
             }
             strip.visibility = View.VISIBLE
-            for ((em, cnt) in counts) {
-                val isMineR = em in mineSet
+            val myPhotoNow = resolveMyPhotoUrl(activity)
+            val friendPhotoNow = (friendProfiles[friend.uid]?.photoUrl?.takeIf { it.startsWith("http") } ?: friend.photoUrl)
+            val myInitial = try { WidgetRefreshHelper.resolveFullUserName(activity, PrefsManager(activity)).firstOrNull()?.uppercaseChar()?.toString() } catch (_: Throwable) { null } ?: "Y"
+            val peerInitial = friend.name.firstOrNull()?.uppercaseChar()?.toString() ?: "F"
+
+            for ((em, reactors) in emojiReactors) {
+                val isMineR = reactors.any { it }
+                val pillFillCol = when {
+                    isMineR && onDarkBubble -> Color.parseColor("#F5FFFFFF")
+                    isMineR -> Color.parseColor("#FFFFFFFF")
+                    onDarkBubble -> Color.parseColor("#3B000000")
+                    else -> Color.parseColor("#180F172A")
+                }
+                val pillStrokeCol = when {
+                    isMineR && onDarkBubble -> Color.parseColor("#66FFFFFF")
+                    isMineR -> Color.parseColor("#443B82F6")
+                    onDarkBubble -> Color.parseColor("#2AFFFFFF")
+                    else -> Color.parseColor("#1A0F172A")
+                }
                 val chip = LinearLayout(activity).apply {
                     tag = em
-                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
                     background = GradientDrawable().apply {
-                        cornerRadius = dp(12).toFloat()
-                        setColor(
-                            if (isMineR) (if (isLight) Color.parseColor("#DBEAFE") else Color.parseColor("#283B82F6"))
-                            else (if (isLight) Color.WHITE else Color.parseColor("#1D2538"))
-                        )
-                        setStroke(dp(1), if (isMineR) ACCENT_SKY else colHeaderStroke())
+                        cornerRadius = dp(15).toFloat()
+                        setColor(pillFillCol)
+                        setStroke(dp(1), pillStrokeCol)
                     }
-                    elevation = dp(2).toFloat()
-                    setPadding(dp(7), dp(2), dp(7), dp(2))
+                    setPadding(dp(7), dp(3), dp(5), dp(3))
                     layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                        marginEnd = dp(4)
+                        marginEnd = dp(5)
                     }
                     setOnClickListener {
                         it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
@@ -5765,16 +5784,58 @@ internal object NovaChatUi {
                 }
                 chip.addView(TextView(activity).apply {
                     tag = "emoji_tv"
-                    text = em; textSize = 15f; gravity = Gravity.CENTER; includeFontPadding = false
+                    text = em; textSize = 14.5f; gravity = Gravity.CENTER; includeFontPadding = false
                     typeface = getIosEmojiTypeface(activity) ?: Typeface.DEFAULT
                 })
-                if (cnt > 1) {
-                    chip.addView(TextView(activity).apply {
-                        text = "$cnt"; setTextColor(if (isMineR) ACCENT_BLUE else colTextPrimary())
-                        textSize = 10.2f; setTypeface(null, Typeface.BOLD)
-                        setPadding(dp(4), 0, 0, 0)
-                    })
+
+                val avatarsRow = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        marginStart = dp(4)
+                    }
                 }
+                val sortedReactors = reactors.sortedByDescending { it }.take(2)
+                sortedReactors.forEachIndexed { rIdx, isSelfReactor ->
+                    val pfpUrl = if (isSelfReactor) myPhotoNow else friendPhotoNow
+                    val avSize = dp(19)
+                    val avFrame = FrameLayout(activity).apply {
+                        layoutParams = LinearLayout.LayoutParams(avSize, avSize).apply {
+                            if (rIdx > 0) marginStart = -dp(5)
+                        }
+                        background = GradientDrawable().apply {
+                            shape = GradientDrawable.OVAL
+                            setColor(if (isSelfReactor) Color.parseColor("#2563EB") else Color.parseColor("#EC4899"))
+                            setStroke(dp(1), if (isMineR) Color.WHITE else Color.parseColor("#55FFFFFF"))
+                        }
+                        outlineProvider = object : ViewOutlineProvider() {
+                            override fun getOutline(v: View, o: Outline) { o.setOval(0, 0, v.width, v.height) }
+                        }
+                        clipToOutline = true
+                    }
+                    if (pfpUrl.startsWith("http")) {
+                        val ivAv = ImageView(activity).apply {
+                            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                            scaleType = ImageView.ScaleType.CENTER_CROP
+                        }
+                        try {
+                            Glide.with(activity).load(pfpUrl).override(48, 48).circleCrop().diskCacheStrategy(DiskCacheStrategy.ALL).into(ivAv)
+                        } catch (_: Throwable) {}
+                        avFrame.addView(ivAv)
+                    } else {
+                        avFrame.addView(TextView(activity).apply {
+                            text = if (isSelfReactor) myInitial else peerInitial
+                            setTextColor(Color.WHITE)
+                            textSize = 9.5f
+                            setTypeface(null, Typeface.BOLD)
+                            gravity = Gravity.CENTER
+                            includeFontPadding = false
+                            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                        })
+                    }
+                    avatarsRow.addView(avFrame)
+                }
+                chip.addView(avatarsRow)
                 springTap(chip, 0.88f)
                 strip.addView(chip)
             }
@@ -10089,12 +10150,13 @@ internal object NovaChatUi {
                     val mentionCol = bubPal.mentionColor
                     val onDarkBubble = bubPal.onDarkBg
 
+                    val hasReactionsNow = m.reactionsJson.length > 2
                     val bubble = LinearLayout(activity).apply {
                         orientation = LinearLayout.VERTICAL
                         background = bubbleBg
                         elevation = 0f
                         if (m.replyToPreview.isNotBlank()) minimumWidth = dp(132)
-                        else if (styleIdNow == "BUNNY" || styleIdNow == "WASHI") minimumWidth = dp(86)
+                        else if (hasReactionsNow) minimumWidth = dp(148)
                         setPadding(
                             dp(12 + bubPal.extraHorizPadDp),
                             dp(6 + bubPal.extraTopPadDp),
@@ -10164,7 +10226,8 @@ internal object NovaChatUi {
                     } else (0 to 1)
                     val measuredNormalW = measuredInlinePair.first
                     val measuredInlineLines = measuredInlinePair.second
-                    val isShortSingleLine = !useMdNow &&
+                    val isShortSingleLine = !hasReactionsNow &&
+                        !useMdNow &&
                         !hasRichBlocksNow &&
                         m.replyToPreview.isBlank() &&
                         !hasUrlInBody &&
@@ -10436,11 +10499,32 @@ internal object NovaChatUi {
                         }
                         flushTextAcc()
 
-                        bubble.addView(buildMetaChip().apply {
-                            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                                gravity = Gravity.END; topMargin = dp(3)
+                        val richFooterRow = LinearLayout(activity).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            gravity = Gravity.BOTTOM
+                            clipChildren = false; clipToPadding = false
+                            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                                topMargin = dp(4)
                             }
-                        })
+                        }
+                        val inBubbleReact = LinearLayout(activity).apply {
+                            tag = "react_strip_${m.id}"
+                            orientation = LinearLayout.HORIZONTAL
+                            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                            visibility = View.GONE
+                            clipChildren = false; clipToPadding = false
+                            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                                marginEnd = dp(8)
+                            }
+                        }
+                        renderedReactionBars[m.id] = inBubbleReact
+                        renderedReactionJsonById[m.id] = m.reactionsJson
+                        renderedReactionDarkById[m.id] = onDarkBubble
+                        bindReactionStrip(inBubbleReact, m, animatePop = false, onDarkBubble = onDarkBubble)
+                        richFooterRow.addView(inBubbleReact)
+                        richFooterRow.addView(View(activity).apply { layoutParams = LinearLayout.LayoutParams(0, dp(1), 1f) })
+                        richFooterRow.addView(buildMetaChip())
+                        bubble.addView(richFooterRow)
                     } else {
                         val formattedBody = preformattedNormalBody ?: buildRichChatTextWithCustomEmojis(
                             ctx = activity,
@@ -10474,31 +10558,70 @@ internal object NovaChatUi {
                             renderedMessageTextViews.getOrPut(m.id) { ArrayList() }.add(bodyTv)
                             bubble.addView(bodyTv)
                         }
-                        bubble.addView(buildMetaChip().apply {
-                            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                                gravity = Gravity.END; topMargin = dp(3)
+                        val normFooterRow = LinearLayout(activity).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            gravity = Gravity.BOTTOM
+                            clipChildren = false; clipToPadding = false
+                            layoutParams = LinearLayout.LayoutParams(
+                                if (hasReactionsNow) LinearLayout.LayoutParams.MATCH_PARENT else ViewGroup.LayoutParams.WRAP_CONTENT,
+                                ViewGroup.LayoutParams.WRAP_CONTENT
+                            ).apply {
+                                gravity = if (hasReactionsNow) Gravity.START else Gravity.END
+                                topMargin = dp(if (hasReactionsNow) 5 else 3)
                             }
-                        })
+                        }
+                        val inBubbleReact = LinearLayout(activity).apply {
+                            tag = "react_strip_${m.id}"
+                            orientation = LinearLayout.HORIZONTAL
+                            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                            visibility = View.GONE
+                            clipChildren = false; clipToPadding = false
+                            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                                marginEnd = dp(10)
+                            }
+                        }
+                        renderedReactionBars[m.id] = inBubbleReact
+                        renderedReactionJsonById[m.id] = m.reactionsJson
+                        renderedReactionDarkById[m.id] = onDarkBubble
+                        bindReactionStrip(inBubbleReact, m, animatePop = false, onDarkBubble = onDarkBubble)
+                        if (hasReactionsNow) {
+                            normFooterRow.addView(inBubbleReact)
+                            normFooterRow.addView(View(activity).apply { layoutParams = LinearLayout.LayoutParams(0, dp(1), 1f) })
+                        }
+                        normFooterRow.addView(buildMetaChip())
+                        bubble.addView(normFooterRow)
                     }
                     bubbleStack.addView(bubble)
                 }
             }
 
-            // Attached Native iOS-Emoji Reaction Pill Row (tagged for pixel-exact live lookup!)
-            val reactBar = LinearLayout(activity).apply {
-                tag = "react_strip_${m.id}"
-                orientation = LinearLayout.HORIZONTAL
-                gravity = if (isMine) Gravity.END else Gravity.START
-                visibility = View.GONE
-                clipChildren = false; clipToPadding = false
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    topMargin = dp(3)
+            // For non-text cards (Media, Song, AI, Room, Stickers, Jumbo Emojis) attach reaction pills right inside/on the card bottom!
+            if (renderedReactionBars[m.id] == null) {
+                val lastBubbleChild = if (bubbleStack.childCount > 0) bubbleStack.getChildAt(bubbleStack.childCount - 1) else null
+                val cardDark = !isLight || (m.mediaType in listOf("IMAGE", "VIDEO", "ALBUM", "VOICE") && isMine)
+                val reactBar = LinearLayout(activity).apply {
+                    tag = "react_strip_${m.id}"
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                    visibility = View.GONE
+                    clipChildren = false; clipToPadding = false
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        topMargin = if (lastBubbleChild is LinearLayout && m.mediaType != "STICKER" && m.mediaType != "GIF") dp(5) else dp(3)
+                        if (lastBubbleChild is LinearLayout && m.mediaType in listOf("IMAGE", "VIDEO", "ALBUM")) {
+                            marginStart = dp(8); bottomMargin = dp(4)
+                        }
+                    }
+                }
+                renderedReactionBars[m.id] = reactBar
+                renderedReactionJsonById[m.id] = m.reactionsJson
+                renderedReactionDarkById[m.id] = cardDark
+                bindReactionStrip(reactBar, m, animatePop = false, onDarkBubble = cardDark)
+                if (lastBubbleChild is LinearLayout && m.mediaType != "STICKER" && m.mediaType != "GIF" && lastBubbleChild.orientation == LinearLayout.VERTICAL) {
+                    lastBubbleChild.addView(reactBar)
+                } else {
+                    bubbleStack.addView(reactBar)
                 }
             }
-            renderedReactionBars[m.id] = reactBar
-            renderedReactionJsonById[m.id] = m.reactionsJson
-            bindReactionStrip(reactBar, m, animatePop = false)
-            bubbleStack.addView(reactBar)
 
             val sideProg = sideTransferWidget
             if (sideProg != null && isMine) {
@@ -10516,7 +10639,8 @@ internal object NovaChatUi {
         fun contentSig(m: DirectChatMessage): String {
             val uploading = mediaTransferProgress.containsKey(m.id)
             val err = mediaTransferErrors[m.id].orEmpty()
-            return "${m.text}|${m.useMarkdown}|${m.editedAtMs}|${m.songId}|${m.songTitle}|${m.isAiReply}|${m.aiBlocksJson.length}|${m.replyToId}|${m.replyIsQuote}|${m.roomInviteCode}|${m.mediaType}|${m.mediaUrl}|${m.mediaLocalPath}|${m.albumItemsJson.length}|${m.isForwarded}|${m.isViewOnce}|${m.viewOnceOpenedAtMs}|${m.voiceDurationMs}|$uploading|$err|$activeChatFontKey|${activeChatBubbleCfg.styleId}|$activeSearchQueryText"
+            val hasRx = if (m.reactionsJson.length > 2) 1 else 0
+            return "${m.text}|${m.useMarkdown}|${m.editedAtMs}|${m.songId}|${m.songTitle}|${m.isAiReply}|${m.aiBlocksJson.length}|${m.replyToId}|${m.replyIsQuote}|${m.roomInviteCode}|${m.mediaType}|${m.mediaUrl}|${m.mediaLocalPath}|${m.albumItemsJson.length}|${m.isForwarded}|${m.isViewOnce}|${m.viewOnceOpenedAtMs}|${m.voiceDurationMs}|$uploading|$err|$hasRx|$activeChatFontKey|${activeChatBubbleCfg.styleId}|$activeSearchQueryText"
         }
 
         val smoothMsgCurve = PathInterpolator(0.20f, 0.95f, 0.25f, 1f)
@@ -10577,8 +10701,8 @@ internal object NovaChatUi {
                     }
                 }
                 renderedReactionBars[m.id]?.let { rBar ->
-                    if (rBar.tag != m.reactionsJson) {
-                        rBar.tag = m.reactionsJson
+                    if (renderedReactionJsonById[m.id] != m.reactionsJson) {
+                        renderedReactionJsonById[m.id] = m.reactionsJson
                         bindReactionStrip(rBar, m, animatePop = false)
                     }
                 }
@@ -11404,8 +11528,8 @@ internal object NovaChatUi {
                 tvPrevSub.text = "${def.name} • ${def.tagline}"
                 tvStyleBadge.text = def.badge
                 val badgeCol = when (def.badge) {
-                    "CUTE" -> Color.parseColor("#EC4899")
-                    "ALAG" -> Color.parseColor("#0EA5E9")
+                    "LOVE", "CUTE" -> Color.parseColor("#EC4899")
+                    "SOFT", "ALAG" -> Color.parseColor("#0EA5E9")
                     else -> ACCENT_BLUE
                 }
                 tvStyleBadge.background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(badgeCol) }
@@ -11458,8 +11582,8 @@ internal object NovaChatUi {
                         textSize = 11.2f; setTypeface(null, Typeface.BOLD); maxLines = 1; ellipsize = TextUtils.TruncateAt.END
                     })
                     val bCol = when (st.badge) {
-                        "CUTE" -> Color.parseColor("#EC4899")
-                        "ALAG" -> Color.parseColor("#0EA5E9")
+                        "LOVE", "CUTE" -> Color.parseColor("#EC4899")
+                        "SOFT", "ALAG" -> Color.parseColor("#0EA5E9")
                         else -> colTextSub()
                     }
                     card.addView(TextView(activity).apply {

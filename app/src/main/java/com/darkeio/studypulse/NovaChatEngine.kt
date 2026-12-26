@@ -440,6 +440,35 @@ internal object NovaChatEngine {
         detachEphemeralChatBridgeListener()
     }
 
+    /**
+     * Immediately flushes RAM chat/sticker caches after a Hybrid Backup Restore
+     * so restored chats & stickers show up LIVE without restarting the app!
+     */
+    fun reloadChatsAfterBackupRestore(ctx: Context) {
+        val app = ctx.applicationContext
+        pendingChatFileWrites.clear()
+        localChatsMem.clear()
+        unreadChatCounts.clear()
+        synchronized(stickerPacksLock) {
+            cachedStickerPacks = null
+            cachedStickerPacksUid = ""
+        }
+        friendZonePendingRefresh = true
+        mainHandler.post {
+            val openUid = activeOpenChatFriendUid
+            for (l in activeChatRefreshListeners.toList()) {
+                try { l.invoke(openUid) } catch (_: Throwable) {}
+            }
+            for (b in badgeListeners.toList()) {
+                try { b.invoke() } catch (_: Throwable) {}
+            }
+            for (sl in stickerPackChangeListeners.toList()) {
+                try { sl.invoke() } catch (_: Throwable) {}
+            }
+            scheduleUiNotify()
+        }
+    }
+
     internal fun getChatDbDir(ctx: Context): java.io.File {
         val dir = java.io.File(ctx.applicationContext.filesDir, "nova_chats_db_v2")
         if (!dir.exists()) try { dir.mkdirs() } catch (_: Throwable) {}
@@ -6102,14 +6131,14 @@ internal object NovaChatEngine {
     // ================= PRO-LEVEL STATIC CHAT BUBBLE STYLE ENGINE (ZERO-LAG 144Hz CANVAS) =================
 
     internal data class ChatBubbleConfig(
-        val styleId: String = "DEFAULT", // DEFAULT | MOCHI | BUNNY | STARRY | STITCH | CHROME | WASHI
+        val styleId: String = "DEFAULT", // DEFAULT | ROSE_BLUSH | PEACH_LOVE | LAVENDER_MIST | SKY_SILK | MINT_CREAM | VANILLA_SILK
         val isSyncedBoth: Boolean = false
     )
 
     internal data class ChatBubbleStyleDef(
         val id: String,
         val name: String,
-        val badge: String, // CLASSIC | CUTE | ALAG
+        val badge: String, // CLASSIC | LOVE | SOFT
         val tagline: String,
         val swatchMineStart: Int,
         val swatchMineEnd: Int,
@@ -6128,13 +6157,26 @@ internal object NovaChatEngine {
 
     internal val CHAT_BUBBLE_STYLES: List<ChatBubbleStyleDef> = listOf(
         ChatBubbleStyleDef("DEFAULT", "Classic Glass", "CLASSIC", "Clean signature NovaPulse look", Color.parseColor("#3B82F6"), Color.parseColor("#2563EB"), Color.parseColor("#93C5FD")),
-        ChatBubbleStyleDef("MOCHI", "Mochi Clay", "CUTE", "3D squishy marshmallow blush", Color.parseColor("#FB7185"), Color.parseColor("#E11D48"), Color.parseColor("#FDA4AF")),
-        ChatBubbleStyleDef("BUNNY", "Bunny Hop", "CUTE", "Sculpted kawaii bunny ears", Color.parseColor("#A78BFA"), Color.parseColor("#7C3AED"), Color.parseColor("#F9A8D4")),
-        ChatBubbleStyleDef("STARRY", "Starry Milk", "CUTE", "Crescent moon & gold sparkles", Color.parseColor("#60A5FA"), Color.parseColor("#4F46E5"), Color.parseColor("#FDE68A")),
-        ChatBubbleStyleDef("STITCH", "Cozy Stitch", "CUTE", "Plush fabric + thread stitch", Color.parseColor("#2DD4BF"), Color.parseColor("#0D9488"), Color.parseColor("#99F6E4")),
-        ChatBubbleStyleDef("CHROME", "Liquid Chrome", "ALAG", "Polished prism titanium glass", Color.parseColor("#1E3A8A"), Color.parseColor("#0F172A"), Color.parseColor("#38BDF8")),
-        ChatBubbleStyleDef("WASHI", "Washi Tape", "ALAG", "Aesthetic taped paper note", Color.parseColor("#FFE4E6"), Color.parseColor("#FECDD3"), Color.parseColor("#FB7185"))
+        ChatBubbleStyleDef("ROSE_BLUSH", "Rose Blush", "LOVE", "Airy sakura-milk pastel with soft heart glow", Color.parseColor("#FFEBF0"), Color.parseColor("#FFD9E4"), Color.parseColor("#F472B6")),
+        ChatBubbleStyleDef("PEACH_LOVE", "Peach Kiss", "LOVE", "Warm pastel peach-cream with tiny double heart", Color.parseColor("#FFF1E6"), Color.parseColor("#FFE2CE"), Color.parseColor("#FB923C")),
+        ChatBubbleStyleDef("LAVENDER_MIST", "Lavender Hug", "LOVE", "Dreamy lilac cloud with delicate love shimmer", Color.parseColor("#F3EEFF"), Color.parseColor("#E5DBFF"), Color.parseColor("#A78BFA")),
+        ChatBubbleStyleDef("SKY_SILK", "Baby Sky", "SOFT", "Soft powder-blue silk mist", Color.parseColor("#ECF7FF"), Color.parseColor("#D8EEFF"), Color.parseColor("#38BDF8")),
+        ChatBubbleStyleDef("MINT_CREAM", "Mint Breeze", "SOFT", "Calm pastel sage-mint milk", Color.parseColor("#EAFCF3"), Color.parseColor("#D4F5E5"), Color.parseColor("#34D399")),
+        ChatBubbleStyleDef("VANILLA_SILK", "Cream Pearl", "SOFT", "Minimalist warm champagne-pearl note", Color.parseColor("#FFF9EC"), Color.parseColor("#FDEFD4"), Color.parseColor("#F59E0B"))
     )
+
+    private fun normalizeBubbleStyleId(rawId: String): String {
+        val up = rawId.trim().uppercase(Locale.ENGLISH)
+        return when (up) {
+            "MOCHI" -> "ROSE_BLUSH"
+            "WASHI" -> "PEACH_LOVE"
+            "BUNNY" -> "LAVENDER_MIST"
+            "STARRY" -> "SKY_SILK"
+            "STITCH" -> "MINT_CREAM"
+            "CHROME" -> "VANILLA_SILK"
+            else -> if (CHAT_BUBBLE_STYLES.any { it.id == up }) up else "DEFAULT"
+        }
+    }
 
     internal fun getChatBubbleConfig(ctx: Context, myUid: String, friendUid: String): ChatBubbleConfig {
         val ck = canonicalChatKey(myUid, friendUid)
@@ -6142,8 +6184,7 @@ internal object NovaChatEngine {
         if (raw.isBlank()) return ChatBubbleConfig()
         return try {
             val o = JSONObject(raw)
-            val id = o.optString("styleId", "DEFAULT").trim().uppercase(Locale.ENGLISH)
-            val valid = if (CHAT_BUBBLE_STYLES.any { it.id == id }) id else "DEFAULT"
+            val valid = normalizeBubbleStyleId(o.optString("styleId", "DEFAULT"))
             ChatBubbleConfig(styleId = valid, isSyncedBoth = o.optBoolean("isSyncedBoth", false))
         } catch (_: Throwable) { ChatBubbleConfig() }
     }
@@ -6155,7 +6196,7 @@ internal object NovaChatEngine {
             ed.remove("chat_bubble_v1_$ck")
         } else {
             val o = JSONObject().apply {
-                put("styleId", cfg.styleId)
+                put("styleId", normalizeBubbleStyleId(cfg.styleId))
                 put("isSyncedBoth", cfg.isSyncedBoth)
             }
             ed.putString("chat_bubble_v1_$ck", o.toString())
@@ -6164,8 +6205,9 @@ internal object NovaChatEngine {
     }
 
     internal fun formatChatBubbleStyleLabel(cfg: ChatBubbleConfig): String {
-        val nm = CHAT_BUBBLE_STYLES.firstOrNull { it.id == cfg.styleId }?.name ?: "Classic Glass"
-        if (cfg.styleId == "DEFAULT") return nm
+        val norm = normalizeBubbleStyleId(cfg.styleId)
+        val nm = CHAT_BUBBLE_STYLES.firstOrNull { it.id == norm }?.name ?: "Classic Glass"
+        if (norm == "DEFAULT") return nm
         val scope = if (cfg.isSyncedBoth) "Both Sides" else "Only You"
         return "$nm • $scope"
     }
@@ -6180,7 +6222,7 @@ internal object NovaChatEngine {
         val myUid = resolveMyUid(app)
         val myName = resolveMyName(app)
         val fKey = safeKey(friendUid)
-        val styleId = styleIdRaw.trim().uppercase(Locale.ENGLISH).takeIf { id -> CHAT_BUBBLE_STYLES.any { it.id == id } } ?: "DEFAULT"
+        val styleId = normalizeBubbleStyleId(styleIdRaw)
         val styleName = CHAT_BUBBLE_STYLES.firstOrNull { it.id == styleId }?.name ?: "Classic Glass"
         val cfg = ChatBubbleConfig(styleId = styleId, isSyncedBoth = forBothSides)
         setChatBubbleConfigLocal(app, myUid, friendUid, cfg)
@@ -6229,52 +6271,48 @@ internal object NovaChatEngine {
     }
 
     internal fun resolveBubbleStylePalette(styleId: String, isMine: Boolean, isLight: Boolean): BubbleStylePalette {
-        return when (styleId.uppercase(Locale.ENGLISH)) {
-            "MOCHI" -> if (isMine) {
-                BubbleStylePalette(Color.WHITE, Color.parseColor("#FFE4E6"), Color.parseColor("#FEF08A"), true, 3, 3, 4)
+        return when (normalizeBubbleStyleId(styleId)) {
+            "ROSE_BLUSH" -> if (isMine) {
+                BubbleStylePalette(Color.parseColor("#3D1B2A"), Color.parseColor("#9D5B78"), Color.parseColor("#BE185D"), false, 2, 2, 3)
             } else if (isLight) {
-                BubbleStylePalette(Color.parseColor("#3B1C2E"), Color.parseColor("#9D4B72"), Color.parseColor("#E11D48"), false, 3, 3, 4)
+                BubbleStylePalette(Color.parseColor("#351D27"), Color.parseColor("#9A6B7D"), Color.parseColor("#DB2777"), false, 2, 2, 3)
             } else {
-                BubbleStylePalette(Color.parseColor("#FFF1F2"), Color.parseColor("#FDA4AF"), Color.parseColor("#FDE047"), true, 3, 3, 4)
+                BubbleStylePalette(Color.parseColor("#FDF2F8"), Color.parseColor("#E8B4C8"), Color.parseColor("#F9A8D4"), true, 2, 2, 3)
             }
-            "BUNNY" -> if (isMine) {
-                BubbleStylePalette(Color.WHITE, Color.parseColor("#EDE9FE"), Color.parseColor("#FEF08A"), true, 14, 2, 3)
+            "PEACH_LOVE" -> if (isMine) {
+                BubbleStylePalette(Color.parseColor("#432318"), Color.parseColor("#A36B55"), Color.parseColor("#C2410C"), false, 2, 2, 3)
             } else if (isLight) {
-                BubbleStylePalette(Color.parseColor("#2E1065"), Color.parseColor("#7C3AED"), Color.parseColor("#6D28D9"), false, 14, 2, 3)
+                BubbleStylePalette(Color.parseColor("#3B241A"), Color.parseColor("#9A7565"), Color.parseColor("#EA580C"), false, 2, 2, 3)
             } else {
-                BubbleStylePalette(Color.parseColor("#F5F3FF"), Color.parseColor("#C4B5FD"), Color.parseColor("#F9A8D4"), true, 14, 2, 3)
+                BubbleStylePalette(Color.parseColor("#FFF7ED"), Color.parseColor("#E6C0AA"), Color.parseColor("#FDBA74"), true, 2, 2, 3)
             }
-            "STARRY" -> if (isMine) {
-                BubbleStylePalette(Color.WHITE, Color.parseColor("#E0E7FF"), Color.parseColor("#FDE68A"), true, 3, 3, 4)
+            "LAVENDER_MIST" -> if (isMine) {
+                BubbleStylePalette(Color.parseColor("#2B1C4C"), Color.parseColor("#7E6AA8"), Color.parseColor("#6D28D9"), false, 2, 2, 3)
             } else if (isLight) {
-                BubbleStylePalette(Color.parseColor("#1E293B"), Color.parseColor("#6366F1"), Color.parseColor("#2563EB"), false, 3, 3, 4)
+                BubbleStylePalette(Color.parseColor("#291E42"), Color.parseColor("#7D7199"), Color.parseColor("#7C3AED"), false, 2, 2, 3)
             } else {
-                BubbleStylePalette(Color.parseColor("#F8FAFC"), Color.parseColor("#BAE6FD"), Color.parseColor("#FDE68A"), true, 3, 3, 4)
+                BubbleStylePalette(Color.parseColor("#F5F3FF"), Color.parseColor("#C7BBE8"), Color.parseColor("#C4B5FD"), true, 2, 2, 3)
             }
-            "STITCH" -> if (isMine) {
-                BubbleStylePalette(Color.WHITE, Color.parseColor("#CCFBF1"), Color.parseColor("#FEF08A"), true, 4, 4, 6)
+            "SKY_SILK" -> if (isMine) {
+                BubbleStylePalette(Color.parseColor("#13314A"), Color.parseColor("#5B84A6"), Color.parseColor("#0284C7"), false, 2, 2, 2)
             } else if (isLight) {
-                BubbleStylePalette(Color.parseColor("#3F2E21"), Color.parseColor("#926B48"), Color.parseColor("#0F766E"), false, 4, 4, 6)
+                BubbleStylePalette(Color.parseColor("#172C40"), Color.parseColor("#6B869E"), Color.parseColor("#0284C7"), false, 2, 2, 2)
             } else {
-                BubbleStylePalette(Color.parseColor("#FEF3C7"), Color.parseColor("#D6B688"), Color.parseColor("#5EEAD4"), true, 4, 4, 6)
+                BubbleStylePalette(Color.parseColor("#F0F9FF"), Color.parseColor("#B4D4EC"), Color.parseColor("#7DD3FC"), true, 2, 2, 2)
             }
-            "CHROME" -> if (isMine) {
-                BubbleStylePalette(Color.parseColor("#F0F9FF"), Color.parseColor("#7DD3FC"), Color.parseColor("#FDE047"), true, 2, 2, 3)
+            "MINT_CREAM" -> if (isMine) {
+                BubbleStylePalette(Color.parseColor("#133B2E"), Color.parseColor("#528C77"), Color.parseColor("#059669"), false, 2, 2, 2)
             } else if (isLight) {
-                BubbleStylePalette(Color.parseColor("#0F172A"), Color.parseColor("#475569"), Color.parseColor("#2563EB"), false, 2, 2, 3)
+                BubbleStylePalette(Color.parseColor("#18362C"), Color.parseColor("#648C7E"), Color.parseColor("#059669"), false, 2, 2, 2)
             } else {
-                BubbleStylePalette(Color.parseColor("#F1F5F9"), Color.parseColor("#CBD5E1"), Color.parseColor("#38BDF8"), true, 2, 2, 3)
+                BubbleStylePalette(Color.parseColor("#ECFDF5"), Color.parseColor("#AEE0CA"), Color.parseColor("#6EE7B7"), true, 2, 2, 2)
             }
-            "WASHI" -> if (isMine) {
-                if (isLight) {
-                    BubbleStylePalette(Color.parseColor("#3B1427"), Color.parseColor("#9F1239"), Color.parseColor("#BE123C"), false, 11, 4, 4)
-                } else {
-                    BubbleStylePalette(Color.parseColor("#341322"), Color.parseColor("#9F1239"), Color.parseColor("#BE123C"), false, 11, 4, 4)
-                }
+            "VANILLA_SILK" -> if (isMine) {
+                BubbleStylePalette(Color.parseColor("#3E2D16"), Color.parseColor("#9C8058"), Color.parseColor("#B45309"), false, 2, 2, 2)
             } else if (isLight) {
-                BubbleStylePalette(Color.parseColor("#1E293B"), Color.parseColor("#64748B"), Color.parseColor("#0284C7"), false, 11, 4, 4)
+                BubbleStylePalette(Color.parseColor("#382B19"), Color.parseColor("#8F7C60"), Color.parseColor("#B45309"), false, 2, 2, 2)
             } else {
-                BubbleStylePalette(Color.parseColor("#F8FAFC"), Color.parseColor("#94A3B8"), Color.parseColor("#7DD3FC"), true, 11, 4, 4)
+                BubbleStylePalette(Color.parseColor("#FFFBEB"), Color.parseColor("#DFC89E"), Color.parseColor("#FCD34D"), true, 2, 2, 2)
             }
             else -> if (isMine) {
                 BubbleStylePalette(Color.WHITE, Color.parseColor("#DBEAFE"), Color.parseColor("#FEF08A"), true, 0, 0, 0)
@@ -6287,17 +6325,18 @@ internal object NovaChatEngine {
     }
 
     /**
-     * Ultra-Real 144Hz Static Custom Canvas Chat Bubble Drawable:
-     * Zero per-frame allocations, zero infinite animators, crisp tactile realism on every style!
+     * Refined 144Hz Soft-Pastel & Love Chat Bubble Drawable:
+     * Airy light-pastel gradients, hairline satin rim, delicate corner heart/sparkle accents — ZERO heavy colors & ZERO lag!
      */
     internal class NovaChatBubbleDrawable(
         ctx: Context,
-        private val styleId: String,
+        rawStyleId: String,
         private val isMine: Boolean,
         private val isLight: Boolean,
         private val samePrev: Boolean,
         private val sameNext: Boolean
     ) : Drawable() {
+        private val styleId = normalizeBubbleStyleId(rawStyleId)
         private val d = ctx.resources.displayMetrics.density
         private fun dp(v: Float): Float = v * d
 
@@ -6306,18 +6345,12 @@ internal object NovaChatEngine {
         private val extraPath = Path()
         private val bodyRect = RectF()
         private val glossRect = RectF()
-        private val innerRect = RectF()
 
         private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
         private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
         private val glossPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
         private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
         private val detailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-        private val detailStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-        }
 
         private var cachedW = -1
         private var cachedH = -1
@@ -6334,7 +6367,14 @@ internal object NovaChatEngine {
             }
         }
 
-        private fun addFourPointStar(path: Path, cx: Float, cy: Float, outerR: Float, innerR: Float) {
+        private fun addDelicateHeart(path: Path, cx: Float, cy: Float, hs: Float) {
+            path.moveTo(cx, cy + hs * 0.90f)
+            path.cubicTo(cx - hs * 1.45f, cy - hs * 0.05f, cx - hs * 0.92f, cy - hs * 1.32f, cx, cy - hs * 0.42f)
+            path.cubicTo(cx + hs * 0.92f, cy - hs * 1.32f, cx + hs * 1.45f, cy - hs * 0.05f, cx, cy + hs * 0.90f)
+            path.close()
+        }
+
+        private fun addMiniSparkle(path: Path, cx: Float, cy: Float, outerR: Float, innerR: Float) {
             path.moveTo(cx, cy - outerR)
             path.quadTo(cx + innerR * 0.4f, cy - innerR * 0.4f, cx + outerR, cy)
             path.quadTo(cx + innerR * 0.4f, cy + innerR * 0.4f, cx, cy + outerR)
@@ -6352,301 +6392,127 @@ internal object NovaChatEngine {
 
             bodyPath.reset(); accentPath.reset(); extraPath.reset()
             fillPaint.shader = null; glossPaint.shader = null; strokePaint.shader = null
-            strokePaint.pathEffect = null; detailStrokePaint.pathEffect = null
+
+            val m = dp(1.2f)
+            bodyRect.set(m, dp(1f), w - m, h - dp(1.8f))
+            val rad = cornerRadiiFor(dp(20f), dp(7.5f), dp(6f))
+            bodyPath.addRoundRect(bodyRect, rad, Path.Direction.CW)
+
+            // Ultra-gentle satin sheen along top inner edge
+            val gw = (bodyRect.width() - dp(24f)).coerceAtLeast(dp(18f))
+            glossRect.set(bodyRect.left + dp(12f), bodyRect.top + dp(2.2f), bodyRect.left + dp(12f) + gw, bodyRect.top + dp(8.5f))
+            glossPaint.shader = LinearGradient(
+                0f, glossRect.top, 0f, glossRect.bottom,
+                if (isMine || isLight) Color.parseColor("#5CFFFFFF") else Color.parseColor("#18FFFFFF"),
+                Color.TRANSPARENT,
+                Shader.TileMode.CLAMP
+            )
+            strokePaint.strokeWidth = dp(1.1f)
 
             when (styleId) {
-                "MOCHI" -> {
-                    val m = dp(1.5f)
-                    bodyRect.set(m, dp(1f), w - m, h - dp(2.2f))
-                    val rad = cornerRadiiFor(dp(23f), dp(9f), dp(8f))
-                    bodyPath.addRoundRect(bodyRect, rad, Path.Direction.CW)
+                "ROSE_BLUSH" -> {
                     val cols = when {
-                        isMine -> intArrayOf(Color.parseColor("#FDA4AF"), Color.parseColor("#FB7185"), Color.parseColor("#E11D48"))
-                        isLight -> intArrayOf(Color.parseColor("#FFFFFF"), Color.parseColor("#FFF5F7"), Color.parseColor("#FCE7F3"))
-                        else -> intArrayOf(Color.parseColor("#38283E"), Color.parseColor("#2B1E31"), Color.parseColor("#211726"))
+                        isMine -> intArrayOf(Color.parseColor("#FFF0F4"), Color.parseColor("#FFE0EA"), Color.parseColor("#FFD2E0"))
+                        isLight -> intArrayOf(Color.parseColor("#FFFFFF"), Color.parseColor("#FFF8FA"))
+                        else -> intArrayOf(Color.parseColor("#2A1F28"), Color.parseColor("#211820"))
                     }
-                    fillPaint.shader = LinearGradient(0f, bodyRect.top, w * 0.55f, bodyRect.bottom, cols, floatArrayOf(0f, 0.48f, 1f), Shader.TileMode.CLAMP)
-                    shadowPaint.color = if (isMine) Color.parseColor("#3DE11D48") else Color.parseColor("#28000000")
-                    // 3D squishy top specular highlight capsule
-                    val gw = (bodyRect.width() - dp(26f)).coerceAtLeast(dp(24f))
-                    glossRect.set(bodyRect.left + dp(13f), bodyRect.top + dp(3.2f), bodyRect.left + dp(13f) + gw, bodyRect.top + dp(11.5f))
-                    glossPaint.shader = LinearGradient(
-                        0f, glossRect.top, 0f, glossRect.bottom,
-                        if (isMine) Color.parseColor("#54FFFFFF") else if (isLight) Color.parseColor("#88FFFFFF") else Color.parseColor("#26FFFFFF"),
-                        Color.TRANSPARENT,
-                        Shader.TileMode.CLAMP
-                    )
-                    strokePaint.strokeWidth = dp(1.4f)
-                    strokePaint.shader = LinearGradient(
-                        0f, bodyRect.top, 0f, bodyRect.bottom,
-                        if (isMine) Color.parseColor("#88FFF1F2") else if (isLight) Color.parseColor("#66FBCFE8") else Color.parseColor("#55FDA4AF"),
-                        if (isMine) Color.parseColor("#55FECDD3") else if (isLight) Color.parseColor("#44F472B6") else Color.parseColor("#28FB7185"),
-                        Shader.TileMode.CLAMP
-                    )
+                    fillPaint.shader = LinearGradient(0f, bodyRect.top, w * 0.7f, bodyRect.bottom, cols, null, Shader.TileMode.CLAMP)
+                    shadowPaint.color = if (isMine) Color.parseColor("#22F472B6") else Color.parseColor("#1E000000")
+                    strokePaint.color = if (isMine) Color.parseColor("#99F9A8D4") else if (isLight) Color.parseColor("#55FBCFE8") else Color.parseColor("#38F9A8D4")
+                    val hx = if (isMine) bodyRect.left + dp(10f) else bodyRect.right - dp(10.5f)
+                    addDelicateHeart(accentPath, hx, bodyRect.top + dp(10f), dp(3.4f))
+                    detailPaint.color = if (isMine) Color.parseColor("#52EC4899") else if (isLight) Color.parseColor("#38F472B6") else Color.parseColor("#44F9A8D4")
                 }
 
-                "BUNNY" -> {
-                    val earTopSpace = dp(13.5f)
-                    val m = dp(1.5f)
-                    bodyRect.set(m, earTopSpace, w - m, h - dp(2f))
-                    val rad = cornerRadiiFor(dp(21f), dp(9f), dp(8f))
-                    bodyPath.addRoundRect(bodyRect, rad, Path.Direction.CW)
-
-                    // Sculpted upright bunny ears anchored cleanly on top corner (ZERO clipping!)
-                    val earBaseX = if (isMine) (bodyRect.right - dp(38f)).coerceAtLeast(bodyRect.left + dp(14f)) else bodyRect.left + dp(16f)
-                    val ear1 = RectF(earBaseX, dp(1.2f), earBaseX + dp(10.5f), earTopSpace + dp(8f))
-                    val ear2 = RectF(earBaseX + dp(13f), dp(2.2f), earBaseX + dp(23.5f), earTopSpace + dp(8f))
-                    accentPath.addOval(ear1, Path.Direction.CW)
-                    accentPath.addOval(ear2, Path.Direction.CW)
-
-                    val in1 = RectF(ear1.left + dp(2.8f), ear1.top + dp(2.8f), ear1.right - dp(2.8f), earTopSpace + dp(2f))
-                    val in2 = RectF(ear2.left + dp(2.8f), ear2.top + dp(2.8f), ear2.right - dp(2.8f), earTopSpace + dp(2f))
-                    extraPath.addOval(in1, Path.Direction.CW)
-                    extraPath.addOval(in2, Path.Direction.CW)
-
+                "PEACH_LOVE" -> {
                     val cols = when {
-                        isMine -> intArrayOf(Color.parseColor("#C4B5FD"), Color.parseColor("#8B5CF6"), Color.parseColor("#6D28D9"))
-                        isLight -> intArrayOf(Color.parseColor("#FFFFFF"), Color.parseColor("#FAF5FF"), Color.parseColor("#F3E8FF"))
-                        else -> intArrayOf(Color.parseColor("#322749"), Color.parseColor("#251D38"), Color.parseColor("#1D162D"))
+                        isMine -> intArrayOf(Color.parseColor("#FFF5EC"), Color.parseColor("#FFE8D6"), Color.parseColor("#FFDBC2"))
+                        isLight -> intArrayOf(Color.parseColor("#FFFFFF"), Color.parseColor("#FFFBF7"))
+                        else -> intArrayOf(Color.parseColor("#29201D"), Color.parseColor("#201916"))
                     }
-                    fillPaint.shader = LinearGradient(0f, dp(1f), w * 0.45f, bodyRect.bottom, cols, floatArrayOf(0f, 0.52f, 1f), Shader.TileMode.CLAMP)
-                    shadowPaint.color = if (isMine) Color.parseColor("#387C3AED") else Color.parseColor("#28000000")
-                    detailPaint.color = if (isMine) Color.parseColor("#FBCFE8") else Color.parseColor("#F472B6")
-                    glossRect.set(bodyRect.left + dp(14f), bodyRect.top + dp(3f), bodyRect.right - dp(14f), bodyRect.top + dp(10f))
-                    glossPaint.shader = LinearGradient(
-                        0f, glossRect.top, 0f, glossRect.bottom,
-                        if (isMine) Color.parseColor("#44FFFFFF") else Color.parseColor("#1FFFFFFF"),
-                        Color.TRANSPARENT, Shader.TileMode.CLAMP
-                    )
-                    strokePaint.strokeWidth = dp(1.3f)
-                    strokePaint.color = if (isMine) Color.parseColor("#88EDE9FE") else if (isLight) Color.parseColor("#77C4B5FD") else Color.parseColor("#55A78BFA")
+                    fillPaint.shader = LinearGradient(0f, bodyRect.top, w * 0.7f, bodyRect.bottom, cols, null, Shader.TileMode.CLAMP)
+                    shadowPaint.color = if (isMine) Color.parseColor("#22FB923C") else Color.parseColor("#1E000000")
+                    strokePaint.color = if (isMine) Color.parseColor("#99FDBA74") else if (isLight) Color.parseColor("#55FED7AA") else Color.parseColor("#38FDBA74")
+                    val hx = if (isMine) bodyRect.left + dp(9.5f) else bodyRect.right - dp(10f)
+                    addDelicateHeart(accentPath, hx, bodyRect.top + dp(9.5f), dp(3.0f))
+                    addDelicateHeart(extraPath, hx + (if (isMine) dp(6.2f) else -dp(6.2f)), bodyRect.top + dp(13.2f), dp(2.0f))
+                    detailPaint.color = if (isMine) Color.parseColor("#4CE11D48") else if (isLight) Color.parseColor("#35FB7185") else Color.parseColor("#44FDBA74")
                 }
 
-                "STARRY" -> {
-                    val m = dp(1.5f)
-                    bodyRect.set(m, dp(1f), w - m, h - dp(2f))
-                    val rad = cornerRadiiFor(dp(20f), dp(8f), dp(7f))
-                    bodyPath.addRoundRect(bodyRect, rad, Path.Direction.CW)
+                "LAVENDER_MIST" -> {
                     val cols = when {
-                        isMine -> intArrayOf(Color.parseColor("#60A5FA"), Color.parseColor("#6366F1"), Color.parseColor("#4338CA"))
-                        isLight -> intArrayOf(Color.parseColor("#FFFDF2"), Color.parseColor("#F0F7FF"), Color.parseColor("#E8EEFF"))
-                        else -> intArrayOf(Color.parseColor("#1E2949"), Color.parseColor("#151D36"), Color.parseColor("#10162B"))
+                        isMine -> intArrayOf(Color.parseColor("#F7F3FF"), Color.parseColor("#ECE4FF"), Color.parseColor("#E2D6FF"))
+                        isLight -> intArrayOf(Color.parseColor("#FFFFFF"), Color.parseColor("#FAF8FF"))
+                        else -> intArrayOf(Color.parseColor("#231E33"), Color.parseColor("#1B1729"))
                     }
-                    fillPaint.shader = LinearGradient(0f, bodyRect.top, w, bodyRect.bottom, cols, floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
-                    shadowPaint.color = if (isMine) Color.parseColor("#344F46E5") else Color.parseColor("#24000000")
-                    strokePaint.strokeWidth = dp(1.3f)
-                    strokePaint.shader = LinearGradient(
-                        0f, bodyRect.top, w, bodyRect.bottom,
-                        if (isMine) Color.parseColor("#88FDE68A") else if (isLight) Color.parseColor("#8893C5FD") else Color.parseColor("#66FDE68A"),
-                        if (isMine) Color.parseColor("#66BAE6FD") else if (isLight) Color.parseColor("#77C4B5FD") else Color.parseColor("#4460A5FA"),
-                        Shader.TileMode.CLAMP
-                    )
-                    // Static crisp 4-point sparkles tucked neatly on edges (never blocking text!)
-                    val sx1 = if (isMine) bodyRect.left + dp(9.5f) else bodyRect.right - dp(10.5f)
-                    addFourPointStar(accentPath, sx1, bodyRect.top + dp(9.5f), dp(4.6f), dp(1.6f))
-                    addFourPointStar(accentPath, if (isMine) bodyRect.right - dp(9f) else bodyRect.left + dp(9.5f), bodyRect.top + dp(8.5f), dp(3.0f), dp(1.1f))
-                    if (bodyRect.height() > dp(42f)) {
-                        addFourPointStar(accentPath, sx1 + dp(6f), bodyRect.top + dp(16f), dp(2.2f), dp(0.8f))
-                    }
-                    detailPaint.color = if (isMine) Color.parseColor("#CCFEF08A") else if (isLight) Color.parseColor("#BBF59E0B") else Color.parseColor("#BBFDE68A")
+                    fillPaint.shader = LinearGradient(0f, bodyRect.top, w * 0.7f, bodyRect.bottom, cols, null, Shader.TileMode.CLAMP)
+                    shadowPaint.color = if (isMine) Color.parseColor("#20A78BFA") else Color.parseColor("#1E000000")
+                    strokePaint.color = if (isMine) Color.parseColor("#99C4B5FD") else if (isLight) Color.parseColor("#55DDD6FE") else Color.parseColor("#38C4B5FD")
+                    val hx = if (isMine) bodyRect.left + dp(10f) else bodyRect.right - dp(10.5f)
+                    addDelicateHeart(accentPath, hx, bodyRect.top + dp(10f), dp(3.0f))
+                    addMiniSparkle(extraPath, hx + (if (isMine) dp(7f) else -dp(7f)), bodyRect.top + dp(8f), dp(2.5f), dp(0.9f))
+                    detailPaint.color = if (isMine) Color.parseColor("#4A8B5CF6") else if (isLight) Color.parseColor("#34A78BFA") else Color.parseColor("#44DDD6FE")
                 }
 
-                "STITCH" -> {
-                    val m = dp(1.5f)
-                    bodyRect.set(m, dp(1f), w - m, h - dp(2.2f))
-                    val rad = cornerRadiiFor(dp(19f), dp(9f), dp(8f))
-                    bodyPath.addRoundRect(bodyRect, rad, Path.Direction.CW)
+                "SKY_SILK" -> {
                     val cols = when {
-                        isMine -> intArrayOf(Color.parseColor("#2DD4BF"), Color.parseColor("#14B8A6"), Color.parseColor("#0D9488"))
-                        isLight -> intArrayOf(Color.parseColor("#FFFDF5"), Color.parseColor("#FEF9E7"), Color.parseColor("#FEF3C7"))
-                        else -> intArrayOf(Color.parseColor("#332C26"), Color.parseColor("#28221D"), Color.parseColor("#1F1A16"))
+                        isMine -> intArrayOf(Color.parseColor("#F0F9FF"), Color.parseColor("#E0F2FE"), Color.parseColor("#D2ECFD"))
+                        isLight -> intArrayOf(Color.parseColor("#FFFFFF"), Color.parseColor("#F7FBFF"))
+                        else -> intArrayOf(Color.parseColor("#1A2433"), Color.parseColor("#141C28"))
                     }
-                    fillPaint.shader = LinearGradient(0f, bodyRect.top, w * 0.4f, bodyRect.bottom, cols, floatArrayOf(0f, 0.52f, 1f), Shader.TileMode.CLAMP)
-                    shadowPaint.color = if (isMine) Color.parseColor("#300D9488") else Color.parseColor("#2A000000")
-                    strokePaint.strokeWidth = dp(1.2f)
-                    strokePaint.color = if (isMine) Color.parseColor("#55CCFBF1") else if (isLight) Color.parseColor("#66D6B688") else Color.parseColor("#44FDE68A")
-
-                    // Realistic inset sewing thread dashed line
-                    val inset = dp(4.2f)
-                    innerRect.set(bodyRect.left + inset, bodyRect.top + inset, bodyRect.right - inset, bodyRect.bottom - inset)
-                    val inRad = cornerRadiiFor(dp(15f), dp(6f), dp(5f))
-                    accentPath.addRoundRect(innerRect, inRad, Path.Direction.CW)
-                    detailStrokePaint.strokeWidth = dp(1.25f)
-                    detailStrokePaint.color = if (isMine) Color.parseColor("#B8F0FDFA") else if (isLight) Color.parseColor("#99B45309") else Color.parseColor("#88FDE68A")
-                    detailStrokePaint.pathEffect = android.graphics.DashPathEffect(floatArrayOf(dp(4.6f), dp(3.4f)), 0f)
-
-                    // Tiny cute stitched heart charm in opposite top corner
-                    val hx = if (isMine) bodyRect.left + dp(10.5f) else bodyRect.right - dp(10.5f)
-                    val hy = bodyRect.top + dp(10.5f)
-                    val hs = dp(3.0f)
-                    extraPath.moveTo(hx, hy + hs * 0.85f)
-                    extraPath.cubicTo(hx - hs * 1.45f, hy - hs * 0.1f, hx - hs * 0.85f, hy - hs * 1.35f, hx, hy - hs * 0.45f)
-                    extraPath.cubicTo(hx + hs * 0.85f, hy - hs * 1.35f, hx + hs * 1.45f, hy - hs * 0.1f, hx, hy + hs * 0.85f)
-                    extraPath.close()
-                    detailPaint.color = if (isMine) Color.parseColor("#BBFEF08A") else Color.parseColor("#AAFB7185")
+                    fillPaint.shader = LinearGradient(0f, bodyRect.top, w * 0.7f, bodyRect.bottom, cols, null, Shader.TileMode.CLAMP)
+                    shadowPaint.color = if (isMine) Color.parseColor("#1E38BDF8") else Color.parseColor("#1E000000")
+                    strokePaint.color = if (isMine) Color.parseColor("#887DD3FC") else if (isLight) Color.parseColor("#55BAE6FD") else Color.parseColor("#337DD3FC")
+                    val sx = if (isMine) bodyRect.left + dp(9.5f) else bodyRect.right - dp(9.5f)
+                    addMiniSparkle(accentPath, sx, bodyRect.top + dp(9.5f), dp(3.0f), dp(1.0f))
+                    detailPaint.color = if (isMine) Color.parseColor("#450284C7") else Color.parseColor("#387DD3FC")
                 }
 
-                "CHROME" -> {
-                    val m = dp(1.5f)
-                    bodyRect.set(m, dp(1f), w - m, h - dp(2f))
-                    val rad = cornerRadiiFor(dp(17f), dp(6f), dp(4f))
-                    bodyPath.addRoundRect(bodyRect, rad, Path.Direction.CW)
+                "MINT_CREAM" -> {
                     val cols = when {
-                        isMine -> intArrayOf(Color.parseColor("#1D4ED8"), Color.parseColor("#0F172A"), Color.parseColor("#1E3A8A"), Color.parseColor("#0B1120"))
-                        isLight -> intArrayOf(Color.parseColor("#F8FAFC"), Color.parseColor("#E2E8F0"), Color.parseColor("#FFFFFF"), Color.parseColor("#CBD5E1"))
-                        else -> intArrayOf(Color.parseColor("#253047"), Color.parseColor("#111726"), Color.parseColor("#1E293B"), Color.parseColor("#0B0F1A"))
+                        isMine -> intArrayOf(Color.parseColor("#EFFDF6"), Color.parseColor("#DCF9EB"), Color.parseColor("#CCF4E1"))
+                        isLight -> intArrayOf(Color.parseColor("#FFFFFF"), Color.parseColor("#F6FEFA"))
+                        else -> intArrayOf(Color.parseColor("#182722"), Color.parseColor("#121F1B"))
                     }
-                    fillPaint.shader = LinearGradient(0f, bodyRect.top, w, bodyRect.bottom, cols, floatArrayOf(0f, 0.38f, 0.70f, 1f), Shader.TileMode.CLAMP)
-                    shadowPaint.color = if (isMine) Color.parseColor("#4438BDF8") else Color.parseColor("#33000000")
-
-                    // Razor-sharp diagonal liquid-chrome specular reflection band
-                    val bw = bodyRect.width()
-                    accentPath.moveTo(bodyRect.left + bw * 0.10f, bodyRect.top)
-                    accentPath.lineTo(bodyRect.left + bw * 0.40f, bodyRect.top)
-                    accentPath.lineTo(bodyRect.left + bw * 0.16f, bodyRect.bottom)
-                    accentPath.lineTo(bodyRect.left - bw * 0.04f, bodyRect.bottom)
-                    accentPath.close()
-                    glossPaint.shader = LinearGradient(
-                        bodyRect.left, bodyRect.top, bodyRect.left + bw * 0.45f, bodyRect.bottom,
-                        if (isMine) Color.parseColor("#34FFFFFF") else if (isLight) Color.parseColor("#77FFFFFF") else Color.parseColor("#24FFFFFF"),
-                        Color.TRANSPARENT, Shader.TileMode.CLAMP
-                    )
-                    // Prismatic titanium bevel border
-                    strokePaint.strokeWidth = dp(1.55f)
-                    strokePaint.shader = LinearGradient(
-                        0f, bodyRect.top, w, bodyRect.bottom,
-                        if (isMine) intArrayOf(Color.parseColor("#7DD3FC"), Color.parseColor("#F8FAFC"), Color.parseColor("#C084FC"), Color.parseColor("#38BDF8"))
-                        else if (isLight) intArrayOf(Color.parseColor("#FFFFFF"), Color.parseColor("#94A3B8"), Color.parseColor("#38BDF8"), Color.parseColor("#CBD5E1"))
-                        else intArrayOf(Color.parseColor("#94A3B8"), Color.parseColor("#F8FAFC"), Color.parseColor("#38BDF8"), Color.parseColor("#64748B")),
-                        floatArrayOf(0f, 0.35f, 0.72f, 1f),
-                        Shader.TileMode.CLAMP
-                    )
+                    fillPaint.shader = LinearGradient(0f, bodyRect.top, w * 0.7f, bodyRect.bottom, cols, null, Shader.TileMode.CLAMP)
+                    shadowPaint.color = if (isMine) Color.parseColor("#1E34D399") else Color.parseColor("#1E000000")
+                    strokePaint.color = if (isMine) Color.parseColor("#886EE7B7") else if (isLight) Color.parseColor("#55A7F3D0") else Color.parseColor("#336EE7B7")
+                    val sx = if (isMine) bodyRect.left + dp(9.5f) else bodyRect.right - dp(9.5f)
+                    addMiniSparkle(accentPath, sx, bodyRect.top + dp(9.5f), dp(2.8f), dp(1.0f))
+                    detailPaint.color = if (isMine) Color.parseColor("#44059669") else Color.parseColor("#386EE7B7")
                 }
 
-                "WASHI" -> {
-                    val tapeHead = dp(9.5f)
-                    val m = dp(2f)
-                    bodyRect.set(m, tapeHead, w - m, h - dp(3f))
-                    bodyPath.addRoundRect(bodyRect, dp(10f), dp(10f), Path.Direction.CW)
+                else -> { // VANILLA_SILK
                     val cols = when {
-                        isMine -> intArrayOf(Color.parseColor("#FFF1F2"), Color.parseColor("#FFE4E6"))
-                        isLight -> intArrayOf(Color.parseColor("#FFFDF7"), Color.parseColor("#FEF9E7"))
-                        else -> intArrayOf(Color.parseColor("#232938"), Color.parseColor("#191E2A"))
+                        isMine -> intArrayOf(Color.parseColor("#FFFDF5"), Color.parseColor("#FEF6DF"), Color.parseColor("#FDEEC8"))
+                        isLight -> intArrayOf(Color.parseColor("#FFFFFF"), Color.parseColor("#FFFDF8"))
+                        else -> intArrayOf(Color.parseColor("#26221B"), Color.parseColor("#1D1A14"))
                     }
-                    fillPaint.shader = LinearGradient(0f, bodyRect.top, 0f, bodyRect.bottom, cols, null, Shader.TileMode.CLAMP)
-                    shadowPaint.color = Color.parseColor("#3A05070D")
-                    strokePaint.strokeWidth = dp(1.1f)
-                    strokePaint.color = if (isMine) Color.parseColor("#88FDA4AF") else if (isLight) Color.parseColor("#55CBD5E1") else Color.parseColor("#33FFFFFF")
-
-                    // Subtle stationery notebook ruling lines
-                    detailStrokePaint.strokeWidth = dp(0.7f)
-                    detailStrokePaint.color = if (isMine) Color.parseColor("#16BE123C") else if (isLight) Color.parseColor("#120F172A") else Color.parseColor("#14FFFFFF")
-
-                    // Realistic translucent diagonal Washi Tape strip at top-center/corner
-                    val tapeW = dp(44f).coerceAtMost(bodyRect.width() * 0.44f)
-                    val tapeH = dp(12.5f)
-                    val tx = if (isMine) (bodyRect.right - tapeW - dp(12f)).coerceAtLeast(bodyRect.left + dp(8f)) else bodyRect.left + dp(12f)
-                    val ty = dp(2.2f)
-                    val slant = if (isMine) dp(3.5f) else -dp(3.5f)
-                    accentPath.moveTo(tx, ty + (if (slant > 0) 0f else -slant))
-                    accentPath.lineTo(tx + tapeW, ty + (if (slant > 0) slant else 0f))
-                    // Serrated right tape edge
-                    accentPath.lineTo(tx + tapeW - dp(2.2f), ty + tapeH * 0.35f + (if (slant > 0) slant else 0f))
-                    accentPath.lineTo(tx + tapeW, ty + tapeH * 0.68f + (if (slant > 0) slant else 0f))
-                    accentPath.lineTo(tx + tapeW - dp(1.5f), ty + tapeH + (if (slant > 0) slant else 0f))
-                    accentPath.lineTo(tx, ty + tapeH + (if (slant > 0) 0f else -slant))
-                    // Serrated left tape edge
-                    accentPath.lineTo(tx + dp(2.2f), ty + tapeH * 0.65f + (if (slant > 0) 0f else -slant))
-                    accentPath.lineTo(tx, ty + tapeH * 0.32f + (if (slant > 0) 0f else -slant))
-                    accentPath.close()
-                    detailPaint.color = if (isMine) Color.parseColor("#CCFB7185") else Color.parseColor("#CC38BDF8")
+                    fillPaint.shader = LinearGradient(0f, bodyRect.top, w * 0.7f, bodyRect.bottom, cols, null, Shader.TileMode.CLAMP)
+                    shadowPaint.color = if (isMine) Color.parseColor("#1EF59E0B") else Color.parseColor("#1E000000")
+                    strokePaint.color = if (isMine) Color.parseColor("#88FCD34D") else if (isLight) Color.parseColor("#55FDE68A") else Color.parseColor("#33FCD34D")
+                    val sx = if (isMine) bodyRect.left + dp(9.5f) else bodyRect.right - dp(9.5f)
+                    addMiniSparkle(accentPath, sx, bodyRect.top + dp(9.5f), dp(2.8f), dp(1.0f))
+                    detailPaint.color = if (isMine) Color.parseColor("#44D97706") else Color.parseColor("#38FDE68A")
                 }
             }
         }
 
         override fun draw(canvas: Canvas) {
             if (cachedW <= 2 || cachedH <= 2) return
-            when (styleId) {
-                "MOCHI" -> {
-                    canvas.save()
-                    canvas.translate(0f, dp(1.8f))
-                    canvas.drawPath(bodyPath, shadowPaint)
-                    canvas.restore()
-                    canvas.drawPath(bodyPath, fillPaint)
-                    canvas.save()
-                    canvas.clipPath(bodyPath)
-                    canvas.drawRoundRect(glossRect, dp(6f), dp(6f), glossPaint)
-                    canvas.restore()
-                    canvas.drawPath(bodyPath, strokePaint)
-                }
-                "BUNNY" -> {
-                    canvas.save()
-                    canvas.translate(0f, dp(1.6f))
-                    canvas.drawPath(bodyPath, shadowPaint)
-                    canvas.restore()
-                    // Ears behind + seamlessly merged with body
-                    canvas.drawPath(accentPath, fillPaint)
-                    canvas.drawPath(accentPath, strokePaint)
-                    canvas.drawPath(extraPath, detailPaint)
-                    canvas.drawPath(bodyPath, fillPaint)
-                    canvas.save()
-                    canvas.clipPath(bodyPath)
-                    canvas.drawRoundRect(glossRect, dp(5f), dp(5f), glossPaint)
-                    canvas.restore()
-                    canvas.drawPath(bodyPath, strokePaint)
-                }
-                "STARRY" -> {
-                    canvas.save()
-                    canvas.translate(0f, dp(1.5f))
-                    canvas.drawPath(bodyPath, shadowPaint)
-                    canvas.restore()
-                    canvas.drawPath(bodyPath, fillPaint)
-                    canvas.save()
-                    canvas.clipPath(bodyPath)
-                    canvas.drawPath(accentPath, detailPaint)
-                    canvas.restore()
-                    canvas.drawPath(bodyPath, strokePaint)
-                }
-                "STITCH" -> {
-                    canvas.save()
-                    canvas.translate(0f, dp(1.6f))
-                    canvas.drawPath(bodyPath, shadowPaint)
-                    canvas.restore()
-                    canvas.drawPath(bodyPath, fillPaint)
-                    canvas.drawPath(bodyPath, strokePaint)
-                    canvas.drawPath(accentPath, detailStrokePaint)
-                    canvas.drawPath(extraPath, detailPaint)
-                }
-                "CHROME" -> {
-                    canvas.save()
-                    canvas.translate(0f, dp(1.5f))
-                    canvas.drawPath(bodyPath, shadowPaint)
-                    canvas.restore()
-                    canvas.drawPath(bodyPath, fillPaint)
-                    canvas.save()
-                    canvas.clipPath(bodyPath)
-                    canvas.drawPath(accentPath, glossPaint)
-                    canvas.restore()
-                    canvas.drawPath(bodyPath, strokePaint)
-                }
-                "WASHI" -> {
-                    canvas.save()
-                    canvas.translate(dp(2.2f), dp(2.4f))
-                    canvas.drawPath(bodyPath, shadowPaint)
-                    canvas.restore()
-                    canvas.drawPath(bodyPath, fillPaint)
-                    canvas.save()
-                    canvas.clipPath(bodyPath)
-                    var ly = bodyRect.top + dp(18f)
-                    while (ly < bodyRect.bottom - dp(6f)) {
-                        canvas.drawLine(bodyRect.left + dp(8f), ly, bodyRect.right - dp(8f), ly, detailStrokePaint)
-                        ly += dp(16f)
-                    }
-                    canvas.restore()
-                    canvas.drawPath(bodyPath, strokePaint)
-                    canvas.drawPath(accentPath, detailPaint)
-                }
-            }
+            canvas.save()
+            canvas.translate(0f, dp(1.3f))
+            canvas.drawPath(bodyPath, shadowPaint)
+            canvas.restore()
+
+            canvas.drawPath(bodyPath, fillPaint)
+            canvas.save()
+            canvas.clipPath(bodyPath)
+            canvas.drawRoundRect(glossRect, dp(4f), dp(4f), glossPaint)
+            if (!accentPath.isEmpty) canvas.drawPath(accentPath, detailPaint)
+            if (!extraPath.isEmpty) canvas.drawPath(extraPath, detailPaint)
+            canvas.restore()
+            canvas.drawPath(bodyPath, strokePaint)
         }
 
         override fun setAlpha(alpha: Int) {}

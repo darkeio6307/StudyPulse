@@ -487,6 +487,11 @@ class NovaSpotifyMusicUi(
 
     private fun refreshMusicFrostedBlur(force: Boolean = false) {
         if (!::rootOverlay.isInitialized || rootOverlay.visibility != View.VISIBLE) return
+        NovaMotionEngine.ensureGraphicsLoaded(activity)
+        if (!NovaMotionEngine.isLiveBlurEnabled(activity)) {
+            for (fg in musicFrostedDrawables) fg.pauseAndTrim()
+            return
+        }
         when (subPage) {
             0 -> homeHeaderFrostedGlass?.scheduleRefresh(force)
             1 -> searchHeaderFrostedGlass?.scheduleRefresh(force)
@@ -1017,6 +1022,7 @@ class NovaSpotifyMusicUi(
     private lateinit var tvMiniTitle: TextView
     private lateinit var tvMiniArtist: TextView
     private lateinit var btnMiniHeart: ImageView
+    private lateinit var tvMiniHeartCount: TextView
     private lateinit var btnMiniPlay: ImageView
     private lateinit var miniPlaySpinner: NovaSpiralLoaderView
     private lateinit var miniProgressFill: View
@@ -1056,7 +1062,9 @@ class NovaSpotifyMusicUi(
     private lateinit var npPlayLoadingSpinner: NovaSpiralLoaderView
     private lateinit var tvNpTitle: TextView
     private lateinit var tvNpArtist: TextView
+    private lateinit var tvNpStatsLine: TextView
     private lateinit var ivNpHeart: ImageView
+    private lateinit var tvNpHeartCount: TextView
     private lateinit var seekNp: SeekBar
     private lateinit var tvNpElapsed: TextView
     private lateinit var tvNpTotal: TextView
@@ -1088,6 +1096,9 @@ class NovaSpotifyMusicUi(
     private var npActiveLyricIdx = -1
     private var npLyricsExpanded = false
     private var npLastLyricsTrackId = ""
+    private var npLastArtTrackId = ""
+    private var npLastMetaSig = ""
+    private var lastMiniCoverTrackId = ""
     private var npUserSeeking = false
     private var npVisible = false
 
@@ -1142,7 +1153,9 @@ class NovaSpotifyMusicUi(
         val lp = NovaSpotifyTasteEngine.getLanguageProfile(activity)
         val mood = NovaSpotifyTasteEngine.getManualMoodOverride()
         val sec = NovaSpotifyTasteEngine.getSecondaryLanguages(activity).sorted().joinToString(",")
-        return "${resolveActiveUidForCache()}|${lp.primaryLanguage}|$sec|$mood"
+        val minP = NovaMusicEngine.getMinSuggestPlays(activity)
+        val minL = NovaMusicEngine.getMinSuggestLikes(activity)
+        return "${resolveActiveUidForCache()}|${lp.primaryLanguage}|$sec|$mood|$minP|$minL"
     }
 
     private fun loadCachedFeedTracksIfFresh(): List<NovaTrack>? {
@@ -1160,6 +1173,11 @@ class NovaSpotifyMusicUi(
                 val title = o.optString("title")
                 val url = o.optString("streamUrl")
                 if (id.isBlank() || title.isBlank()) continue
+                val cachedPlays = o.optLong("playCount", 0L)
+                val cachedLikes = o.optLong("likeCount", 0L)
+                if (cachedPlays > 0L || cachedLikes > 0L) {
+                    NovaMusicEngine.seedTrackRichStats(id, cachedPlays, cachedLikes)
+                }
                 out.add(
                     NovaTrack(
                         id = id,
@@ -1181,6 +1199,8 @@ class NovaSpotifyMusicUi(
         try {
             val arr = JSONArray()
             for (t in tracks.take(26)) {
+                val rMeta = NovaMusicEngine.getTrackRichMeta(t.id)
+                val lCnt = NovaMusicEngine.getTrackEffectiveLikeCount(activity, t.id)
                 arr.put(JSONObject().apply {
                     put("id", t.id)
                     put("title", t.title)
@@ -1189,6 +1209,8 @@ class NovaSpotifyMusicUi(
                     put("artworkUrl", t.artworkUrl ?: "")
                     put("isLocal", t.isLocal)
                     put("durationMs", t.durationMs)
+                    if ((rMeta?.playCount ?: 0L) > 0L) put("playCount", rMeta!!.playCount)
+                    if (lCnt > 0L) put("likeCount", lCnt)
                 })
             }
             musicFeedCachePrefs().edit()
@@ -1566,6 +1588,10 @@ class NovaSpotifyMusicUi(
     }
 
     fun show(initialSubPage: Int = 0) {
+        NovaMotionEngine.ensureGraphicsLoaded(activity)
+        if (!NovaMotionEngine.isLiveBlurEnabled(activity)) {
+            for (fg in musicFrostedDrawables) fg.pauseAndTrim()
+        }
         rootOverlay.visibility = View.VISIBLE
         syncAdaptiveTopPadding()
         syncBackButtonsForOnlyMusicMode()
@@ -7982,7 +8008,7 @@ class NovaSpotifyMusicUi(
             subtitle = filterSub,
             selectedLabel = NovaMusicEngine.getSearchQualityFilterLabel(filterModeNow),
             accentValue = filterModeNow != NovaMusicEngine.SEARCH_FILTER_OFF,
-            isLast = true
+            isLast = false
         ) {
             val opts = listOf(
                 NovaMusicEngine.SEARCH_FILTER_OFF to "Off — All Songs (No Filter)",
@@ -7994,6 +8020,126 @@ class NovaSpotifyMusicUi(
                 NovaMusicEngine.clearSearchCacheForQualityChange()
                 renderProfileTastePage()
                 Toast.makeText(activity, "Search Filter: ${NovaMusicEngine.getSearchQualityFilterLabel(chosen)}", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        // Row 6: Min Plays for Suggested Songs (Home + Radio Autoplay)
+        val minPlaysNow = NovaMusicEngine.getMinSuggestPlays(activity)
+        val minPlaysSub = if (minPlaysNow > 0L) {
+            "Suggesting songs with ${NovaMusicEngine.formatPlayCountShort(minPlaysNow)}+ first"
+        } else {
+            "Suggest songs with any play count"
+        }
+        addSettingSelectorRow(
+            title = "Suggest Min Plays",
+            subtitle = minPlaysSub,
+            selectedLabel = NovaMusicEngine.formatSuggestThresholdLabel(minPlaysNow),
+            accentValue = minPlaysNow > 0L,
+            isLast = false
+        ) {
+            val opts = listOf(
+                "0" to "Any Plays (Default)",
+                "50000" to "50K+ Plays",
+                "100000" to "100K+ Plays",
+                "500000" to "500K+ Plays",
+                "1000000" to "1M+ Plays (Popular)",
+                "5000000" to "5M+ Plays (Hit Songs)",
+                "10000000" to "10M+ Plays (Blockbuster)",
+                "50000000" to "50M+ Plays (Mega Hits)",
+                "CUSTOM" to "Custom Play Count..."
+            )
+            openSmokedSelectorSheet("Min Plays for Suggestions", opts, minPlaysNow.toString()) { chosen ->
+                if (chosen == "CUSTOM") {
+                    val et = EditText(activity).apply {
+                        hint = "e.g. 200K, 2M, 500000 (0 = Any)"
+                        setSingleLine(true)
+                        if (minPlaysNow > 0L) setText(NovaMusicEngine.formatCompactMetric(minPlaysNow))
+                    }
+                    AlertDialog.Builder(activity)
+                        .setTitle("Custom Min Plays")
+                        .setView(et)
+                        .setPositiveButton("Apply") { _, _ ->
+                            val parsed = NovaMusicEngine.parseHumanMetricInput(et.text.toString())
+                            if (parsed == null) {
+                                Toast.makeText(activity, "Enter a valid number like 500K or 2M", Toast.LENGTH_SHORT).show()
+                            } else {
+                                NovaMusicEngine.setMinSuggestPlays(activity, parsed)
+                                NovaMusicEngine.clearSearchCacheForQualityChange()
+                                loadFreshHomeFeed(reset = true, bypassCache = true)
+                                renderProfileTastePage()
+                                Toast.makeText(activity, "Min Plays: ${NovaMusicEngine.formatSuggestThresholdLabel(parsed)}", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                } else {
+                    val valLong = chosen.toLongOrNull() ?: 0L
+                    NovaMusicEngine.setMinSuggestPlays(activity, valLong)
+                    NovaMusicEngine.clearSearchCacheForQualityChange()
+                    loadFreshHomeFeed(reset = true, bypassCache = true)
+                    renderProfileTastePage()
+                    Toast.makeText(activity, "Min Plays: ${NovaMusicEngine.formatSuggestThresholdLabel(valLong)}", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        // Row 7: Min Likes for Suggested Songs (Home + Radio Autoplay)
+        val minLikesNow = NovaMusicEngine.getMinSuggestLikes(activity)
+        val minLikesSub = if (minLikesNow > 0L) {
+            "Prioritizing songs with ${NovaMusicEngine.formatLikeCountShort(minLikesNow)}+"
+        } else {
+            "Suggest songs with any like count"
+        }
+        addSettingSelectorRow(
+            title = "Suggest Min Likes",
+            subtitle = minLikesSub,
+            selectedLabel = NovaMusicEngine.formatSuggestThresholdLabel(minLikesNow),
+            accentValue = minLikesNow > 0L,
+            isLast = true
+        ) {
+            val opts = listOf(
+                "0" to "Any Likes (Default)",
+                "1" to "1+ Likes (Liked Songs)",
+                "5" to "5+ Likes",
+                "10" to "10+ Likes",
+                "50" to "50+ Likes",
+                "100" to "100+ Likes",
+                "1000" to "1K+ Likes",
+                "10000" to "10K+ Likes",
+                "CUSTOM" to "Custom Like Count..."
+            )
+            openSmokedSelectorSheet("Min Likes for Suggestions", opts, minLikesNow.toString()) { chosen ->
+                if (chosen == "CUSTOM") {
+                    val et = EditText(activity).apply {
+                        hint = "e.g. 5, 50, 1K (0 = Any)"
+                        setSingleLine(true)
+                        if (minLikesNow > 0L) setText(NovaMusicEngine.formatCompactMetric(minLikesNow))
+                    }
+                    AlertDialog.Builder(activity)
+                        .setTitle("Custom Min Likes")
+                        .setView(et)
+                        .setPositiveButton("Apply") { _, _ ->
+                            val parsed = NovaMusicEngine.parseHumanMetricInput(et.text.toString())
+                            if (parsed == null) {
+                                Toast.makeText(activity, "Enter a valid number like 10 or 1K", Toast.LENGTH_SHORT).show()
+                            } else {
+                                NovaMusicEngine.setMinSuggestLikes(activity, parsed)
+                                NovaMusicEngine.clearSearchCacheForQualityChange()
+                                loadFreshHomeFeed(reset = true, bypassCache = true)
+                                renderProfileTastePage()
+                                Toast.makeText(activity, "Min Likes: ${NovaMusicEngine.formatSuggestThresholdLabel(parsed)}", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                } else {
+                    val valLong = chosen.toLongOrNull() ?: 0L
+                    NovaMusicEngine.setMinSuggestLikes(activity, valLong)
+                    NovaMusicEngine.clearSearchCacheForQualityChange()
+                    loadFreshHomeFeed(reset = true, bypassCache = true)
+                    renderProfileTastePage()
+                    Toast.makeText(activity, "Min Likes: ${NovaMusicEngine.formatSuggestThresholdLabel(valLong)}", Toast.LENGTH_SHORT).show()
+                }
             }
         }
 
@@ -8680,11 +8826,18 @@ class NovaSpotifyMusicUi(
 
             val lang = NovaSpotifyTasteEngine.detectLanguage(track.title, track.artist)
             val tagStr = if (lang != "UNKNOWN") " • $lang" else ""
+            val rowMeta = NovaMusicEngine.getTrackRichMeta(track.id)
+            val rowPlays = rowMeta?.playCount ?: 0L
+            val rowLikes = NovaMusicEngine.getTrackEffectiveLikeCount(activity, track.id)
+            val statsBits = ArrayList<String>(2)
+            if (rowPlays > 0L) statsBits.add("\u25B6 ${NovaMusicEngine.formatCompactMetric(rowPlays)}")
+            if (rowLikes > 0L) statsBits.add("\u2665 ${NovaMusicEngine.formatCompactMetric(rowLikes)}")
+            val statsStr = if (statsBits.isNotEmpty()) "  •  ${statsBits.joinToString("  ")}" else ""
             tCol.addView(titleRow)
             tCol.addView(TextView(activity).apply {
-                text = "${track.artist}$tagStr"
+                text = "${track.artist}$tagStr$statsStr"
                 setTextColor(SP_SUB)
-                textSize = 11.2f
+                textSize = 11.1f
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
                 setPadding(0, dp(2), 0, 0)
@@ -10376,8 +10529,19 @@ class NovaSpotifyMusicUi(
             text = ""; setTextColor(SP_SUB); textSize = 14f; maxLines = 1; ellipsize = TextUtils.TruncateAt.END
             setPadding(0, dp(3), 0, 0)
         }
-        titleCol.addView(tvNpTitle); titleCol.addView(tvNpArtist)
+        tvNpStatsLine = TextView(activity).apply {
+            text = ""; setTextColor(Color.parseColor("#93C5FD")); textSize = 11.4f; setTypeface(null, Typeface.BOLD)
+            maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+            setPadding(0, dp(3), 0, 0)
+            visibility = View.GONE
+        }
+        titleCol.addView(tvNpTitle); titleCol.addView(tvNpArtist); titleCol.addView(tvNpStatsLine)
 
+        val npHeartWrap = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
         ivNpHeart = ImageView(activity).apply {
             layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
             setPadding(dp(4), dp(4), dp(4), dp(4))
@@ -10387,6 +10551,23 @@ class NovaSpotifyMusicUi(
                 val liked = prefs.toggleLikedTrack(t)
                 NovaSpotifyTasteEngine.recordExplicitLike(activity, t, liked)
                 ivNpHeart.setImageDrawable(glyph(if (liked) "heart" else "heart_outline", if (liked) SP_GREEN else Color.WHITE))
+                val updatedLikes = NovaMusicEngine.getTrackEffectiveLikeCount(activity, t.id)
+                if (updatedLikes > 0L) {
+                    tvNpHeartCount.text = NovaMusicEngine.formatCompactMetric(updatedLikes)
+                    tvNpHeartCount.setTextColor(if (liked) SP_GREEN else SP_SUB)
+                    tvNpHeartCount.visibility = View.VISIBLE
+                } else {
+                    tvNpHeartCount.visibility = View.GONE
+                }
+                if (::tvMiniHeartCount.isInitialized) {
+                    if (updatedLikes > 0L) {
+                        tvMiniHeartCount.text = NovaMusicEngine.formatCompactMetric(updatedLikes)
+                        tvMiniHeartCount.setTextColor(if (liked) SP_GREEN else SP_SUB)
+                        tvMiniHeartCount.visibility = View.VISIBLE
+                    } else {
+                        tvMiniHeartCount.visibility = View.GONE
+                    }
+                }
                 if (liked) {
                     NovaMotionEngine.burstSparks(ivNpHeart, SP_GREEN)
                 } else {
@@ -10402,7 +10583,18 @@ class NovaSpotifyMusicUi(
                 )
             }
         }
-        titleRow.addView(titleCol); titleRow.addView(ivNpHeart)
+        tvNpHeartCount = TextView(activity).apply {
+            text = ""
+            setTextColor(SP_SUB)
+            textSize = 10f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+            visibility = View.GONE
+        }
+        npHeartWrap.addView(ivNpHeart)
+        npHeartWrap.addView(tvNpHeartCount)
+        titleRow.addView(titleCol); titleRow.addView(npHeartWrap)
         npRootCol.addView(titleRow)
 
         // 4. Sleek Pure-White Spotify SeekBar + Time Labels
@@ -10459,7 +10651,7 @@ class NovaSpotifyMusicUi(
             setPadding(dp(6), dp(6), dp(6), dp(6))
             setImageResource(android.R.drawable.ic_media_previous)
             setColorFilter(Color.WHITE)
-            setOnClickListener { if (!NovaMusicEngine.isLoading) NovaMusicEngine.playPrevious(activity) }
+            setOnClickListener { NovaMusicEngine.playPrevious(activity) }
         }
         val playCircle = FrameLayout(activity).apply {
             layoutParams = LinearLayout.LayoutParams(dp(64), dp(64))
@@ -10483,7 +10675,7 @@ class NovaSpotifyMusicUi(
             setPadding(dp(6), dp(6), dp(6), dp(6))
             setImageResource(android.R.drawable.ic_media_next)
             setColorFilter(Color.WHITE)
-            setOnClickListener { if (!NovaMusicEngine.isLoading) NovaSpotifyTasteEngine.playNextSmartOrQueued(activity) }
+            setOnClickListener { NovaSpotifyTasteEngine.playNextSmartOrQueued(activity) }
         }
         ivNpRepeat = ImageView(activity).apply {
             layoutParams = LinearLayout.LayoutParams(0, dp(36), 1f)
@@ -10751,8 +10943,45 @@ class NovaSpotifyMusicUi(
         }
         val liked = prefs.isTrackLiked(track.id)
         ivNpHeart.setImageDrawable(glyph(if (liked) "heart" else "heart_outline", if (liked) SP_GREEN else Color.WHITE))
+        fun applyNpStatsUi(meta: NovaTrackRichMeta?, likeCnt: Long) {
+            if (likeCnt > 0L) {
+                tvNpHeartCount.text = NovaMusicEngine.formatCompactMetric(likeCnt)
+                tvNpHeartCount.setTextColor(if (prefs.isTrackLiked(track.id)) SP_GREEN else SP_SUB)
+                tvNpHeartCount.visibility = View.VISIBLE
+            } else {
+                tvNpHeartCount.visibility = View.GONE
+            }
+            val pCnt = meta?.playCount ?: 0L
+            if (pCnt > 0L) {
+                tvNpStatsLine.text = "\u25B6 ${NovaMusicEngine.formatPlayCountShort(pCnt)}"
+                tvNpStatsLine.visibility = View.VISIBLE
+            } else {
+                tvNpStatsLine.visibility = View.GONE
+            }
+        }
+        applyNpStatsUi(NovaMusicEngine.getTrackRichMeta(track.id), NovaMusicEngine.getTrackEffectiveLikeCount(activity, track.id))
+        if (!track.isLocal) {
+            val reqTrackId = track.id
+            NovaMusicEngine.fetchSongStatsAndLikesAsync(activity, track) { freshMeta, freshLikes ->
+                if (NovaMusicEngine.currentTrack?.id == reqTrackId && !activity.isFinishing && !activity.isDestroyed) {
+                    applyNpStatsUi(freshMeta, freshLikes)
+                    if (::tvMiniHeartCount.isInitialized) {
+                        if (freshLikes > 0L) {
+                            tvMiniHeartCount.text = NovaMusicEngine.formatCompactMetric(freshLikes)
+                            tvMiniHeartCount.setTextColor(if (prefs.isTrackLiked(reqTrackId)) SP_GREEN else SP_SUB)
+                            tvMiniHeartCount.visibility = View.VISIBLE
+                        } else {
+                            tvMiniHeartCount.visibility = View.GONE
+                        }
+                    }
+                }
+            }
+        }
         btnNpSaveWrap.visibility = if (track.isLocal) View.GONE else View.VISIBLE
-        loadTrackThumb(ivNpArt, track, 560)
+        if (npLastArtTrackId != track.id) {
+            npLastArtTrackId = track.id
+            loadTrackThumb(ivNpArt, track, 560)
+        }
 
         val pos = NovaMusicEngine.getCurrentPositionMs()
         val dur = NovaMusicEngine.getDurationMs().coerceAtLeast(1)
@@ -10762,7 +10991,11 @@ class NovaSpotifyMusicUi(
         tvNpTotal.text = formatMs(dur)
 
         syncNowPlayingControls()
-        syncNowPlayingMetaAndQueue()
+        val qSig = "${track.id}|${NovaSpotifyTasteEngine.getManualQueue().size}|${NovaSpotifyTasteEngine.getSmartUpNextPreview().firstOrNull()?.id}"
+        if (qSig != npLastMetaSig) {
+            npLastMetaSig = qSig
+            syncNowPlayingMetaAndQueue()
+        }
 
         // Fetch Live Time-Synced Lyrics once per track! (Auto-hides if unavailable!)
         if (track.id != npLastLyricsTrackId) {
@@ -10937,8 +11170,12 @@ class NovaSpotifyMusicUi(
                 })
                 npInfoBody.addView(albRow)
             }
+            val playsStr = NovaMusicEngine.formatPlayCountShort(rMeta.playCount)
+            val likesCntInfo = NovaMusicEngine.getTrackEffectiveLikeCount(activity, track.id)
+            val likesStr = NovaMusicEngine.formatLikeCountShort(likesCntInfo)
+            val popLine = listOf(playsStr, likesStr).filter { it.isNotBlank() }.joinToString("  •  ")
+            if (popLine.isNotBlank()) addInfoRow("Stats", popLine)
             val statsLine = listOfNotNull(
-                NovaMusicEngine.formatPlayCountShort(rMeta.playCount).takeIf { it.isNotBlank() },
                 rMeta.year.takeIf { it.isNotBlank() },
                 rMeta.label.takeIf { it.isNotBlank() }
             ).joinToString("  •  ")
@@ -11095,15 +11332,28 @@ class NovaSpotifyMusicUi(
         tvMiniArtist = TextView(activity).apply { text = ""; setTextColor(SP_SUB); textSize = 11f; maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
         col.addView(tvMiniTitle); col.addView(tvMiniArtist)
 
+        val miniHeartWrap = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(3) }
+        }
         btnMiniHeart = ImageView(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginEnd = dp(2) }
-            setPadding(dp(6), dp(6), dp(6), dp(6))
+            layoutParams = LinearLayout.LayoutParams(dp(30), dp(28))
+            setPadding(dp(5), dp(4), dp(5), dp(3))
             setImageDrawable(glyph("heart_outline", SP_SUB))
             setOnClickListener {
                 val t = NovaMusicEngine.currentTrack ?: return@setOnClickListener
                 val liked = prefs.toggleLikedTrack(t)
                 NovaSpotifyTasteEngine.recordExplicitLike(activity, t, liked)
                 btnMiniHeart.setImageDrawable(glyph(if (liked) "heart" else "heart_outline", if (liked) SP_GREEN else SP_SUB))
+                val updatedLikes = NovaMusicEngine.getTrackEffectiveLikeCount(activity, t.id)
+                if (updatedLikes > 0L) {
+                    tvMiniHeartCount.text = NovaMusicEngine.formatCompactMetric(updatedLikes)
+                    tvMiniHeartCount.setTextColor(if (liked) SP_GREEN else SP_SUB)
+                    tvMiniHeartCount.visibility = View.VISIBLE
+                } else {
+                    tvMiniHeartCount.visibility = View.GONE
+                }
                 if (liked) NovaMotionEngine.burstSparks(btnMiniHeart, SP_GREEN)
                 NovaMotionEngine.showGlassToast(
                     activity = activity,
@@ -11113,6 +11363,17 @@ class NovaSpotifyMusicUi(
                 )
             }
         }
+        tvMiniHeartCount = TextView(activity).apply {
+            text = ""
+            setTextColor(SP_SUB)
+            textSize = 8.4f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+            visibility = View.GONE
+        }
+        miniHeartWrap.addView(btnMiniHeart)
+        miniHeartWrap.addView(tvMiniHeartCount)
         val miniPlayBox = FrameLayout(activity).apply {
             layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(2) }
             setOnClickListener { NovaMusicEngine.togglePlayPause(activity) }
@@ -11136,7 +11397,7 @@ class NovaSpotifyMusicUi(
             setColorFilter(Color.WHITE)
             setOnClickListener { NovaSpotifyTasteEngine.playNextSmartOrQueued(activity) }
         }
-        row.addView(ivMiniCover); row.addView(col); row.addView(btnMiniHeart); row.addView(miniPlayBox); row.addView(btnMiniNext)
+        row.addView(ivMiniCover); row.addView(col); row.addView(miniHeartWrap); row.addView(miniPlayBox); row.addView(btnMiniNext)
 
         // GPU-only scaleX hairline bar (0% layout pass overhead!)
         miniProgressTrack = FrameLayout(activity).apply {
@@ -11177,10 +11438,25 @@ class NovaSpotifyMusicUi(
         tvMiniArtist.text = if (loading) "Loading stream..." else track.artist
         val liked = prefs.isTrackLiked(track.id)
         btnMiniHeart.setImageDrawable(glyph(if (liked) "heart" else "heart_outline", if (liked) SP_GREEN else SP_SUB))
+        val miniLikes = NovaMusicEngine.getTrackEffectiveLikeCount(activity, track.id)
+        if (miniLikes > 0L) {
+            tvMiniHeartCount.text = NovaMusicEngine.formatCompactMetric(miniLikes)
+            tvMiniHeartCount.setTextColor(if (liked) SP_GREEN else SP_SUB)
+            tvMiniHeartCount.visibility = View.VISIBLE
+        } else {
+            tvMiniHeartCount.visibility = View.GONE
+        }
+        val miniPlays = NovaMusicEngine.getTrackRichMeta(track.id)?.playCount ?: 0L
+        if (!loading && miniPlays > 0L) {
+            tvMiniArtist.text = "${track.artist}  •  \u25B6 ${NovaMusicEngine.formatCompactMetric(miniPlays)}"
+        }
         NovaMotionEngine.morphPlayPause(btnMiniPlay, if (playing) R.drawable.ic_pause else R.drawable.ic_play)
         btnMiniPlay.visibility = if (loading) View.GONE else View.VISIBLE
         miniPlaySpinner.visibility = if (loading) View.VISIBLE else View.GONE
-        loadTrackThumb(ivMiniCover, track, 100)
+        if (lastMiniCoverTrackId != track.id) {
+            lastMiniCoverTrackId = track.id
+            loadTrackThumb(ivMiniCover, track, 100)
+        }
         mainHandler.removeCallbacks(progressTicker)
         if (playing && (rootOverlay.visibility == View.VISIBLE || npVisible)) {
             mainHandler.post(progressTicker)

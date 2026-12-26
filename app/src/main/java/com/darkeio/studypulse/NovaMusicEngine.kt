@@ -515,6 +515,20 @@ object NovaMusicEngine {
         return true
     }
 
+    // ---- Pro Studio Crossfade (Next Song Fade-In/Out) + 30s Pre-Load Settings ----
+
+    fun getCrossfadeSeconds(context: Context): Int =
+        context.applicationContext.getSharedPreferences("novapulse_music_filter_v1", Context.MODE_PRIVATE)
+            .getInt("crossfade_seconds_v1", 5).coerceIn(0, 12)
+
+    fun setCrossfadeSeconds(context: Context, seconds: Int) {
+        context.applicationContext.getSharedPreferences("novapulse_music_filter_v1", Context.MODE_PRIVATE)
+            .edit().putInt("crossfade_seconds_v1", seconds.coerceIn(0, 12)).apply()
+    }
+
+    fun formatCrossfadeLabel(seconds: Int): String =
+        if (seconds <= 0) "Off (Gapless)" else "${seconds}s Fade"
+
     private data class LiveInternetEvidenceBundle(
         val exactLyricsHit: Pair<String, String>?,
         val exactSource: String,
@@ -584,10 +598,28 @@ object NovaMusicEngine {
     private val playerLock = Any()
     private val queueLock = Any()
     private var lastSkipTapMs: Long = 0L
+    private var lastToggleTapMs: Long = 0L
 
-    // Single-source-of-truth external auto-next hook (used by NovaSpotifyTasteEngine -> zero race condition!)
+    // Dedicated 30s Pre-Load & Smooth Crossfade Pipeline (0ms gap + equal-power fade-in/fade-out!)
+    private val stageExecutor = Executors.newSingleThreadExecutor()
+    private val stagedLock = Any()
+    private val stageToken = AtomicLong(0L)
+    @Volatile private var stagedNextPlayer: MediaPlayer? = null
+    @Volatile private var stagedNextTrack: NovaTrack? = null
+    @Volatile private var stagedNextReady: Boolean = false
+    @Volatile private var stagedNextDurationMs: Int = 0
+    @Volatile private var stagedForParentTrackId: String = ""
+    @Volatile private var fadingOutPlayer: MediaPlayer? = null
+    private var crossfadeRunnable: Runnable? = null
+    @Volatile private var isCrossfading: Boolean = false
+
+    // Single-source-of-truth external hooks (used by NovaSpotifyTasteEngine -> zero race condition!)
     @Volatile
     var externalAutoNextHandler: ((Context, NovaTrack) -> Boolean)? = null
+    @Volatile
+    var externalPeekNextTrackProvider: ((Context, NovaTrack) -> NovaTrack?)? = null
+    @Volatile
+    var externalConsumeStagedNextHandler: ((Context, NovaTrack) -> Unit)? = null
     private var queue: MutableList<NovaTrack> = mutableListOf()
     private var currentIndex: Int = -1
     private var cachedLocalTracks: List<NovaTrack> = emptyList()
@@ -789,7 +821,7 @@ object NovaMusicEngine {
             }
         }
         prepareTimeoutRunnable = timeoutTask
-        mainHandler.postDelayed(timeoutTask, 8_500L)
+        mainHandler.postDelayed(timeoutTask, 7_000L)
     }
 
     private fun cancelPrepareTimeout() {
@@ -868,6 +900,34 @@ object NovaMusicEngine {
                         isLoading = false
                         notifyState(appCtx)
                     }
+
+                    // === 30-SECOND EARLY PRE-LOAD + SMOOTH NEXT-SONG CROSSFADE ENGINE ===
+                    if (dur >= 35_000 && pos > 2000 && !repeatOneEnabled && !userExplicitlyPaused && !isCrossfading) {
+                        val remainingMs = dur - pos
+                        val suppressAuto = try { NovaLiveHub.shouldSuppressLocalAutoNext(appCtx) } catch (_: Throwable) { false }
+                        if (!suppressAuto && remainingMs in 200..30_500) {
+                            val expectedNext = resolvePeekNextTrack(appCtx, cur)
+                            if (expectedNext != null && expectedNext.id != cur.id) {
+                                val alreadyStagedSame = synchronized(stagedLock) {
+                                    stagedNextTrack?.id == expectedNext.id && stagedForParentTrackId == cur.id && stagedNextPlayer != null
+                                }
+                                if (!alreadyStagedSame) {
+                                    stageNextTrackForCrossfadeAsync(appCtx, cur, expectedNext, watchedToken)
+                                }
+                            }
+                            val cfSec = getCrossfadeSeconds(appCtx)
+                            val desiredFadeMs = if (cfSec > 0) (cfSec * 1000).coerceAtMost(dur / 3) else 450
+                            val triggerWindowMs = if (cfSec > 0) desiredFadeMs else 480
+                            val isReadyForHandoff = synchronized(stagedLock) {
+                                stagedNextPlayer != null && stagedNextReady && stagedNextTrack != null && stagedForParentTrackId == cur.id
+                            }
+                            if (isReadyForHandoff && remainingMs <= triggerWindowMs) {
+                                if (triggerCrossfadeHandoff(appCtx, cur, watchedToken, desiredFadeMs)) {
+                                    return
+                                }
+                            }
+                        }
+                    }
                 } else {
                     val pos = try { mp.currentPosition } catch (_: Exception) { lastKnownPlayPosMs }
                     val dur = lastKnownDurationMs
@@ -914,7 +974,9 @@ object NovaMusicEngine {
                     return
                 }
                 if (player != null && currentTrack != null && watchedToken == playbackToken.get()) {
-                    mainHandler.postDelayed(this, 850L)
+                    val nearFadeZone = actualPlaying && lastKnownDurationMs >= 35_000 &&
+                        (lastKnownDurationMs - lastKnownPlayPosMs) in 0..32_000
+                    mainHandler.postDelayed(this, if (nearFadeZone) 450L else 850L)
                 }
             }
         }
@@ -6952,6 +7014,355 @@ Rules:
         }
     }
 
+    // ================= 30-SECOND EARLY PRE-LOAD & STUDIO CROSSFADE ENGINE =================
+
+    private fun releasePlayerInstanceAsync(mp: MediaPlayer?) {
+        if (mp == null) return
+        playerReleaseExecutor.execute {
+            try { mp.setOnPreparedListener(null) } catch (_: Exception) {}
+            try { mp.setOnCompletionListener(null) } catch (_: Exception) {}
+            try { mp.setOnErrorListener(null) } catch (_: Exception) {}
+            try { mp.setOnSeekCompleteListener(null) } catch (_: Exception) {}
+            try { mp.setOnInfoListener(null) } catch (_: Exception) {}
+            try { mp.setOnBufferingUpdateListener(null) } catch (_: Exception) {}
+            try { if (mp.isPlaying) mp.stop() } catch (_: Exception) {}
+            try { mp.release() } catch (_: Exception) {}
+        }
+    }
+
+    private fun abortActiveCrossfadeAsync() {
+        crossfadeRunnable?.let { mainHandler.removeCallbacks(it) }
+        crossfadeRunnable = null
+        isCrossfading = false
+        val oldFade = fadingOutPlayer
+        fadingOutPlayer = null
+        releasePlayerInstanceAsync(oldFade)
+    }
+
+    private fun clearStagedNextPlayerAsync() {
+        stageToken.incrementAndGet()
+        val oldStaged = synchronized(stagedLock) {
+            val ref = stagedNextPlayer
+            stagedNextPlayer = null
+            stagedNextTrack = null
+            stagedNextReady = false
+            stagedNextDurationMs = 0
+            stagedForParentTrackId = ""
+            ref
+        }
+        releasePlayerInstanceAsync(oldStaged)
+    }
+
+    fun invalidateStagedNextTrackIfChanged(expectedNextId: String?) {
+        val mismatch = synchronized(stagedLock) {
+            stagedNextTrack != null && stagedNextTrack?.id != expectedNextId
+        }
+        if (mismatch) clearStagedNextPlayerAsync()
+    }
+
+    private fun resolvePeekNextTrack(appCtx: Context, cur: NovaTrack): NovaTrack? {
+        try {
+            externalPeekNextTrackProvider?.invoke(appCtx, cur)?.let { return it }
+        } catch (_: Throwable) {}
+        return synchronized(queueLock) {
+            if (queue.size > 1 && currentIndex in queue.indices && currentIndex + 1 < queue.size) {
+                queue[currentIndex + 1]
+            } else null
+        }
+    }
+
+    /**
+     * Stages the next song 30 seconds before the current song finishes:
+     * 1) Hydrates URL if needed + warms hot local buffer
+     * 2) Prepares a live MediaPlayer in background so crossfade/gapless handoff starts in 0ms!
+     */
+    private fun stageNextTrackForCrossfadeAsync(
+        appContext: Context,
+        parentTrack: NovaTrack,
+        nextCandidate: NovaTrack,
+        parentToken: Long
+    ) {
+        val myStageTok = stageToken.incrementAndGet()
+        val prevStaged = synchronized(stagedLock) {
+            val old = stagedNextPlayer
+            stagedNextPlayer = null
+            stagedNextTrack = nextCandidate
+            stagedNextReady = false
+            stagedNextDurationMs = 0
+            stagedForParentTrackId = parentTrack.id
+            old
+        }
+        releasePlayerInstanceAsync(prevStaged)
+
+        if (!nextCandidate.isLocal && nextCandidate.streamUrl.startsWith("http")) {
+            prebufferTrackAsync(appContext, nextCandidate)
+        }
+
+        stageExecutor.execute {
+            if (myStageTok != stageToken.get() || parentToken != playbackToken.get()) return@execute
+            var resolved = nextCandidate
+            if (!resolved.isLocal && !resolved.streamUrl.startsWith("http")) {
+                val hydrated = fetchTracksByIdsSync(appContext, listOf(resolved.id))[resolved.id]
+                if (hydrated != null && hydrated.streamUrl.startsWith("http")) {
+                    resolved = hydrated
+                } else {
+                    return@execute
+                }
+            }
+            if (myStageTok != stageToken.get() || parentToken != playbackToken.get()) return@execute
+            try {
+                val mp = MediaPlayer()
+                mp.setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .build()
+                )
+                try { mp.setWakeMode(appContext, PowerManager.PARTIAL_WAKE_LOCK) } catch (_: Throwable) {}
+                setMediaPlayerSourceSafely(mp, appContext, resolved)
+                mp.setOnPreparedListener { readyMp ->
+                    val accepted = synchronized(stagedLock) {
+                        if (myStageTok == stageToken.get() && parentToken == playbackToken.get() && stagedNextPlayer === readyMp) {
+                            stagedNextTrack = resolved
+                            stagedNextReady = true
+                            stagedNextDurationMs = try { readyMp.duration.coerceAtLeast(0) } catch (_: Exception) { 0 }
+                            true
+                        } else false
+                    }
+                    if (!accepted) releasePlayerInstanceAsync(readyMp)
+                }
+                mp.setOnErrorListener { errMp, _, _ ->
+                    val shouldClear = synchronized(stagedLock) {
+                        if (stagedNextPlayer === errMp) {
+                            stagedNextPlayer = null
+                            stagedNextReady = false
+                            true
+                        } else false
+                    }
+                    if (shouldClear) releasePlayerInstanceAsync(errMp)
+                    true
+                }
+                val stored = synchronized(stagedLock) {
+                    if (myStageTok == stageToken.get() && parentToken == playbackToken.get()) {
+                        stagedNextPlayer = mp
+                        stagedNextTrack = resolved
+                        true
+                    } else false
+                }
+                if (!stored) {
+                    releasePlayerInstanceAsync(mp)
+                    return@execute
+                }
+                mp.prepareAsync()
+            } catch (_: Throwable) {
+                synchronized(stagedLock) {
+                    if (myStageTok == stageToken.get()) {
+                        stagedNextPlayer = null
+                        stagedNextReady = false
+                    }
+                }
+            }
+        }
+    }
+
+    private fun attachActivePlayerListeners(appContext: Context, mp: MediaPlayer, track: NovaTrack, token: Long) {
+        mp.setOnInfoListener { _, what, _ ->
+            if (token != playbackToken.get()) return@setOnInfoListener false
+            when (what) {
+                MediaPlayer.MEDIA_INFO_BUFFERING_START -> {
+                    if (!isLoading) {
+                        isLoading = true
+                        notifyState(appContext)
+                    }
+                }
+                MediaPlayer.MEDIA_INFO_BUFFERING_END -> {
+                    if (isLoading && currentTrackStartedPlaying) {
+                        isLoading = false
+                        notifyState(appContext)
+                    }
+                }
+            }
+            false
+        }
+        mp.setOnBufferingUpdateListener { _, percent ->
+            if (token == playbackToken.get()) lastBufferedPercent = percent.coerceIn(0, 100)
+        }
+        mp.setOnSeekCompleteListener { seekedMp ->
+            if (token != playbackToken.get() || seekedMp !== player) return@setOnSeekCompleteListener
+            try {
+                val pNow = seekedMp.currentPosition
+                if (pNow >= 0) lastKnownPlayPosMs = pNow
+                if (seekedMp.isPlaying && isLoading) isLoading = false
+            } catch (_: Throwable) {}
+            notifyState(appContext)
+        }
+        mp.setOnCompletionListener { completedMp ->
+            if (token != playbackToken.get() || (player != null && completedMp !== player)) return@setOnCompletionListener
+            val playedMs = System.currentTimeMillis() - trackPlaybackStartedAtMs
+            if (!currentTrackStartedPlaying || (playedMs < 1800L && !userSeekedNearEnd && lastKnownDurationMs > 10_000 && lastKnownPlayPosMs < lastKnownDurationMs - 5000)) {
+                recoverFailedTrackSafely(appContext, track, token, resumePosMs = 0)
+                return@setOnCompletionListener
+            }
+            triggerTrackFinishedOnce(appContext, track, token, forceAutoNext = false)
+        }
+        mp.setOnErrorListener { failedMp, _, _ ->
+            if (token != playbackToken.get() || failedMp !== player) return@setOnErrorListener true
+            cancelPrepareTimeout()
+            val safeDur = lastKnownDurationMs
+            val safePos = lastKnownPlayPosMs
+            val playedMs = System.currentTimeMillis() - trackPlaybackStartedAtMs
+            if (currentTrackStartedPlaying && playedMs >= 2500L && safeDur in 10_000..7_200_000 && safePos >= safeDur - 4500) {
+                triggerTrackFinishedOnce(appContext, track, token, forceAutoNext = false)
+                return@setOnErrorListener true
+            }
+            val resumePosMs = if (currentTrackStartedPlaying && safePos > 3500) safePos else 0
+            isLoading = false
+            isPlaying = false
+            recoverFailedTrackSafely(appContext, track, token, resumePosMs)
+            true
+        }
+    }
+
+    /**
+     * Equal-Power Studio Crossfade Handoff:
+     * Smoothly fades out the finishing song while fading in the pre-loaded next song with 0ms gap & zero spinner!
+     */
+    private fun triggerCrossfadeHandoff(
+        appContext: Context,
+        finishingTrack: NovaTrack,
+        expectedParentToken: Long,
+        fadeDurationMs: Int
+    ): Boolean {
+        if (expectedParentToken != playbackToken.get() || isCrossfading) return false
+        val pair: Triple<MediaPlayer, NovaTrack, Int> = synchronized(stagedLock) {
+            val mp = stagedNextPlayer
+            val trk = stagedNextTrack
+            val dur = stagedNextDurationMs
+            if (mp == null || trk == null || !stagedNextReady) return false
+            stagedNextPlayer = null
+            stagedNextTrack = null
+            stagedNextReady = false
+            stagedNextDurationMs = 0
+            stagedForParentTrackId = ""
+            Triple(mp, trk, dur)
+        }
+        val (nextMp, nextTrack, nextDur) = pair
+        val newToken = playbackToken.incrementAndGet()
+        completionHandledToken.set(expectedParentToken)
+        cancelPrepareTimeout()
+        stopStateSyncWatchdog()
+        abortActiveCrossfadeAsync()
+
+        val oldMp = synchronized(playerLock) {
+            val prev = player
+            player = nextMp
+            prev
+        }
+        if (oldMp != null) {
+            try { oldMp.setOnCompletionListener(null) } catch (_: Exception) {}
+            try { oldMp.setOnErrorListener(null) } catch (_: Exception) {}
+        }
+
+        val doFade = fadeDurationMs >= 1000 && oldMp != null
+        try {
+            attachActivePlayerListeners(appContext, nextMp, nextTrack, newToken)
+            nextMp.setVolume(if (doFade) 0.02f else 1.0f, if (doFade) 0.02f else 1.0f)
+            nextMp.start()
+        } catch (_: Throwable) {
+            releasePlayerInstanceAsync(nextMp)
+            releasePlayerInstanceAsync(oldMp)
+            return false
+        }
+
+        currentTrack = nextTrack
+        currentTrackStartedPlaying = true
+        trackPlaybackStartedAtMs = System.currentTimeMillis()
+        lastKnownPlayPosMs = 0
+        lastKnownDurationMs = if (nextDur in 5000..7_200_000) nextDur else nextTrack.durationMs.toInt().coerceAtLeast(0)
+        userSeekedNearEnd = false
+        pausedByTransientFocus = false
+        userExplicitlyPaused = false
+        isLoading = false
+        isPlaying = true
+        resetAllSkipBreakers()
+        markTrackPlayed(nextTrack)
+
+        synchronized(queueLock) {
+            val idx = queue.indexOfFirst { it.id == nextTrack.id }
+            if (idx >= 0) {
+                currentIndex = idx
+            } else {
+                queue.add(nextTrack)
+                currentIndex = queue.lastIndex
+            }
+        }
+
+        if (activeSoundPreset != FX_NORMAL) {
+            playbackExecutor.execute {
+                if (newToken == playbackToken.get() && player === nextMp) {
+                    applyAudioFxToPlayer(nextMp)
+                }
+            }
+        }
+
+        try { externalConsumeStagedNextHandler?.invoke(appContext, nextTrack) } catch (_: Throwable) {}
+        notifyState(appContext)
+        startStateSyncWatchdog(appContext)
+        scheduleHotPrebufferForCurrentAndNext(appContext, nextTrack, newToken)
+
+        radioExecutor.execute {
+            try {
+                if (!finishingTrack.isLocal) {
+                    adjustTasteSignal(appContext, finishingTrack, artistDelta = 5, vibeDelta = 4)
+                }
+                val prefs = PrefsManager(appContext)
+                prefs.addRecentTrack(nextTrack)
+                val cleanArtist = extractPrimaryArtist(nextTrack.artist)
+                if (cleanArtist.isNotBlank() && cleanArtist != "Local Audio" && cleanArtist != "JioSaavn Stream") {
+                    prefs.recentMusicSeed = cleanArtist
+                }
+            } catch (_: Throwable) {}
+            prefetchSmartRadioIfNeeded(appContext, nextTrack)
+        }
+
+        if (doFade && oldMp != null) {
+            fadingOutPlayer = oldMp
+            isCrossfading = true
+            val startMs = android.os.SystemClock.uptimeMillis()
+            val fadeDurF = fadeDurationMs.toFloat().coerceAtLeast(1000f)
+            val task = object : Runnable {
+                override fun run() {
+                    if (newToken != playbackToken.get() || !isCrossfading || fadingOutPlayer !== oldMp) {
+                        abortActiveCrossfadeAsync()
+                        return
+                    }
+                    val elapsed = (android.os.SystemClock.uptimeMillis() - startMs).toFloat()
+                    val p = (elapsed / fadeDurF).coerceIn(0f, 1f)
+                    // Equal-power cosine/sine curve -> constant perceived loudness with zero volume dip!
+                    val angle = p * (Math.PI.toFloat() * 0.5f)
+                    val outVol = kotlin.math.cos(angle.toDouble()).toFloat().coerceIn(0f, 1f)
+                    val inVol = kotlin.math.sin(angle.toDouble()).toFloat().coerceIn(0f, 1f)
+                    try { oldMp.setVolume(outVol, outVol) } catch (_: Throwable) {}
+                    try { if (!isPeeking && player === nextMp) nextMp.setVolume(inVol, inVol) } catch (_: Throwable) {}
+                    if (p >= 1f) {
+                        crossfadeRunnable = null
+                        isCrossfading = false
+                        fadingOutPlayer = null
+                        try { if (!isPeeking && player === nextMp) nextMp.setVolume(1f, 1f) } catch (_: Throwable) {}
+                        releasePlayerInstanceAsync(oldMp)
+                    } else {
+                        mainHandler.postDelayed(this, 45L)
+                    }
+                }
+            }
+            crossfadeRunnable = task
+            mainHandler.postDelayed(task, 45L)
+        } else {
+            releasePlayerInstanceAsync(oldMp)
+        }
+        return true
+    }
+
     fun playFromQueue(context: Context, tracks: List<NovaTrack>, index: Int, isAutoAdvance: Boolean = false) {
         if (tracks.isEmpty() || index !in tracks.indices) return
         pendingSeekOnPreparedMs = 0
@@ -7020,9 +7431,71 @@ Rules:
     private fun playTrackInternal(appContext: Context, track: NovaTrack, token: Long) {
         if (token != playbackToken.get()) return
         stopPeekPreview()
+        abortActiveCrossfadeAsync()
         val nowMs = System.currentTimeMillis()
-        val isRapidTapBurst = (nowMs - lastTrackTapAtMs) < 280L
+        val isRapidTapBurst = (nowMs - lastTrackTapAtMs) < 360L
         lastTrackTapAtMs = nowMs
+        pendingPlaybackLaunchTask?.let { mainHandler.removeCallbacks(it) }
+        pendingPlaybackLaunchTask = null
+
+        // INSTANT 0ms PROMOTION: If this exact track was ALREADY pre-loaded 30s early, promote it with ZERO buffering!
+        val promotedStaged: Pair<MediaPlayer, Int>? = if (!isRapidTapBurst && pendingSeekOnPreparedMs <= 0) {
+            synchronized(stagedLock) {
+                if (stagedNextTrack?.id == track.id && stagedNextReady && stagedNextPlayer != null) {
+                    val mp = stagedNextPlayer!!
+                    val dur = stagedNextDurationMs
+                    stagedNextPlayer = null
+                    stagedNextTrack = null
+                    stagedNextReady = false
+                    stagedNextDurationMs = 0
+                    stagedForParentTrackId = ""
+                    mp to dur
+                } else null
+            }
+        } else null
+
+        if (promotedStaged != null) {
+            val (readyMp, readyDur) = promotedStaged
+            detachAndReleaseOldPlayerAsync()
+            cancelPrepareTimeout()
+            stopStateSyncWatchdog()
+            try {
+                synchronized(playerLock) { player = readyMp }
+                attachActivePlayerListeners(appContext, readyMp, track, token)
+                readyMp.start()
+                startSmoothVolumeFadeIn(readyMp, token)
+                if (activeSoundPreset != FX_NORMAL) {
+                    playbackExecutor.execute {
+                        if (token == playbackToken.get() && player === readyMp) applyAudioFxToPlayer(readyMp)
+                    }
+                }
+                currentTrack = track
+                currentTrackStartedPlaying = true
+                trackPlaybackStartedAtMs = nowMs
+                lastKnownPlayPosMs = 0
+                lastKnownDurationMs = if (readyDur in 5000..7_200_000) readyDur else track.durationMs.toInt().coerceAtLeast(0)
+                userSeekedNearEnd = false
+                pausedByTransientFocus = false
+                userExplicitlyPaused = false
+                consecutiveErrorSkips.set(0)
+                isLoading = false
+                isPlaying = true
+                markTrackPlayed(track)
+                notifyState(appContext)
+                startStateSyncWatchdog(appContext)
+                scheduleHotPrebufferForCurrentAndNext(appContext, track, token)
+                radioExecutor.execute {
+                    if (token != playbackToken.get()) return@execute
+                    try { PrefsManager(appContext).addRecentTrack(track) } catch (_: Throwable) {}
+                    prefetchSmartRadioIfNeeded(appContext, track)
+                }
+                return
+            } catch (_: Throwable) {
+                releasePlayerInstanceAsync(readyMp)
+            }
+        } else {
+            clearStagedNextPlayerAsync()
+        }
 
         // Detach old player IMMEDIATELY (0.01ms) and release on separate executor so old stall NEVER blocks new tap!
         detachAndReleaseOldPlayerAsync()
@@ -7039,13 +7512,21 @@ Rules:
         currentTrackStartedPlaying = false
         trackPlaybackStartedAtMs = 0L
         lastKnownPlayPosMs = 0
-        lastKnownDurationMs = 0
+        lastKnownDurationMs = track.durationMs.toInt().coerceAtLeast(0)
         userSeekedNearEnd = false
         markTrackPlayed(track)
         notifyState(appContext, coalesceHeavySync = true)
 
         if (!track.isLocal && !track.streamUrl.trim().startsWith("http")) {
-            refreshAndReplaySameTrack(appContext, track, token)
+            val refreshWork = Runnable {
+                if (token == playbackToken.get()) refreshAndReplaySameTrack(appContext, track, token)
+            }
+            if (isRapidTapBurst) {
+                pendingPlaybackLaunchTask = refreshWork
+                mainHandler.postDelayed(refreshWork, 150L)
+            } else {
+                refreshWork.run()
+            }
             return
         }
 
@@ -7075,13 +7556,11 @@ Rules:
             }
         }
 
-        pendingPlaybackLaunchTask?.let { mainHandler.removeCallbacks(it) }
         if (isRapidTapBurst) {
-            // Machine-gun tapping top-to-bottom: coalesce intermediate songs so ONLY the latest settled song connects!
+            // Machine-gun tapping top-to-bottom: coalesce intermediate songs so ONLY the final settled song connects!
             pendingPlaybackLaunchTask = launchWork
-            mainHandler.postDelayed(launchWork, 95L)
+            mainHandler.postDelayed(launchWork, 145L)
         } else {
-            pendingPlaybackLaunchTask = null
             launchWork.run()
         }
     }
@@ -7738,7 +8217,11 @@ Rules:
     }
 
     fun togglePlayPause(context: Context) {
+        val nowToggle = System.currentTimeMillis()
+        if (nowToggle - lastToggleTapMs < 150L) return
+        lastToggleTapMs = nowToggle
         stopPeekPreview()
+        abortActiveCrossfadeAsync()
         val appCtx = context.applicationContext
         focusAppContext = appCtx
         val mp = synchronized(playerLock) { player }
@@ -7849,6 +8332,7 @@ Rules:
 
     fun seekTo(ms: Int) {
         if (!currentTrackStartedPlaying) return
+        abortActiveCrossfadeAsync()
         try {
             val target = ms.coerceAtLeast(0)
             val dur = lastKnownDurationMs.takeIf { it > 0 } ?: getDurationMs()
@@ -7863,6 +8347,10 @@ Rules:
 
     fun stopAndRelease(context: Context? = null) {
         stopPeekPreview()
+        abortActiveCrossfadeAsync()
+        clearStagedNextPlayerAsync()
+        pendingPlaybackLaunchTask?.let { mainHandler.removeCallbacks(it) }
+        pendingPlaybackLaunchTask = null
         playbackToken.incrementAndGet()
         sleepTimerRunnable?.let { mainHandler.removeCallbacks(it) }
         sleepTimerRunnable = null
@@ -7910,6 +8398,7 @@ Rules:
         track: NovaTrack,
         onState: ((active: Boolean, statusText: String, progress: Float) -> Unit)? = null
     ) {
+        abortActiveCrossfadeAsync()
         val appCtx = context.applicationContext
         val tok = peekToken.incrementAndGet()
         peekAutoStopRunnable?.let { mainHandler.removeCallbacks(it) }

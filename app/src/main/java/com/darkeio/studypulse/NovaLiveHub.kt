@@ -206,11 +206,248 @@ object NovaLiveHub {
         mainHandler.postDelayed(r, holdMs)
     }
 
+    const val AI_DJ_HOST_UID = "__nova_ai_dj__"
+    const val AI_DJ_HOST_NAME = "NovaAI"
+
+    private val aiDjLock = Any()
+    private val aiDjQueue = ArrayList<NovaTrack>()
+    @Volatile private var aiDjVibeSeed: String = "bollywood romantic hits"
+    @Volatile private var aiDjAdvancing: Boolean = false
+
+    fun isAiDjRoomActive(): Boolean {
+        val room = activeRoom ?: return false
+        return room.hostUid == AI_DJ_HOST_UID
+    }
+
     fun shouldSuppressLocalAutoNext(ctx: Context): Boolean {
         val room = activeRoom ?: return false
+        if (room.hostUid == AI_DJ_HOST_UID) return false
         val myUid = resolveUserUid(ctx)
         // Guests in a Live Room wait for Host/Room sync instead of jumping to a random local queue song!
         return room.hostUid.isNotBlank() && room.hostUid != myUid
+    }
+
+    /**
+     * Creates a REAL Firebase-synced Live Music Room hosted by "NovaAI" (AI DJ Mode):
+     * - Automatically queues songs, starts the first track immediately, and advances tracks seamlessly!
+     */
+    fun createAiDjRoom(
+        ctx: Context,
+        customName: String? = null,
+        initialSongs: List<NovaTrack> = emptyList(),
+        vibeSeed: String = "",
+        onDone: ((LiveRoom) -> Unit)? = null
+    ) {
+        ensureMusicSyncAttached(ctx)
+        val app = ctx.applicationContext
+        activeRoom?.let { existing ->
+            val myUidNow = resolveUserUid(app)
+            if (existing.hostUid == myUidNow) closeActiveRoom(app) else leaveActiveRoom(app)
+        }
+        val code = generateRoomCode()
+        val roomName = customName?.trim()?.takeIf { it.isNotBlank() }?.take(28) ?: "NovaAI DJ Lounge"
+        val myUid = resolveUserUid(app)
+        val myName = resolveUserName(app)
+        val now = System.currentTimeMillis()
+        val cleanInitial = initialSongs.filter { !it.isLocal && it.streamUrl.startsWith("http") }
+        val firstTrack = cleanInitial.firstOrNull()
+        synchronized(aiDjLock) {
+            aiDjQueue.clear()
+            if (cleanInitial.size > 1) aiDjQueue.addAll(cleanInitial.drop(1))
+            if (vibeSeed.isNotBlank()) aiDjVibeSeed = vibeSeed.trim()
+        }
+
+        val membersMap = linkedMapOf(
+            AI_DJ_HOST_UID to AI_DJ_HOST_NAME,
+            myUid to myName
+        )
+        val room = LiveRoom(
+            code = code,
+            name = roomName,
+            hostUid = AI_DJ_HOST_UID,
+            hostName = AI_DJ_HOST_NAME,
+            locked = false,
+            memberCount = membersMap.size,
+            members = membersMap.values.toList(),
+            trackId = firstTrack?.id.orEmpty(),
+            trackTitle = firstTrack?.title.orEmpty(),
+            trackArtist = firstTrack?.artist.orEmpty(),
+            trackArtworkUrl = firstTrack?.artworkUrl.orEmpty(),
+            isPlaying = firstTrack != null,
+            positionMs = 0L,
+            updatedAt = now,
+            byName = AI_DJ_HOST_NAME,
+            trackStreamUrl = firstTrack?.streamUrl.orEmpty(),
+            byUid = AI_DJ_HOST_UID,
+            syncSeq = now,
+            memberEntries = membersMap
+        )
+
+        activeRoom = room
+        currentRoomCode = code
+        hasSeenCloudRoomSnapshot = false
+        lastPushedTrackId = room.trackId
+        lastPushedPlaying = room.isPlaying
+        lastPushedPosMs = 0L
+        lastPushedAtMs = now
+        lastKnownSyncSeq = now
+        lastAppliedRemoteKey = ""
+        lastAppliedRemoteTrackId = room.trackId
+        lastAppliedResolvedTrackId = room.trackId
+        notifyStatusAndUi()
+
+        val payload = HashMap<String, Any>().apply {
+            put("code", code)
+            put("name", roomName)
+            put("hostUid", AI_DJ_HOST_UID)
+            put("hostName", AI_DJ_HOST_NAME)
+            put("locked", false)
+            put("active", true)
+            put("isAiDjRoom", true)
+            put("memberCount", membersMap.size)
+            put("members", HashMap(membersMap))
+            put("trackId", room.trackId)
+            put("trackTitle", room.trackTitle)
+            put("trackArtist", room.trackArtist)
+            put("trackArtworkUrl", room.trackArtworkUrl)
+            put("trackStreamUrl", room.trackStreamUrl)
+            put("isPlaying", room.isPlaying)
+            put("positionMs", 0L)
+            put("updatedAt", now)
+            put("byName", AI_DJ_HOST_NAME)
+            put("byUid", AI_DJ_HOST_UID)
+            put("syncSeq", now)
+        }
+
+        val ref = getRoomsRootRef()?.child(code)
+        if (ref != null) {
+            try { ref.keepSynced(true) } catch (_: Throwable) {}
+            ref.setValue(payload)
+                .addOnSuccessListener {
+                    if (currentRoomCode == code) {
+                        attachActiveRoomListener(app, code)
+                        try { NovaFriendZone.schedulePresencePush() } catch (_: Throwable) {}
+                    }
+                    onDone?.invoke(room)
+                }
+                .addOnFailureListener {
+                    if (currentRoomCode == code) attachActiveRoomListener(app, code)
+                    onDone?.invoke(room)
+                }
+        } else {
+            onDone?.invoke(room)
+        }
+
+        // Auto-start DJ playback immediately on creator's device & sync to room!
+        if (firstTrack != null) {
+            mainHandler.post {
+                markApplyingRemoteSync(1200L)
+                NovaMusicEngine.playTrackAtPosition(app, firstTrack, 0)
+            }
+        } else {
+            advanceAiDjRoomTrack(app)
+        }
+    }
+
+    /**
+     * Advances the active NovaAI DJ Room to the next queued song (or fetches fresh hits automatically)
+     * and pushes the synced track to Firebase so every member in the room transitions together!
+     */
+    fun advanceAiDjRoomTrack(
+        ctx: Context,
+        requestedTrack: NovaTrack? = null,
+        onPicked: ((NovaTrack?) -> Unit)? = null
+    ) {
+        val room = activeRoom ?: run { onPicked?.invoke(null); return }
+        if (room.hostUid != AI_DJ_HOST_UID) { onPicked?.invoke(null); return }
+        if (aiDjAdvancing && requestedTrack == null) return
+        val app = ctx.applicationContext
+        val roomCode = room.code
+
+        fun dispatchDjTrack(nextTrack: NovaTrack) {
+            val now = System.currentTimeMillis()
+            val nextSeq = maxOf(lastKnownSyncSeq + 1L, now)
+            lastKnownSyncSeq = nextSeq
+            lastPushedTrackId = nextTrack.id
+            lastPushedPlaying = true
+            lastPushedPosMs = 0L
+            lastPushedAtMs = now
+            lastAppliedRemoteTrackId = nextTrack.id
+            lastAppliedResolvedTrackId = nextTrack.id
+            activeRoom = activeRoom?.copy(
+                trackId = nextTrack.id,
+                trackTitle = nextTrack.title,
+                trackArtist = nextTrack.artist,
+                trackArtworkUrl = nextTrack.artworkUrl ?: "",
+                trackStreamUrl = nextTrack.streamUrl,
+                isPlaying = true,
+                positionMs = 0L,
+                updatedAt = now,
+                byName = AI_DJ_HOST_NAME,
+                byUid = AI_DJ_HOST_UID,
+                syncSeq = nextSeq
+            )
+            val patch = hashMapOf<String, Any>(
+                "trackId" to nextTrack.id,
+                "trackTitle" to nextTrack.title,
+                "trackArtist" to nextTrack.artist,
+                "trackArtworkUrl" to (nextTrack.artworkUrl ?: ""),
+                "trackStreamUrl" to nextTrack.streamUrl,
+                "isPlaying" to true,
+                "positionMs" to 0L,
+                "updatedAt" to now,
+                "byName" to AI_DJ_HOST_NAME,
+                "byUid" to AI_DJ_HOST_UID,
+                "syncSeq" to nextSeq
+            )
+            getRoomsRootRef()?.child(roomCode)?.updateChildren(patch)
+            mainHandler.post {
+                markApplyingRemoteSync(1350L)
+                NovaMusicEngine.playTrackAtPosition(app, nextTrack, 0)
+                notifyStatusAndUi()
+                onPicked?.invoke(nextTrack)
+            }
+        }
+
+        if (requestedTrack != null && !requestedTrack.isLocal && requestedTrack.streamUrl.startsWith("http")) {
+            dispatchDjTrack(requestedTrack)
+            return
+        }
+
+        val queuedNext: NovaTrack? = synchronized(aiDjLock) {
+            var picked: NovaTrack? = null
+            while (aiDjQueue.isNotEmpty() && picked == null) {
+                val cand = aiDjQueue.removeAt(0)
+                if (cand.id != room.trackId && cand.streamUrl.startsWith("http")) picked = cand
+            }
+            picked
+        }
+        if (queuedNext != null) {
+            dispatchDjTrack(queuedNext)
+            return
+        }
+
+        aiDjAdvancing = true
+        ioExec.execute {
+            try {
+                val seed = aiDjVibeSeed.ifBlank { "bollywood trending hits" }
+                val fresh = NovaMusicEngine.searchCatalogTracksListSync(app, seed, 10)
+                    .filter { !it.isLocal && it.streamUrl.startsWith("http") && it.id != room.trackId && NovaMusicEngine.isAutoplayCleanTrack(app, it) }
+                val pick = fresh.firstOrNull()
+                if (pick != null) {
+                    synchronized(aiDjLock) {
+                        if (fresh.size > 1) aiDjQueue.addAll(fresh.drop(1))
+                    }
+                    dispatchDjTrack(pick)
+                } else {
+                    mainHandler.post { onPicked?.invoke(null) }
+                }
+            } catch (_: Throwable) {
+                mainHandler.post { onPicked?.invoke(null) }
+            } finally {
+                aiDjAdvancing = false
+            }
+        }
     }
 
     private val musicSyncListener: (NovaTrack?, Boolean) -> Unit = { track, playing ->
@@ -228,7 +465,7 @@ object NovaLiveHub {
                 markApplyingRemoteSync(650L)
             } else if (!applyingRemoteSync) {
                 val myUid = resolveUserUid(ctx)
-                val canControl = !room.locked || room.hostUid == myUid
+                val canControl = !room.locked || room.hostUid == myUid || room.hostUid == AI_DJ_HOST_UID
                 if (canControl && track != null && !track.isLocal) {
                     val isLoadingNow = NovaMusicEngine.isLoading
                     val isSameAsRoomTrack = track.id == lastPushedTrackId ||
@@ -707,7 +944,8 @@ object NovaLiveHub {
         try { NovaFriendZone.schedulePresencePush() } catch (_: Throwable) {}
 
         val ref = getRoomsRootRef()?.child(code) ?: return
-        if (room.hostUid == uid && room.memberCount <= 1) {
+        if (room.hostUid == AI_DJ_HOST_UID) { synchronized(aiDjLock) { aiDjQueue.clear() } }
+        if ((room.hostUid == uid && room.memberCount <= 1) || (room.hostUid == AI_DJ_HOST_UID && room.memberCount <= 2)) {
             ref.removeValue()
         } else {
             val patch = hashMapOf<String, Any?>(

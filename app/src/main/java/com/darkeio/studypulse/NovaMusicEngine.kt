@@ -501,18 +501,9 @@ object NovaMusicEngine {
     fun meetsSuggestPopularityThreshold(context: Context, track: NovaTrack): Boolean {
         if (track.isLocal) return true
         val minPlays = getMinSuggestPlays(context)
-        val minLikes = getMinSuggestLikes(context)
-        if (minPlays <= 0L && minLikes <= 0L) return true
-        val meta = trackQualityMetaMap[track.id]
-        if (minPlays > 0L) {
-            val plays = meta?.playCount ?: 0L
-            if (plays < minPlays) return false
-        }
-        if (minLikes > 0L) {
-            val likes = getTrackEffectiveLikeCount(context, track.id)
-            if (likes < minLikes) return false
-        }
-        return true
+        if (minPlays <= 0L) return true
+        val plays = trackQualityMetaMap[track.id]?.playCount ?: 0L
+        return plays >= minPlays
     }
 
     // ---- Pro Studio Crossfade (Next Song Fade-In/Out) + 30s Pre-Load Settings ----
@@ -2326,6 +2317,58 @@ object NovaMusicEngine {
         }
     }
 
+    /**
+     * Synchronous 1-shot Firebase RTDB fetch for ai_lyrics_config (called off-thread by NovaAiAssistant
+     * if a user's phone has an empty cached key — eliminates false "API key not configured" errors!).
+     */
+    fun fetchGlobalAiConfigOnceSync(context: Context): NovaAiLyricsConfig {
+        val app = context.applicationContext
+        val existing = getActiveAiLyricsConfig(app)
+        if (existing.apiKey.isNotBlank() || existing.fallbackApis.isNotEmpty()) return existing
+        syncGlobalAiLyricsConfigFromCloud(app)
+        val latch = CountDownLatch(1)
+        try {
+            val db = Class.forName("com.google.firebase.database.FirebaseDatabase")
+                .getMethod("getInstance").invoke(null)
+            val ref = db.javaClass.getMethod("getReference", String::class.java)
+                .invoke(db, "novapulse_global_config")
+            val childRef = ref.javaClass.getMethod("child", String::class.java)
+                .invoke(ref, "ai_lyrics_config")
+            val cls = Class.forName("com.google.firebase.database.ValueEventListener")
+            val proxy = java.lang.reflect.Proxy.newProxyInstance(cls.classLoader, arrayOf(cls)) { _, m, args ->
+                if (m.name == "onDataChange" && args != null && args.isNotEmpty()) {
+                    try {
+                        val snap = args[0]
+                        val map = snap?.javaClass?.getMethod("getValue")?.invoke(snap) as? Map<*, *>
+                        if (map != null) {
+                            val k = map["api_key"]?.toString()?.trim().orEmpty()
+                            val mod = map["model"]?.toString()?.trim().orEmpty().ifBlank { "openai/gpt-oss-120b" }
+                            val burl = map["base_url"]?.toString()?.trim().orEmpty().ifBlank { "https://api.groq.com/openai/v1" }.trimEnd('/')
+                            val en = (map["enabled"] as? Boolean) ?: true
+                            val fbJson = map["fallback_apis_json"]?.toString().orEmpty()
+                            val fbs = parseFallbackApisJson(fbJson)
+                            globalAiConfig = NovaAiLyricsConfig(k, mod, burl, en, fbs)
+                            app.getSharedPreferences("novapulse_global_api_v1", Context.MODE_PRIVATE).edit()
+                                .putString("ai_api_key", k)
+                                .putString("ai_model", mod)
+                                .putString("ai_base_url", burl)
+                                .putBoolean("ai_enabled", en)
+                                .putString("ai_fallback_apis_json", fbJson)
+                                .apply()
+                        }
+                    } catch (_: Throwable) {}
+                    latch.countDown()
+                } else if (m.name == "onCancelled") {
+                    latch.countDown()
+                }
+                null
+            }
+            childRef.javaClass.getMethod("addListenerForSingleValueEvent", cls).invoke(childRef, proxy)
+            latch.await(4500L, TimeUnit.MILLISECONDS)
+        } catch (_: Throwable) {}
+        return getActiveAiLyricsConfig(app)
+    }
+
     fun publishGlobalAiLyricsConfig(
         context: Context,
         apiKey: String,
@@ -3425,13 +3468,16 @@ object NovaMusicEngine {
         "marwadi", "rajasthani dj", "garhwali", "kumaoni", "maithili", "odia dj", "bhojpuri arkestra",
         "arkestra", "gaon dikhadu", "dikhadu", "farukha", "kiklikalerdi", "sultan khurana",
         "tiktok", "viral songs 202", "trending songs 202", "top hits 202", "female version",
-        "male version", "sad version", "punjabi version", "hindi version", "reprise", "unplugged"
+        "male version", "sad version", "punjabi version", "hindi version", "reprise", "unplugged",
+        "achyutam", "keshavam", "madhavas", "krishna", "radhe", "govind", "hanuman", "mahadev",
+        "shiv tandav", "kirtan", "stotra", "stotram", "iskcon", "hare rama", "hare krishna",
+        "shri ram", "jai shri", "mata rani", "suprabhatam", "gayatri", "bhakti", "namah shivaya"
     )
 
     /**
      * IRONCLAD ZERO-KACHRA AUTOPLAY GATE:
-     * Ensures Auto-Next / Smart Radio / Endless Feed NEVER slip in DJ remixes, ghazals, covers,
-     * regional spam, short clips, jukeboxes, or obscure zero-budget uploads between real songs!
+     * Ensures Auto-Next / Smart Radio / Endless Feed NEVER slip in DJ remixes, bhajans, ghazals, covers,
+     * regional spam, short clips, jukeboxes, or low-play uploads below user's Suggest Min Plays!
      */
     fun isAutoplayCleanTrack(context: Context, track: NovaTrack): Boolean {
         if (track.isLocal) return true
@@ -3447,10 +3493,16 @@ object NovaMusicEngine {
         if (NovaSpotifyTasteEngine.isJunkOrPoetryTrack(track)) return false
         if (NovaSpotifyTasteEngine.isArtistBlocked(track.artist)) return false
 
+        // HARD GATE: User's configured Min Plays threshold applies strictly across ALL autoplay paths!
+        val minPlaysReq = getMinSuggestPlays(context)
+        if (minPlaysReq > 0L) {
+            val playsNow = meta?.playCount ?: 0L
+            if (playsNow < minPlaysReq) return false
+        }
+
         if (meta != null) {
-            val officialLbl = isOfficialLabel(meta.label)
-            // Block obscure non-official spam uploads (<25,000 plays without a recognized studio label)
-            if (meta.playCount in 1L..24_999L && !officialLbl) return false
+            // Hard floor: block low-play uploads (<25,000 plays) EVEN from major labels (no Play DMF / T-Series bypass!)
+            if (meta.playCount in 1L..24_999L) return false
 
             // Enforce language fence using official API language tag when present
             val apiLang = meta.language.trim()
@@ -6365,8 +6417,9 @@ Rules:
             // Step 3: Score every track against user's taste profile + strict variant/remix deduplication + max 2/artist
             val slotVibeAff = readSlotVibeAffinityMap(appCtx, currentTimeSlotKey())
             val dislikedNow = readDislikedKeys(appCtx)
+            val minPlaysLock = getMinSuggestPlays(appCtx)
             val threshPool = pool.filter { meetsSuggestPopularityThreshold(appCtx, it) }
-            val effectivePool = if (threshPool.size >= 6) threshPool else pool
+            val effectivePool = if (minPlaysLock > 0L) threshPool else if (threshPool.size >= 6) threshPool else pool
             val rankedPool = effectivePool.sortedByDescending { t ->
                 val tb = if (meetsSuggestPopularityThreshold(appCtx, t)) 18.0 else -18.0
                 tb +
@@ -6624,8 +6677,9 @@ Rules:
 
         val slotVibeAff = readSlotVibeAffinityMap(context, currentTimeSlotKey())
         val dislikedNow = readDislikedKeys(context)
+        val minPlaysLock = getMinSuggestPlays(context)
         val thresholdMatched = fresh.filter { meetsSuggestPopularityThreshold(context, it) }
-        val poolForRank = if (thresholdMatched.size >= 4) thresholdMatched else fresh
+        val poolForRank = if (minPlaysLock > 0L) thresholdMatched else if (thresholdMatched.size >= 4) thresholdMatched else fresh
         val scored = poolForRank.sortedByDescending { item ->
             val threshBonus = if (meetsSuggestPopularityThreshold(context, item)) 18.0 else -18.0
             threshBonus +

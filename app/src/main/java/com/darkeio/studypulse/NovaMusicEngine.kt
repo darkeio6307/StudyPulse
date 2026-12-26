@@ -67,6 +67,7 @@ data class NovaOnlinePlaylist(
 
 data class NovaTrackRichMeta(
     val playCount: Long = 0L,
+    val likeCount: Long = 0L,
     val label: String = "",
     val language: String = "",
     val year: String = "",
@@ -232,7 +233,7 @@ object NovaMusicEngine {
     private const val MAX_HISTORY_SIZE = 70
     private const val MIN_UP_NEXT_BUFFER = 4
 
-    private val executor = Executors.newSingleThreadExecutor()
+    private val executor = Executors.newFixedThreadPool(3)
     private val aiExecutor = Executors.newSingleThreadExecutor()
     private val webEvidenceExecutor = Executors.newFixedThreadPool(4)
     private val playbackExecutor = Executors.newFixedThreadPool(4)
@@ -249,7 +250,11 @@ object NovaMusicEngine {
     private var peekAutoStopRunnable: Runnable? = null
     private var peekProgressRunnable: Runnable? = null
     private val radioExecutor = Executors.newSingleThreadExecutor()
-    private val downloadExecutor = Executors.newSingleThreadExecutor()
+    private val downloadExecutor = Executors.newFixedThreadPool(3)
+    private val prebufferExecutor = Executors.newSingleThreadExecutor()
+    private val prebufferInFlight = ConcurrentHashMap.newKeySet<String>()
+    private var pendingPrebufferTask: Runnable? = null
+    @Volatile private var lastBufferedPercent: Int = 0
     @Volatile private var lastTrackTapAtMs: Long = 0L
     private var pendingPlaybackLaunchTask: Runnable? = null
     private var pendingServiceSyncTask: Runnable? = null
@@ -328,15 +333,186 @@ object NovaMusicEngine {
     const val SEARCH_FILTER_STRICT = "STRICT"
 
     private val trackQualityMetaMap = ConcurrentHashMap<String, NovaTrackRichMeta>()
+    private val cloudSongLikeCounts = ConcurrentHashMap<String, Long>()
+    private val statsFetchedAtMs = ConcurrentHashMap<String, Long>()
 
     fun getTrackRichMeta(trackId: String): NovaTrackRichMeta? = trackQualityMetaMap[trackId]
 
-    fun formatPlayCountShort(plays: Long): String = when {
-        plays >= 1_000_000_000L -> String.format(Locale.ENGLISH, "%.1fB Plays", plays / 1_000_000_000.0)
-        plays >= 1_000_000L -> String.format(Locale.ENGLISH, "%.1fM Plays", plays / 1_000_000.0)
-        plays >= 1_000L -> String.format(Locale.ENGLISH, "%.1fK Plays", plays / 1_000.0)
-        plays > 0L -> "$plays Plays"
+    fun seedTrackRichStats(trackId: String, playCount: Long, likeCount: Long = 0L) {
+        if (trackId.isBlank() || (playCount <= 0L && likeCount <= 0L)) return
+        if (trackQualityMetaMap.size > 500) trackQualityMetaMap.clear()
+        val prev = trackQualityMetaMap[trackId]
+        trackQualityMetaMap[trackId] = (prev ?: NovaTrackRichMeta()).copy(
+            playCount = maxOf(playCount, prev?.playCount ?: 0L),
+            likeCount = maxOf(likeCount, prev?.likeCount ?: 0L)
+        )
+    }
+
+    fun formatCompactMetric(count: Long): String = when {
+        count >= 1_000_000_000L -> String.format(Locale.ENGLISH, "%.1fB", count / 1_000_000_000.0).replace(".0B", "B")
+        count >= 1_000_000L -> String.format(Locale.ENGLISH, "%.1fM", count / 1_000_000.0).replace(".0M", "M")
+        count >= 1_000L -> String.format(Locale.ENGLISH, "%.1fK", count / 1_000.0).replace(".0K", "K")
+        count > 0L -> count.toString()
         else -> ""
+    }
+
+    fun formatPlayCountShort(plays: Long): String {
+        val c = formatCompactMetric(plays)
+        return if (c.isNotBlank()) "$c Plays" else ""
+    }
+
+    fun formatLikeCountShort(likes: Long): String {
+        val c = formatCompactMetric(likes)
+        return if (c.isNotBlank()) "$c Likes" else ""
+    }
+
+    fun getTrackEffectiveLikeCount(context: Context, trackId: String): Long {
+        if (trackId.isBlank()) return 0L
+        val apiLikes = trackQualityMetaMap[trackId]?.likeCount ?: 0L
+        val cloudLikes = cloudSongLikeCounts[trackId] ?: 0L
+        val localLiked = try { PrefsManager(context).isTrackLiked(trackId) } catch (_: Throwable) { false }
+        val base = maxOf(apiLikes, cloudLikes)
+        return if (localLiked && base == 0L) 1L else base
+    }
+
+    fun syncSongLikeToCloud(context: Context, trackId: String, liked: Boolean) {
+        val cleanId = trackId.trim()
+        if (cleanId.isBlank() || cleanId.startsWith("local_")) return
+        val appCtx = context.applicationContext
+        val cur = cloudSongLikeCounts[cleanId] ?: (trackQualityMetaMap[cleanId]?.likeCount ?: 0L)
+        val optimistic = if (liked) (cur + 1L) else (cur - 1L).coerceAtLeast(0L)
+        cloudSongLikeCounts[cleanId] = optimistic
+        val prev = trackQualityMetaMap[cleanId]
+        if (prev != null) {
+            trackQualityMetaMap[cleanId] = prev.copy(likeCount = maxOf(prev.likeCount, optimistic))
+        }
+        radioExecutor.execute {
+            try {
+                val safeTid = sanitizeId(cleanId)
+                val uidRaw = try { NovaCloudHub.getCurrentUser()?.uid } catch (_: Throwable) { null }
+                val safeUid = sanitizeId(uidRaw?.takeIf { it.isNotBlank() } ?: "dev_${android.os.Build.MODEL}")
+                val db = Class.forName("com.google.firebase.database.FirebaseDatabase").getMethod("getInstance").invoke(null)
+                val ref = db.javaClass.getMethod("getReference", String::class.java).invoke(db, "novapulse_song_likes_v1")
+                val songRef = ref.javaClass.getMethod("child", String::class.java).invoke(ref, safeTid)
+                val userRef = songRef.javaClass.getMethod("child", String::class.java).invoke(songRef, safeUid)
+                if (liked) {
+                    userRef.javaClass.getMethod("setValue", Any::class.java).invoke(userRef, true)
+                } else {
+                    userRef.javaClass.getMethod("removeValue").invoke(userRef)
+                }
+            } catch (_: Throwable) {}
+        }
+    }
+
+    fun fetchSongStatsAndLikesAsync(
+        context: Context,
+        track: NovaTrack,
+        onUpdated: (NovaTrackRichMeta?, Long) -> Unit
+    ) {
+        if (track.isLocal || track.id.isBlank()) {
+            onUpdated(trackQualityMetaMap[track.id], getTrackEffectiveLikeCount(context, track.id))
+            return
+        }
+        val appCtx = context.applicationContext
+        val now = System.currentTimeMillis()
+        val lastAt = statsFetchedAtMs[track.id] ?: 0L
+        val existingMeta = trackQualityMetaMap[track.id]
+        if ((now - lastAt) < 45_000L && existingMeta != null && existingMeta.playCount > 0L) {
+            onUpdated(existingMeta, getTrackEffectiveLikeCount(appCtx, track.id))
+            return
+        }
+        statsFetchedAtMs[track.id] = now
+        executor.execute {
+            if ((trackQualityMetaMap[track.id]?.playCount ?: 0L) <= 0L) {
+                try { fetchTracksByIdsSync(appCtx, listOf(track.id)) } catch (_: Throwable) {}
+            }
+            try {
+                val safeTid = sanitizeId(track.id)
+                val db = Class.forName("com.google.firebase.database.FirebaseDatabase").getMethod("getInstance").invoke(null)
+                val ref = db.javaClass.getMethod("getReference", String::class.java).invoke(db, "novapulse_song_likes_v1")
+                val songRef = ref.javaClass.getMethod("child", String::class.java).invoke(ref, safeTid)
+                val cls = Class.forName("com.google.firebase.database.ValueEventListener")
+                val proxy = java.lang.reflect.Proxy.newProxyInstance(cls.classLoader, arrayOf(cls)) { _, m, args ->
+                    if (m.name == "onDataChange" && args != null && args.isNotEmpty()) {
+                        try {
+                            val snap = args[0]
+                            val cnt = (snap?.javaClass?.getMethod("getChildrenCount")?.invoke(snap) as? Number)?.toLong() ?: 0L
+                            cloudSongLikeCounts[track.id] = cnt
+                            val mNow = trackQualityMetaMap[track.id]
+                            if (mNow != null) {
+                                trackQualityMetaMap[track.id] = mNow.copy(likeCount = maxOf(mNow.likeCount, cnt))
+                            } else if (cnt > 0L) {
+                                trackQualityMetaMap[track.id] = NovaTrackRichMeta(likeCount = cnt)
+                            }
+                            mainHandler.post {
+                                onUpdated(trackQualityMetaMap[track.id], getTrackEffectiveLikeCount(appCtx, track.id))
+                            }
+                        } catch (_: Throwable) {}
+                    }
+                    null
+                }
+                songRef.javaClass.getMethod("addListenerForSingleValueEvent", cls).invoke(songRef, proxy)
+            } catch (_: Throwable) {}
+            mainHandler.post {
+                onUpdated(trackQualityMetaMap[track.id], getTrackEffectiveLikeCount(appCtx, track.id))
+            }
+        }
+    }
+
+    // ---- User-Configurable Min Plays & Min Likes Suggestion Filter ----
+
+    fun getMinSuggestPlays(context: Context): Long =
+        context.applicationContext.getSharedPreferences("novapulse_music_filter_v1", Context.MODE_PRIVATE)
+            .getLong("min_suggest_plays_v1", 0L).coerceAtLeast(0L)
+
+    fun setMinSuggestPlays(context: Context, minPlays: Long) {
+        context.applicationContext.getSharedPreferences("novapulse_music_filter_v1", Context.MODE_PRIVATE)
+            .edit().putLong("min_suggest_plays_v1", minPlays.coerceAtLeast(0L)).apply()
+    }
+
+    fun getMinSuggestLikes(context: Context): Long =
+        context.applicationContext.getSharedPreferences("novapulse_music_filter_v1", Context.MODE_PRIVATE)
+            .getLong("min_suggest_likes_v1", 0L).coerceAtLeast(0L)
+
+    fun setMinSuggestLikes(context: Context, minLikes: Long) {
+        context.applicationContext.getSharedPreferences("novapulse_music_filter_v1", Context.MODE_PRIVATE)
+            .edit().putLong("min_suggest_likes_v1", minLikes.coerceAtLeast(0L)).apply()
+    }
+
+    fun formatSuggestThresholdLabel(threshold: Long): String =
+        if (threshold <= 0L) "Any" else "${formatCompactMetric(threshold)}+"
+
+    fun parseHumanMetricInput(raw: String): Long? {
+        val clean = raw.trim().uppercase(Locale.ENGLISH).replace(",", "").replace("+", "").replace(" ", "")
+        if (clean.isBlank()) return null
+        if (clean == "0" || clean == "ANY" || clean == "OFF") return 0L
+        val mult = when {
+            clean.endsWith("B") -> 1_000_000_000.0
+            clean.endsWith("M") -> 1_000_000.0
+            clean.endsWith("K") -> 1_000.0
+            else -> 1.0
+        }
+        val numStr = clean.trimEnd('B', 'M', 'K')
+        val v = numStr.toDoubleOrNull() ?: return null
+        if (v < 0.0) return null
+        return (v * mult).toLong()
+    }
+
+    fun meetsSuggestPopularityThreshold(context: Context, track: NovaTrack): Boolean {
+        if (track.isLocal) return true
+        val minPlays = getMinSuggestPlays(context)
+        val minLikes = getMinSuggestLikes(context)
+        if (minPlays <= 0L && minLikes <= 0L) return true
+        val meta = trackQualityMetaMap[track.id]
+        if (minPlays > 0L) {
+            val plays = meta?.playCount ?: 0L
+            if (plays < minPlays) return false
+        }
+        if (minLikes > 0L) {
+            val likes = getTrackEffectiveLikeCount(context, track.id)
+            if (likes < minLikes) return false
+        }
+        return true
     }
 
     private data class LiveInternetEvidenceBundle(
@@ -602,18 +778,18 @@ object NovaMusicEngine {
      * Self-healing UI & Notification State Watchdog:
      * Prevents UI or MediaSession notification from EVER showing Paused (▶) while MediaPlayer is actually playing!
      */
-    private fun schedulePrepareTimeout(appCtx: Context, track: NovaTrack, token: Long) {
+    private fun schedulePrepareTimeout(appCtx: Context, track: NovaTrack, token: Long, resumePosMs: Int = 0) {
         cancelPrepareTimeout()
         val timeoutTask = Runnable {
             if (token != playbackToken.get()) return@Runnable
             if (isLoading && !isMediaPlayerActuallyPlaying()) {
                 isLoading = false
                 isPlaying = false
-                recoverFailedTrackSafely(appCtx, track, token, resumePosMs = 0)
+                recoverFailedTrackSafely(appCtx, track, token, resumePosMs = resumePosMs)
             }
         }
         prepareTimeoutRunnable = timeoutTask
-        mainHandler.postDelayed(timeoutTask, 16_000L)
+        mainHandler.postDelayed(timeoutTask, 8_500L)
     }
 
     private fun cancelPrepareTimeout() {
@@ -644,6 +820,7 @@ object NovaMusicEngine {
         val task = object : Runnable {
             private var lastObservedPos = -1
             private var nearEndStallTicks = 0
+            private var midSongStallTicks = 0
 
             override fun run() {
                 if (watchedToken != playbackToken.get()) return
@@ -661,14 +838,31 @@ object NovaMusicEngine {
                 if (actualPlaying) {
                     val pos = try { mp.currentPosition } catch (_: Exception) { -1 }
                     val dur = try { mp.duration } catch (_: Exception) { -1 }
+                    val advanced = (pos >= 0 && lastObservedPos >= 0 && pos > lastObservedPos + 120)
                     if (pos >= 0) lastKnownPlayPosMs = pos
                     if (dur in 5000..7_200_000) lastKnownDurationMs = dur
-                    if (pos >= 1500 && (System.currentTimeMillis() - trackPlaybackStartedAtMs) >= 2500L) {
+                    if (pos >= 1500 && advanced && (System.currentTimeMillis() - trackPlaybackStartedAtMs) >= 2500L) {
                         resetAllSkipBreakers()
                     }
                     nearEndStallTicks = 0
+
+                    // Mid-Song Freeze / Rebuffer Stall Detector (kills silent "atkan / fas jana" on flaky Indian 4G/5G!):
+                    if (!cur.isLocal && currentTrackStartedPlaying && lastObservedPos >= 0 && pos == lastObservedPos && (dur <= 0 || pos < dur - 3500)) {
+                        midSongStallTicks++
+                        if (midSongStallTicks >= 7) {
+                            midSongStallTicks = 0
+                            isLoading = true
+                            isPlaying = false
+                            recoverFailedTrackSafely(appCtx, cur, watchedToken, resumePosMs = pos.coerceAtLeast(0))
+                            return
+                        }
+                    } else {
+                        midSongStallTicks = 0
+                    }
                     lastObservedPos = pos
-                    if (!isPlaying || isLoading) {
+
+                    // Only clear isLoading when audio position is genuinely moving (prevents spinner/play icon flicker!)
+                    if (!isPlaying || (isLoading && (advanced || midSongStallTicks == 0))) {
                         cancelPrepareTimeout()
                         isPlaying = true
                         isLoading = false
@@ -681,7 +875,6 @@ object NovaMusicEngine {
 
                     // Catch silent EOF / missed OnCompletionListener ONLY when track genuinely played & reached its end!
                     if (currentTrackStartedPlaying &&
-                        !isLoading &&
                         !userExplicitlyPaused &&
                         !pausedByTransientFocus &&
                         dur in 10_000..7_200_000 &&
@@ -695,6 +888,17 @@ object NovaMusicEngine {
                         }
                     } else {
                         nearEndStallTicks = 0
+                    }
+
+                    // Catch stuck mid-song rebuffering where MediaPlayer paused itself and never resumed!
+                    if (!cur.isLocal && currentTrackStartedPlaying && isLoading && !userExplicitlyPaused && !pausedByTransientFocus) {
+                        if (++midSongStallTicks >= 7) {
+                            midSongStallTicks = 0
+                            recoverFailedTrackSafely(appCtx, cur, watchedToken, resumePosMs = lastKnownPlayPosMs.coerceAtLeast(0))
+                            return
+                        }
+                    } else {
+                        midSongStallTicks = 0
                     }
                     lastObservedPos = pos
 
@@ -710,12 +914,12 @@ object NovaMusicEngine {
                     return
                 }
                 if (player != null && currentTrack != null && watchedToken == playbackToken.get()) {
-                    mainHandler.postDelayed(this, 1000L)
+                    mainHandler.postDelayed(this, 850L)
                 }
             }
         }
         stateSyncRunnable = task
-        mainHandler.postDelayed(task, 900L)
+        mainHandler.postDelayed(task, 850L)
     }
 
     private fun stopStateSyncWatchdog() {
@@ -816,18 +1020,18 @@ object NovaMusicEngine {
 
     private fun startSmoothVolumeFadeIn(mp: MediaPlayer, token: Long) {
         try {
-            mp.setVolume(0.08f, 0.08f)
-            val steps = 6
+            mp.setVolume(0.14f, 0.14f)
+            val steps = 5
             for (s in 1..steps) {
-                val vol = (0.08f + (0.92f * s / steps)).coerceAtMost(1.0f)
+                val vol = (0.14f + (0.86f * s / steps)).coerceAtMost(1.0f)
                 mainHandler.postDelayed({
-                    if (token == playbackToken.get() && player === mp) {
+                    if (token == playbackToken.get() && player === mp && isPlaying && !userExplicitlyPaused && !isPeeking) {
                         try {
                             mp.setVolume(vol, vol)
                         } catch (_: Throwable) {
                         }
                     }
-                }, s * 45L)
+                }, s * 36L)
             }
         } catch (_: Throwable) {
             try { mp.setVolume(1.0f, 1.0f) } catch (_: Throwable) {}
@@ -1490,6 +1694,111 @@ object NovaMusicEngine {
             }
         } catch (_: Exception) {
         }
+        // Clean any leftover .part files inside hot stream buffer
+        try {
+            val hotDir = getHotStreamDir(appContext)
+            hotDir.listFiles()?.forEach { f ->
+                if (f.name.endsWith(".part") && (System.currentTimeMillis() - f.lastModified()) > 60_000L) {
+                    try { f.delete() } catch (_: Exception) {}
+                }
+            }
+            trimHotStreamCacheSync(appContext)
+        } catch (_: Exception) {}
+    }
+
+    // ================= ROLLING 4-SONG HOT STREAM PRE-BUFFER (0ms NEXT-SONG START & INSTANT DOWNLOAD!) =================
+
+    private fun getHotStreamDir(appContext: Context): File {
+        val dir = File(appContext.cacheDir, "novapulse_hot_stream")
+        if (!dir.exists()) dir.mkdirs()
+        return dir
+    }
+
+    private fun getHotStreamFileIfReady(appContext: Context, trackId: String): File? {
+        if (trackId.isBlank() || trackId.startsWith("local_")) return null
+        val f = File(getHotStreamDir(appContext), "${sanitizeId(trackId)}.audio")
+        return if (f.exists() && f.length() > 24_000L) {
+            try { f.setLastModified(System.currentTimeMillis()) } catch (_: Exception) {}
+            f
+        } else null
+    }
+
+    private fun trimHotStreamCacheSync(appContext: Context, keepId: String = "") {
+        try {
+            val dir = getHotStreamDir(appContext)
+            val files = dir.listFiles()?.filter { it.isFile && it.name.endsWith(".audio") } ?: return
+            val keepName = if (keepId.isNotBlank()) "${sanitizeId(keepId)}.audio" else ""
+            val sortedOldest = files.sortedBy { it.lastModified() }
+            var totalBytes = sortedOldest.sumOf { it.length() }
+            var count = sortedOldest.size
+            for (f in sortedOldest) {
+                if (count <= 4 && totalBytes <= 18L * 1024L * 1024L) break
+                if (f.name == keepName) continue
+                val len = f.length()
+                if (f.delete()) {
+                    count--
+                    totalBytes -= len
+                }
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun scheduleHotPrebufferForCurrentAndNext(appContext: Context, current: NovaTrack, token: Long) {
+        pendingPrebufferTask?.let { mainHandler.removeCallbacks(it) }
+        val task = Runnable {
+            if (token != playbackToken.get()) return@Runnable
+            val nextUp = synchronized(queueLock) {
+                if (currentIndex >= 0 && currentIndex + 1 < queue.size) queue[currentIndex + 1] else null
+            }
+            if (!current.isLocal && current.streamUrl.startsWith("http")) {
+                prebufferTrackAsync(appContext, current)
+            }
+            if (nextUp != null && !nextUp.isLocal && nextUp.id != current.id) {
+                prebufferTrackAsync(appContext, nextUp)
+            }
+        }
+        pendingPrebufferTask = task
+        // Wait 1.6s so current playback handshake gets 100% bandwidth first!
+        mainHandler.postDelayed(task, 1600L)
+    }
+
+    fun prebufferTrackAsync(context: Context, track: NovaTrack) {
+        if (track.isLocal || track.id.isBlank()) return
+        val appCtx = context.applicationContext
+        if (getHotStreamFileIfReady(appCtx, track.id) != null) return
+        if (!prebufferInFlight.add(track.id)) return
+
+        prebufferExecutor.execute {
+            var partFile: File? = null
+            try {
+                var urlToFetch = track.streamUrl.trim()
+                if (!urlToFetch.startsWith("http")) {
+                    val hydrated = fetchTracksByIdsSync(appCtx, listOf(track.id))[track.id]
+                    urlToFetch = hydrated?.streamUrl?.trim().orEmpty()
+                }
+                if (!urlToFetch.startsWith("http")) return@execute
+                val dir = getHotStreamDir(appCtx)
+                val finalFile = File(dir, "${sanitizeId(track.id)}.audio")
+                if (finalFile.exists() && finalFile.length() > 24_000L) return@execute
+                val tmp = File(dir, "${sanitizeId(track.id)}_${System.currentTimeMillis()}.part")
+                partFile = tmp
+                val ok = downloadFileSync(urlToFetch, tmp, maxBytes = 16L * 1024L * 1024L, retries = 1)
+                if (ok && tmp.length() > 24_000L) {
+                    if (finalFile.exists()) finalFile.delete()
+                    if (!tmp.renameTo(finalFile)) {
+                        tmp.copyTo(finalFile, overwrite = true)
+                        tmp.delete()
+                    }
+                    trimHotStreamCacheSync(appCtx, keepId = track.id)
+                } else {
+                    tmp.delete()
+                }
+            } catch (_: Throwable) {
+                try { partFile?.delete() } catch (_: Exception) {}
+            } finally {
+                prebufferInFlight.remove(track.id)
+            }
+        }
     }
 
     fun downloadTrackToDevice(
@@ -1510,17 +1819,45 @@ object NovaMusicEngine {
         downloadExecutor.execute {
             var tempFile: File? = null
             try {
-                val tmp = File(appCtx.cacheDir, "novapulse_dl_${sanitizeId(track.id)}_${System.currentTimeMillis()}.tmp")
-                tempFile = tmp
-                val ok = downloadFileSync(track.streamUrl, tmp, maxBytes = 35L * 1024 * 1024)
-                if (!ok) {
-                    mainHandler.post { onComplete(false, "Download failed. Check internet.") }
-                    return@execute
+                // FAST PATH 1: Already in our hot stream pre-buffer -> 0.1s instant save with ZERO network download!
+                val hotReady = getHotStreamFileIfReady(appCtx, track.id)
+                val sourceFile: File
+                var effectiveUrl = track.streamUrl.trim()
+
+                if (hotReady != null) {
+                    sourceFile = hotReady
+                } else {
+                    val tmp = File(appCtx.cacheDir, "novapulse_dl_${sanitizeId(track.id)}_${System.currentTimeMillis()}.tmp")
+                    tempFile = tmp
+
+                    // Auto-resolve blank or expired URLs before failing!
+                    if (!effectiveUrl.startsWith("http")) {
+                        val hydrated = fetchTracksByIdsSync(appCtx, listOf(track.id))[track.id]
+                            ?: searchOnlineSync(getBaseApiMirrors(appCtx), "${track.title} ${extractPrimaryArtist(track.artist)}".trim(), 4, 1, bypassCache = true).firstOrNull()
+                        effectiveUrl = hydrated?.streamUrl?.trim().orEmpty()
+                    }
+
+                    var ok = effectiveUrl.startsWith("http") && downloadFileSync(effectiveUrl, tmp, maxBytes = 35L * 1024 * 1024, retries = 2)
+                    if (!ok) {
+                        // Refresh expired CDN token via 1-call ID lookup and retry cleanly!
+                        val refreshed = fetchTracksByIdsSync(appCtx, listOf(track.id))[track.id]
+                            ?: searchOnlineSync(getBaseApiMirrors(appCtx), "${track.title} ${extractPrimaryArtist(track.artist)}".trim(), 4, 1, bypassCache = true).firstOrNull()
+                        val freshUrl = refreshed?.streamUrl?.trim().orEmpty()
+                        if (freshUrl.startsWith("http") && freshUrl != effectiveUrl) {
+                            effectiveUrl = freshUrl
+                            ok = downloadFileSync(freshUrl, tmp, maxBytes = 35L * 1024 * 1024, retries = 2)
+                        }
+                    }
+                    if (!ok) {
+                        mainHandler.post { onComplete(false, "Download failed. Check internet.") }
+                        return@execute
+                    }
+                    sourceFile = tmp
                 }
 
                 val safeTitle = track.title.replace(Regex("[^a-zA-Z0-9 ._-]"), "").trim().take(42).ifBlank { "NovaSong" }
                 val safeArtist = extractPrimaryArtist(track.artist).replace(Regex("[^a-zA-Z0-9 ._-]"), "").trim().take(24)
-                val ext = if (track.streamUrl.lowercase(Locale.ENGLISH).contains(".mp3")) "mp3" else "m4a"
+                val ext = if (effectiveUrl.lowercase(Locale.ENGLISH).contains(".mp3")) "mp3" else "m4a"
                 val mime = if (ext == "mp3") "audio/mpeg" else "audio/mp4"
                 val displayName = if (safeArtist.isNotBlank()) "$safeTitle - $safeArtist.$ext" else "$safeTitle.$ext"
 
@@ -1540,7 +1877,11 @@ object NovaMusicEngine {
                         return@execute
                     }
                     appCtx.contentResolver.openOutputStream(uri)?.use { out ->
-                        FileInputStream(tmp).use { inp -> inp.copyTo(out) }
+                        java.io.BufferedOutputStream(out, 64 * 1024).use { bout ->
+                            java.io.BufferedInputStream(FileInputStream(sourceFile), 64 * 1024).use { bin ->
+                                bin.copyTo(bout, 64 * 1024)
+                            }
+                        }
                     }
                     val doneValues = ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) }
                     appCtx.contentResolver.update(uri, doneValues, null, null)
@@ -1549,8 +1890,10 @@ object NovaMusicEngine {
                     val musicDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), "NovaPulse")
                     if (!musicDir.exists()) musicDir.mkdirs()
                     val dest = File(musicDir, displayName)
-                    FileInputStream(tmp).use { inp ->
-                        FileOutputStream(dest).use { out -> inp.copyTo(out) }
+                    java.io.BufferedOutputStream(FileOutputStream(dest), 64 * 1024).use { bout ->
+                        java.io.BufferedInputStream(FileInputStream(sourceFile), 64 * 1024).use { bin ->
+                            bin.copyTo(bout, 64 * 1024)
+                        }
                     }
                 }
 
@@ -1567,36 +1910,50 @@ object NovaMusicEngine {
         }
     }
 
-    private fun downloadFileSync(urlStr: String, target: File, maxBytes: Long): Boolean {
-        var conn: HttpURLConnection? = null
-        return try {
-            conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 9000
-                readTimeout = 15000
-                instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "NovaPulse/5.1 (Android)")
-            }
-            if (conn.responseCode !in 200..299) return false
-            var total = 0L
-            conn.inputStream.use { input ->
-                FileOutputStream(target).use { output ->
-                    val buf = ByteArray(16 * 1024)
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n <= 0) break
-                        total += n
-                        if (total > maxBytes) return false
-                        output.write(buf, 0, n)
+    private fun downloadFileSync(urlStr: String, target: File, maxBytes: Long, retries: Int = 2): Boolean {
+        var cleanUrl = urlStr.trim()
+        if (cleanUrl.startsWith("http://") && cleanUrl.contains("saavncdn.com", ignoreCase = true)) {
+            cleanUrl = "https://" + cleanUrl.removePrefix("http://")
+        }
+        val attempts = retries.coerceIn(1, 3)
+        for (attempt in 1..attempts) {
+            var conn: HttpURLConnection? = null
+            try {
+                conn = (URL(cleanUrl).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 6000
+                    readTimeout = 12000
+                    instanceFollowRedirects = true
+                    setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) Chrome/126.0 Mobile")
+                    setRequestProperty("Accept-Encoding", "identity")
+                    setRequestProperty("Connection", "keep-alive")
+                }
+                if (conn.responseCode !in 200..299) {
+                    if (conn.responseCode in listOf(403, 404, 410)) return false
+                    continue
+                }
+                var total = 0L
+                java.io.BufferedInputStream(conn.inputStream, 64 * 1024).use { input ->
+                    java.io.BufferedOutputStream(FileOutputStream(target), 64 * 1024).use { output ->
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n <= 0) break
+                            total += n
+                            if (total > maxBytes) return false
+                            output.write(buf, 0, n)
+                        }
+                        output.flush()
                     }
                 }
+                if (total > 8192L) return true
+            } catch (_: Exception) {
+                try { target.delete() } catch (_: Exception) {}
+            } finally {
+                conn?.disconnect()
             }
-            total > 1024L
-        } catch (_: Exception) {
-            false
-        } finally {
-            conn?.disconnect()
         }
+        return false
     }
 
     // ================= LOCAL & ONLINE LIBRARY =================
@@ -5946,7 +6303,11 @@ Rules:
             // Step 3: Score every track against user's taste profile + strict variant/remix deduplication + max 2/artist
             val slotVibeAff = readSlotVibeAffinityMap(appCtx, currentTimeSlotKey())
             val dislikedNow = readDislikedKeys(appCtx)
-            val rankedPool = pool.sortedByDescending { t ->
+            val threshPool = pool.filter { meetsSuggestPopularityThreshold(appCtx, it) }
+            val effectivePool = if (threshPool.size >= 6) threshPool else pool
+            val rankedPool = effectivePool.sortedByDescending { t ->
+                val tb = if (meetsSuggestPopularityThreshold(appCtx, t)) 18.0 else -18.0
+                tb +
                 scoreCandidateForUser(
                     candidate = t,
                     artistAffinity = artistAffinity,
@@ -6201,7 +6562,11 @@ Rules:
 
         val slotVibeAff = readSlotVibeAffinityMap(context, currentTimeSlotKey())
         val dislikedNow = readDislikedKeys(context)
-        val scored = fresh.sortedByDescending { item ->
+        val thresholdMatched = fresh.filter { meetsSuggestPopularityThreshold(context, it) }
+        val poolForRank = if (thresholdMatched.size >= 4) thresholdMatched else fresh
+        val scored = poolForRank.sortedByDescending { item ->
+            val threshBonus = if (meetsSuggestPopularityThreshold(context, item)) 18.0 else -18.0
+            threshBonus +
             scoreCandidateForUser(
                 candidate = item,
                 artistAffinity = artistAffinity,
@@ -6337,6 +6702,12 @@ Rules:
         try {
             val playCnt = obj.optString("playCount", "").replace(Regex("[^0-9]"), "").toLongOrNull()
                 ?: obj.optLong("playCount", 0L)
+            val rawLikeStr = obj.optString("likeCount", "")
+                .ifBlank { obj.optString("likes", "") }
+                .ifBlank { obj.optString("favouriteCount", "") }
+                .ifBlank { obj.optString("favorites", "") }
+            val likeCnt = rawLikeStr.replace(Regex("[^0-9]"), "").toLongOrNull()
+                ?: maxOf(obj.optLong("likeCount", 0L), obj.optLong("likes", 0L))
             val lblStr = decodeHtml(obj.optString("label", obj.optString("copyright", "")))
             val langStr = obj.optString("language", "").trim()
             val yearStr = obj.optString("year", "").trim()
@@ -6366,6 +6737,7 @@ Rules:
             val prev = trackQualityMetaMap[id]
             trackQualityMetaMap[id] = NovaTrackRichMeta(
                 playCount = maxOf(playCnt, prev?.playCount ?: 0L),
+                likeCount = maxOf(likeCnt, prev?.likeCount ?: 0L, cloudSongLikeCounts[id] ?: 0L),
                 label = lblStr.ifBlank { prev?.label.orEmpty() },
                 language = langStr.ifBlank { prev?.language.orEmpty() },
                 year = yearStr.ifBlank { prev?.year.orEmpty() },
@@ -6560,6 +6932,7 @@ Rules:
     // ================= PLAYBACK ENGINE (SPOTIFY / YT MUSIC AUTOPLAY) =================
 
     fun replaceUpcomingQueueKeepingCurrent(expectedTrackId: String, upcoming: List<NovaTrack>) {
+        val nextPreload: NovaTrack?
         synchronized(queueLock) {
             val cur = currentTrack
             if (cur == null || cur.id != expectedTrackId) return
@@ -6571,6 +6944,11 @@ Rules:
             }
             queue = nextQ
             currentIndex = 0
+            nextPreload = if (nextQ.size > 1) nextQ[1] else null
+        }
+        val ctxNow = focusAppContext
+        if (ctxNow != null && nextPreload != null && !nextPreload.isLocal && currentTrackStartedPlaying) {
+            prebufferTrackAsync(ctxNow, nextPreload)
         }
     }
 
@@ -6713,13 +7091,34 @@ Rules:
             mp.setDataSource(appContext, Uri.parse(track.streamUrl))
             return
         }
+        // INSTANT <40ms LOCAL PLAYBACK if track is already in Rolling Hot Pre-Buffer!
+        val hotFile = getHotStreamFileIfReady(appContext, track.id)
+        if (hotFile != null) {
+            try {
+                FileInputStream(hotFile).use { fis ->
+                    mp.setDataSource(fis.fd)
+                }
+                return
+            } catch (_: Exception) {
+                try { hotFile.delete() } catch (_: Exception) {}
+                try { mp.reset() } catch (_: Exception) {}
+                mp.setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .build()
+                )
+            }
+        }
         var url = track.streamUrl.trim()
         if (url.startsWith("http://") && url.contains("saavncdn.com", ignoreCase = true)) {
             url = "https://" + url.removePrefix("http://")
         }
         try {
             val headers = hashMapOf(
-                "User-Agent" to "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+                "User-Agent" to "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36",
+                "Accept-Encoding" to "identity",
+                "Connection" to "keep-alive"
             )
             mp.setDataSource(appContext, Uri.parse(url), headers)
         } catch (_: Exception) {
@@ -6772,11 +7171,16 @@ Rules:
 
             setMediaPlayerSourceSafely(mp, appContext, track)
 
+            mp.setOnBufferingUpdateListener { _, percent ->
+                if (token == playbackToken.get()) lastBufferedPercent = percent.coerceIn(0, 100)
+            }
+
             mp.setOnSeekCompleteListener { seekedMp ->
                 if (token != playbackToken.get() || seekedMp !== player) return@setOnSeekCompleteListener
                 try {
                     val pNow = seekedMp.currentPosition
                     if (pNow >= 0) lastKnownPlayPosMs = pNow
+                    if (seekedMp.isPlaying && isLoading) isLoading = false
                 } catch (_: Throwable) {}
                 notifyState(appContext)
             }
@@ -6803,9 +7207,15 @@ Rules:
                         } catch (_: Throwable) {
                         }
                     }
-                    applyAudioFxToPlayer(readyPlayer)
                     readyPlayer.start()
                     startSmoothVolumeFadeIn(readyPlayer, token)
+                    if (activeSoundPreset != FX_NORMAL) {
+                        playbackExecutor.execute {
+                            if (token == playbackToken.get() && player === readyPlayer) {
+                                applyAudioFxToPlayer(readyPlayer)
+                            }
+                        }
+                    }
                     currentTrackStartedPlaying = true
                     trackPlaybackStartedAtMs = System.currentTimeMillis()
                     consecutiveErrorSkips.set(0)
@@ -6813,6 +7223,7 @@ Rules:
                     isPlaying = true
                     notifyState(appContext)
                     startStateSyncWatchdog(appContext)
+                    scheduleHotPrebufferForCurrentAndNext(appContext, track, token)
                     // Single lightweight MediaSession sync after native pipeline settles (zero redundant UI/widget storms!)
                     mainHandler.postDelayed({
                         if (token == playbackToken.get() && readyPlayer === player) {
@@ -6904,12 +7315,12 @@ Rules:
             if (resumePosMs > 0) {
                 retrySameTrackAtPosition(appContext, track, token, resumePosMs)
             } else {
-                refreshAndReplaySameTrack(appContext, track, token)
+                refreshAndReplaySameTrack(appContext, track, token, resumePosMs = 0)
             }
             return
         }
-        if (!track.isLocal && attempt == 2 && resumePosMs > 0) {
-            refreshAndReplaySameTrack(appContext, track, token)
+        if (!track.isLocal && attempt == 2) {
+            refreshAndReplaySameTrack(appContext, track, token, resumePosMs = resumePosMs)
             return
         }
 
@@ -6923,12 +7334,12 @@ Rules:
 
     private fun retrySameTrackAtPosition(appContext: Context, track: NovaTrack, token: Long, posMs: Int) {
         if (token != playbackToken.get()) return
+        detachAndReleaseOldPlayerAsync()
         isLoading = true
         loadingStartedAtMs = System.currentTimeMillis()
         notifyState(appContext)
         playbackExecutor.execute {
             if (token != playbackToken.get()) return@execute
-            releasePlayerOnly()
             try {
                 acquirePlaybackWakeLock(appContext)
                 requestAudioFocus(appContext)
@@ -6943,9 +7354,37 @@ Rules:
                     mp.setWakeMode(appContext, PowerManager.PARTIAL_WAKE_LOCK)
                 } catch (_: Throwable) {
                 }
+                mp.setOnInfoListener { _, what, _ ->
+                    if (token != playbackToken.get()) return@setOnInfoListener false
+                    when (what) {
+                        MediaPlayer.MEDIA_INFO_BUFFERING_START -> {
+                            if (!isLoading) {
+                                isLoading = true
+                                notifyState(appContext)
+                            }
+                        }
+                        MediaPlayer.MEDIA_INFO_BUFFERING_END -> {
+                            if (isLoading && currentTrackStartedPlaying) {
+                                isLoading = false
+                                notifyState(appContext)
+                            }
+                        }
+                    }
+                    false
+                }
+                mp.setOnBufferingUpdateListener { _, percent ->
+                    if (token == playbackToken.get()) lastBufferedPercent = percent.coerceIn(0, 100)
+                }
                 setMediaPlayerSourceSafely(mp, appContext, track)
                 mp.setOnSeekCompleteListener { seekedMp ->
-                    if (token == playbackToken.get() && seekedMp === player) notifyState(appContext)
+                    if (token == playbackToken.get() && seekedMp === player) {
+                        try {
+                            val pNow = seekedMp.currentPosition
+                            if (pNow >= 0) lastKnownPlayPosMs = pNow
+                            if (seekedMp.isPlaying && isLoading) isLoading = false
+                        } catch (_: Throwable) {}
+                        notifyState(appContext)
+                    }
                 }
                 mp.setOnPreparedListener { ready ->
                     val stillValid = synchronized(playerLock) { token == playbackToken.get() && ready === player }
@@ -6962,8 +7401,13 @@ Rules:
                             ready.seekTo(posMs)
                             lastKnownPlayPosMs = posMs
                         }
-                        applyAudioFxToPlayer(ready)
                         ready.start()
+                        startSmoothVolumeFadeIn(ready, token)
+                        if (activeSoundPreset != FX_NORMAL) {
+                            playbackExecutor.execute {
+                                if (token == playbackToken.get() && player === ready) applyAudioFxToPlayer(ready)
+                            }
+                        }
                         currentTrackStartedPlaying = true
                         trackPlaybackStartedAtMs = System.currentTimeMillis()
                         consecutiveErrorSkips.set(0)
@@ -6971,6 +7415,7 @@ Rules:
                         isPlaying = true
                         notifyState(appContext)
                         startStateSyncWatchdog(appContext)
+                        scheduleHotPrebufferForCurrentAndNext(appContext, track, token)
                     } catch (_: Exception) {
                         cancelPrepareTimeout()
                         isLoading = false
@@ -6994,55 +7439,65 @@ Rules:
                     cancelPrepareTimeout()
                     isLoading = false
                     isPlaying = false
-                    recoverFailedTrackSafely(appContext, track, token, resumePosMs = 0)
+                    recoverFailedTrackSafely(appContext, track, token, resumePosMs = posMs)
                     true
                 }
-                player = mp
-                mainHandler.post { schedulePrepareTimeout(appContext, track, token) }
+                val accepted = synchronized(playerLock) {
+                    if (token != playbackToken.get()) false
+                    else {
+                        player = mp
+                        true
+                    }
+                }
+                if (!accepted) {
+                    try { mp.release() } catch (_: Exception) {}
+                    return@execute
+                }
+                mainHandler.post { schedulePrepareTimeout(appContext, track, token, resumePosMs = posMs) }
                 mp.prepareAsync()
             } catch (_: Exception) {
                 cancelPrepareTimeout()
                 mainHandler.post {
-                    recoverFailedTrackSafely(appContext, track, token, resumePosMs = 0)
+                    recoverFailedTrackSafely(appContext, track, token, resumePosMs = posMs)
                 }
             }
         }
     }
 
-    private fun refreshAndReplaySameTrack(appContext: Context, brokenTrack: NovaTrack, token: Long) {
-        if (isMediaPlayerActuallyPlaying()) {
-            isLoading = false
+    private fun refreshAndReplaySameTrack(appContext: Context, brokenTrack: NovaTrack, token: Long, resumePosMs: Int = 0) {
+        if (isMediaPlayerActuallyPlaying() && !isLoading) {
             isPlaying = true
             notifyState(appContext)
             return
         }
+        detachAndReleaseOldPlayerAsync()
         isLoading = true
         loadingStartedAtMs = System.currentTimeMillis()
         notifyState(appContext)
-        executor.execute {
+        playbackExecutor.execute {
             if (token != playbackToken.get()) return@execute
-            val mirrors = getBaseApiMirrors(appContext)
-            val query = "${brokenTrack.title} ${extractPrimaryArtist(brokenTrack.artist)}".trim()
-            // Bypass 5-min searchCache so we ALWAYS get a truly fresh stream URL!
-            val results = searchOnlineSync(mirrors, query, 5, page = 1, bypassCache = true)
-            val fresh = results.firstOrNull { it.id == brokenTrack.id }
-                ?: results.firstOrNull { normalizeTitleKey(it.title) == normalizeTitleKey(brokenTrack.title) }
-                ?: results.firstOrNull()
+            // 1. Fastest 1-call exact ID lookup FIRST (never blocked by search executor!)
+            var fresh: NovaTrack? = fetchTracksByIdsSync(appContext, listOf(brokenTrack.id))[brokenTrack.id]
+            // 2. Fallback to live uncached search if ID lookup missed
+            if (fresh == null || !fresh.streamUrl.startsWith("http")) {
+                val mirrors = getBaseApiMirrors(appContext)
+                val query = "${brokenTrack.title} ${extractPrimaryArtist(brokenTrack.artist)}".trim()
+                val results = searchOnlineSync(mirrors, query, 5, page = 1, bypassCache = true)
+                fresh = results.firstOrNull { it.id == brokenTrack.id }
+                    ?: results.firstOrNull { normalizeTitleKey(it.title) == normalizeTitleKey(brokenTrack.title) }
+                    ?: results.firstOrNull()
+            }
+            val resolvedFresh = fresh
             mainHandler.post {
                 if (token != playbackToken.get()) return@post
-                if (isMediaPlayerActuallyPlaying()) {
-                    isLoading = false
-                    isPlaying = true
-                    notifyState(appContext)
-                    return@post
-                }
-                if (fresh != null && fresh.streamUrl.startsWith("http") && consecutiveErrorSkips.get() <= 2) {
+                if (resolvedFresh != null && resolvedFresh.streamUrl.startsWith("http") && consecutiveErrorSkips.get() <= 2) {
                     synchronized(queueLock) {
                         if (currentIndex in queue.indices && queue[currentIndex].id == brokenTrack.id) {
-                            queue[currentIndex] = fresh
+                            queue[currentIndex] = resolvedFresh
                         }
                     }
-                    playTrackInternal(appContext, fresh, token)
+                    if (resumePosMs > 2000) pendingSeekOnPreparedMs = resumePosMs
+                    playTrackInternal(appContext, resolvedFresh, token)
                 } else if (PrefsManager(appContext).musicAutoNextSimilar && consecutiveAutoSkips.incrementAndGet() <= 2 && allowAutoErrorSkipNow()) {
                     // Dead stream during continuous playback -> skip safely ONCE (strictly bounded by 18s breaker!)
                     cancelPrepareTimeout()
@@ -7312,7 +7767,13 @@ Rules:
         }
         val track = currentTrack
         if (track != null) {
+            // If stuck buffering > 1.8s, tapping play/pause immediately restarts cleanly (NEVER feels frozen!)
+            val stuckMs = System.currentTimeMillis() - loadingStartedAtMs
+            if (isLoading && stuckMs < 1800L) return
             val token = playbackToken.incrementAndGet()
+            if (currentTrackStartedPlaying && lastKnownPlayPosMs > 2500) {
+                pendingSeekOnPreparedMs = lastKnownPlayPosMs
+            }
             playTrackInternal(appCtx, track, token)
             return
         }
@@ -7387,7 +7848,7 @@ Rules:
     } catch (_: Exception) { lastKnownDurationMs }
 
     fun seekTo(ms: Int) {
-        if (isLoading) return
+        if (!currentTrackStartedPlaying) return
         try {
             val target = ms.coerceAtLeast(0)
             val dur = lastKnownDurationMs.takeIf { it > 0 } ?: getDurationMs()

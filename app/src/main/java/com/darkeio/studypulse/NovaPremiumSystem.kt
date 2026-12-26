@@ -3126,8 +3126,13 @@ object NovaPremiumSystem {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.85f).apply { marginEnd = dp(10) }
             setOnClickListener { dlg.dismiss() }
         }
+        val curRankForPrompt = tierRank(getMusicPlan(activity))
         val btnUpgrade = TextView(activity).apply {
-            text = "Buy ${planSpec.name} ($priceTag)"
+            text = when {
+                curRankForPrompt >= tierRank(TIER_ULTRA) -> "View Active Plan"
+                curRankForPrompt > 0 -> "Upgrade to ${planSpec.name} ($priceTag)"
+                else -> "Buy ${planSpec.name} ($priceTag)"
+            }
             setTextColor(Color.parseColor("#080A10")); textSize = 13.5f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
             background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(acc, Color.WHITE)).apply { cornerRadius = dp(16).toFloat() }
             setPadding(dp(14), dp(13), dp(14), dp(13))
@@ -3286,10 +3291,16 @@ object NovaPremiumSystem {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(14) }
         }
 
+        val curPlanRank = tierRank(curPlan)
+        val isMaxPlanActive = curPlanRank >= tierRank(TIER_ULTRA)
+        val nextUpgradeTierId: String? = ALL_MUSIC_PLANS.firstOrNull { tierRank(it.id) > curPlanRank }?.id
+
         fun renderFocusedPlanCard() {
             val plan = ALL_MUSIC_PLANS.firstOrNull { it.id == focusedPlanId } ?: ALL_MUSIC_PLANS.first()
             val accent = Color.parseColor(plan.accentHex)
+            val focusedRank = tierRank(plan.id)
             val isCurrent = curPlan == plan.id
+            val isIncludedLower = curPlanRank > focusedRank
             for ((pid, tv) in tabViews) {
                 val sel = pid == focusedPlanId
                 tv.setTextColor(if (sel) Color.parseColor("#0B0C10") else Color.parseColor("#CBD5E1"))
@@ -3306,8 +3317,14 @@ object NovaPremiumSystem {
             }
             val cTop = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
             cTop.addView(TextView(activity).apply { text = plan.name; setTextColor(Color.WHITE); textSize = 19.5f; setTypeface(null, Typeface.BOLD); layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) })
+            val cardBadgeText = when {
+                isCurrent -> "ACTIVE PLAN"
+                isIncludedLower -> "INCLUDED"
+                curPlanRank > 0 -> "UPGRADE"
+                else -> "LIFETIME"
+            }
             cTop.addView(TextView(activity).apply {
-                text = if (isCurrent) "ACTIVE PLAN" else "LIFETIME"; setTextColor(Color.parseColor("#0B0C10")); textSize = 9.5f; setTypeface(null, Typeface.BOLD)
+                text = cardBadgeText; setTextColor(Color.parseColor("#0B0C10")); textSize = 9.5f; setTypeface(null, Typeface.BOLD)
                 background = GradientDrawable().apply { cornerRadius = dp(9).toFloat(); setColor(accent) }; setPadding(dp(9), dp(4), dp(9), dp(4))
             })
             card.addView(cTop)
@@ -3366,7 +3383,11 @@ object NovaPremiumSystem {
         body.addView(cmpCard)
 
         body.addView(TextView(activity).apply {
-            text = "Your 5-digit UID ($myCode) auto-fills on UPI Checkout. Weekly downloads reset every Monday."
+            text = if (isMaxPlanActive) {
+                "You hold the highest Lifetime tier (UID: $myCode) — all Audio, Social & Room perks are unlocked forever."
+            } else {
+                "Your 5-digit UID ($myCode) auto-fills on UPI Checkout. Weekly downloads reset every Monday."
+            }
             setTextColor(Color.parseColor("#8A91A3")); textSize = 10.5f; gravity = Gravity.CENTER; setPadding(dp(4), dp(12), dp(4), dp(4))
         })
 
@@ -3376,16 +3397,47 @@ object NovaPremiumSystem {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) }
         }
+        val tvMaxTierBadge = TextView(activity).apply {
+            text = "✓ Max Tier Active • All Lifetime Perks Unlocked"
+            setTextColor(Color.parseColor("#FEF08A")); textSize = 12.6f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                cornerRadius = dp(15).toFloat()
+                setColor(Color.parseColor("#1EFACC15"))
+                setStroke(dp(1), Color.parseColor("#55FACC15"))
+            }
+            setPadding(dp(14), dp(11), dp(14), dp(11))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            visibility = if (isMaxPlanActive) View.VISIBLE else View.GONE
+        }
+        buyDock.addView(tvMaxTierBadge)
+
         val btnBuyFocused = TextView(activity).apply {
             textSize = 14f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
             setPadding(dp(16), dp(13), dp(16), dp(13))
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
+        var checkoutTargetTier = focusedPlanId
         fun syncBuyCta() {
-            val acc = getPlanAccentColor(focusedPlanId)
-            val pName = getPlanDisplayName(focusedPlanId)
-            val pPrice = planPriceLabel(focusedPlanId)
-            btnBuyFocused.text = "Buy $pName • $pPrice (Auto UPI QR)"
+            if (isMaxPlanActive) {
+                btnBuyFocused.visibility = View.GONE
+                return
+            }
+            val focusedRank = tierRank(focusedPlanId)
+            val targetTier = if (focusedRank > curPlanRank) {
+                focusedPlanId
+            } else {
+                nextUpgradeTierId ?: TIER_ULTRA
+            }
+            checkoutTargetTier = targetTier
+            val acc = getPlanAccentColor(targetTier)
+            val pName = getPlanDisplayName(targetTier)
+            val pPrice = planPriceLabel(targetTier)
+            btnBuyFocused.visibility = View.VISIBLE
+            btnBuyFocused.text = when {
+                curPlanRank == 0 -> "Buy $pName • $pPrice (Auto UPI QR)"
+                focusedRank > curPlanRank -> "Upgrade to $pName • $pPrice (Auto UPI QR)"
+                else -> "Upgrade Plan → $pName • $pPrice"
+            }
             btnBuyFocused.setTextColor(Color.parseColor("#080A10"))
             btnBuyFocused.background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(acc, Color.WHITE)).apply { cornerRadius = dp(16).toFloat() }
         }
@@ -3399,13 +3451,15 @@ object NovaPremiumSystem {
         }
         btnBuyFocused.setOnClickListener {
             it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-            launchWebCheckout(activity, focusedPlanId)
+            launchWebCheckout(activity, checkoutTargetTier)
         }
         applySpring(btnBuyFocused, 0.95f)
         buyDock.addView(btnBuyFocused)
 
+        val hasAdminGrantBtn = isAdminUser() && onOpenAdminGrant != null
         val secRow = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
+            visibility = if (!isMaxPlanActive || hasAdminGrantBtn) View.VISIBLE else View.GONE
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) }
         }
         val btnSubmitUtr = TextView(activity).apply {
@@ -3414,19 +3468,24 @@ object NovaPremiumSystem {
             background = GradientDrawable().apply { cornerRadius = dp(13).toFloat(); setColor(Color.parseColor("#1D38BDF8")); setStroke(dp(1), Color.parseColor("#4438BDF8")) }
             setPadding(dp(10), dp(9), dp(10), dp(9))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            setOnClickListener { showInAppUtrSubmitDialog(activity, focusedPlanId) }
+            visibility = if (isMaxPlanActive) View.GONE else View.VISIBLE
+            setOnClickListener { showInAppUtrSubmitDialog(activity, checkoutTargetTier) }
         }
         applySpring(btnSubmitUtr, 0.95f)
         secRow.addView(btnSubmitUtr)
 
-        if (isAdminUser() && onOpenAdminGrant != null) {
+        if (hasAdminGrantBtn) {
             val btnAdmin = TextView(activity).apply {
                 text = "Admin Give / Revoke"
                 setTextColor(Color.parseColor("#0B0C10")); textSize = 11.5f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
                 background = GradientDrawable().apply { cornerRadius = dp(13).toFloat(); setColor(Color.parseColor("#FACC15")) }
                 setPadding(dp(11), dp(9), dp(11), dp(9))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(8) }
-                setOnClickListener { dlg.dismiss(); onOpenAdminGrant() }
+                layoutParams = if (isMaxPlanActive) {
+                    LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                } else {
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(8) }
+                }
+                setOnClickListener { dlg.dismiss(); onOpenAdminGrant!!() }
             }
             applySpring(btnAdmin, 0.94f)
             secRow.addView(btnAdmin)

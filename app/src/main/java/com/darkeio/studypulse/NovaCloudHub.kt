@@ -81,6 +81,21 @@ import com.bumptech.glide.load.engine.DiskCacheStrategy
 import com.google.android.gms.auth.api.signin.GoogleSignIn
 import com.google.android.gms.auth.api.signin.GoogleSignInOptions
 import com.google.android.gms.common.api.ApiException
+import com.google.android.gms.common.api.Scope
+import androidx.appcompat.widget.SwitchCompat
+import android.content.ContentValues
+import android.os.Environment
+import android.provider.MediaStore
+import java.io.ByteArrayInputStream
+import java.io.FileInputStream
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
@@ -580,6 +595,7 @@ object NovaCloudHub {
             val gsoBuilder = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
                 .requestEmail()
                 .requestProfile()
+                .requestScopes(Scope("https://www.googleapis.com/auth/drive.appdata"))
             if (webClientIdRes != 0) {
                 gsoBuilder.requestIdToken(context.getString(webClientIdRes))
             }
@@ -956,6 +972,7 @@ object NovaCloudHub {
                 if (fzUid.isNotBlank()) OneSignal.User.addTag("fz_uid", fzUid)
             } catch (_: Throwable) {}
             try { NovaFriendZone.attachIncomingChatBridgeOnly(appCtx) } catch (_: Throwable) {}
+            try { NovaMusicEngine.syncGlobalAiLyricsConfigFromCloud(appCtx) } catch (_: Throwable) {}
         } catch (_: Throwable) {
         }
     }
@@ -7649,6 +7666,808 @@ object NovaCloudHub {
         val idx = rootFrame.indexOfChild(insertBefore).coerceAtLeast(0)
         rootFrame.addView(overlay, idx)
         return overlay
+    }
+
+    // ================= HYBRID BACKUP & RESTORE STUDIO (GOOGLE DRIVE appDataFolder + ENCRYPTED LOCAL VAULT) =================
+
+    private const val DRIVE_APPDATA_SCOPE = "https://www.googleapis.com/auth/drive.appdata"
+    private const val BACKUP_PREFS = "novapulse_hybrid_backup_v1"
+
+    private fun backupPrefs(ctx: Context) =
+        ctx.applicationContext.getSharedPreferences(BACKUP_PREFS, Context.MODE_PRIVATE)
+
+    fun isHybridBackupEnabled(ctx: Context): Boolean =
+        backupPrefs(ctx).getBoolean("backup_enabled_v1", false)
+
+    fun setHybridBackupEnabled(ctx: Context, enabled: Boolean) {
+        backupPrefs(ctx).edit().putBoolean("backup_enabled_v1", enabled).apply()
+    }
+
+    fun getHybridBackupStatusSummary(ctx: Context): String {
+        val sp = backupPrefs(ctx)
+        if (!sp.getBoolean("backup_enabled_v1", false)) {
+            return "OFF • Tap to enable Drive + Offline Local Vault backup"
+        }
+        val lastMs = sp.getLong("last_backup_ms", 0L)
+        val lastDest = sp.getString("last_backup_dest", "").orEmpty()
+        return if (lastMs > 0L) {
+            val dt = SimpleDateFormat("d MMM, h:mm a", Locale.ENGLISH).format(Date(lastMs))
+            "ON • Last: $dt${if (lastDest.isNotBlank()) " ($lastDest)" else ""}"
+        } else {
+            "ON • Tap to customize & run your first backup"
+        }
+    }
+
+    private fun resolveBackupAccountId(ctx: Context): String {
+        val u = getCurrentUser()
+        val raw = u?.uid?.takeIf { it.isNotBlank() }
+            ?: u?.email?.lowercase(Locale.ENGLISH)?.takeIf { it.isNotBlank() }
+            ?: try { NovaFriendZone.resolveMyUid(ctx) } catch (_: Throwable) { "local_user" }
+        return raw.replace(Regex("[^A-Za-z0-9_-]"), "_").take(42).ifBlank { "local_user" }
+    }
+
+    private fun deriveBackupAesKey(accountId: String): SecretKeySpec {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest("NovaPulseHybridVault_v1|$accountId".toByteArray(Charsets.UTF_8))
+        return SecretKeySpec(digest, "AES")
+    }
+
+    private fun encryptVaultBytes(plain: ByteArray, accountId: String): ByteArray {
+        val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, deriveBackupAesKey(accountId), GCMParameterSpec(128, iv))
+        val enc = cipher.doFinal(plain)
+        return ByteArrayOutputStream(8 + iv.size + enc.size).apply {
+            write("NPV1".toByteArray(Charsets.US_ASCII))
+            write(iv)
+            write(enc)
+        }.toByteArray()
+    }
+
+    private fun decryptVaultBytes(blob: ByteArray, accountId: String): ByteArray? {
+        if (blob.size < 32) return null
+        if (blob[0] != 'N'.code.toByte() || blob[1] != 'P'.code.toByte() || blob[2] != 'V'.code.toByte() || blob[3] != '1'.code.toByte()) {
+            return null
+        }
+        return try {
+            val iv = blob.copyOfRange(4, 16)
+            val body = blob.copyOfRange(16, blob.size)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, deriveBackupAesKey(accountId), GCMParameterSpec(128, iv))
+            cipher.doFinal(body)
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun acquireDriveAppDataTokenSync(ctx: Context): String? {
+        return try {
+            val acct = GoogleSignIn.getLastSignedInAccount(ctx) ?: return null
+            val androidAcct = acct.account ?: return null
+            val utilCls = Class.forName("com.google.android.gms.auth.GoogleAuthUtil")
+            val m = utilCls.getMethod("getToken", Context::class.java, android.accounts.Account::class.java, String::class.java)
+            (m.invoke(null, ctx.applicationContext, androidAcct, "oauth2:$DRIVE_APPDATA_SCOPE") as? String)?.takeIf { it.isNotBlank() }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun findDriveBackupFileIdSync(token: String, fileName: String): String? {
+        var conn: HttpURLConnection? = null
+        return try {
+            val q = java.net.URLEncoder.encode("name='$fileName' and trashed=false", "UTF-8")
+            val url = "https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&fields=files(id,name,modifiedTime)&q=$q"
+            conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 9000
+                readTimeout = 12000
+                setRequestProperty("Authorization", "Bearer $token")
+            }
+            if (conn.responseCode !in 200..299) return null
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            val files = JSONObject(body).optJSONArray("files") ?: return null
+            if (files.length() > 0) files.optJSONObject(0)?.optString("id", "")?.takeIf { it.isNotBlank() } else null
+        } catch (_: Throwable) {
+            null
+        } finally {
+            try { conn?.disconnect() } catch (_: Throwable) {}
+        }
+    }
+
+    private fun uploadVaultToDriveAppDataSync(token: String, fileName: String, data: ByteArray): Boolean {
+        var conn: HttpURLConnection? = null
+        return try {
+            val existingId = findDriveBackupFileIdSync(token, fileName)
+            val boundary = "novapulse_vault_${System.currentTimeMillis()}"
+            val metaJson = if (existingId != null) {
+                JSONObject().put("name", fileName).toString()
+            } else {
+                JSONObject().put("name", fileName).put("parents", JSONArray().put("appDataFolder")).toString()
+            }
+            val endpoint = if (existingId != null) {
+                "https://www.googleapis.com/upload/drive/v3/files/$existingId?uploadType=multipart"
+            } else {
+                "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart"
+            }
+            conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = if (existingId != null) "PATCH" else "POST"
+                doOutput = true
+                connectTimeout = 12000
+                readTimeout = 35000
+                setRequestProperty("Authorization", "Bearer $token")
+                setRequestProperty("Content-Type", "multipart/related; boundary=$boundary")
+            }
+            conn.outputStream.use { os ->
+                os.write("--$boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n".toByteArray(Charsets.UTF_8))
+                os.write(metaJson.toByteArray(Charsets.UTF_8))
+                os.write("\r\n--$boundary\r\nContent-Type: application/octet-stream\r\n\r\n".toByteArray(Charsets.UTF_8))
+                os.write(data)
+                os.write("\r\n--$boundary--\r\n".toByteArray(Charsets.UTF_8))
+                os.flush()
+            }
+            conn.responseCode in 200..299
+        } catch (_: Throwable) {
+            false
+        } finally {
+            try { conn?.disconnect() } catch (_: Throwable) {}
+        }
+    }
+
+    private fun downloadVaultFromDriveAppDataSync(token: String, fileName: String): ByteArray? {
+        val fileId = findDriveBackupFileIdSync(token, fileName) ?: return null
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL("https://www.googleapis.com/drive/v3/files/$fileId?alt=media").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 10000
+                readTimeout = 30000
+                setRequestProperty("Authorization", "Bearer $token")
+            }
+            if (conn.responseCode !in 200..299) return null
+            conn.inputStream.use { it.readBytes() }
+        } catch (_: Throwable) {
+            null
+        } finally {
+            try { conn?.disconnect() } catch (_: Throwable) {}
+        }
+    }
+
+    private fun saveVaultToLocalDocumentsSync(ctx: Context, fileName: String, data: ByteArray): Boolean {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val relPath = "${Environment.DIRECTORY_DOCUMENTS}/NovaPulse/"
+                val resolver = ctx.contentResolver
+                val collection = MediaStore.Files.getContentUri("external")
+                try {
+                    resolver.delete(
+                        collection,
+                        "${MediaStore.MediaColumns.DISPLAY_NAME}=? AND ${MediaStore.MediaColumns.RELATIVE_PATH}=?",
+                        arrayOf(fileName, relPath)
+                    )
+                } catch (_: Throwable) {}
+                val cv = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                    put(MediaStore.MediaColumns.MIME_TYPE, "application/octet-stream")
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, relPath)
+                }
+                val uri = resolver.insert(collection, cv)
+                if (uri != null) {
+                    resolver.openOutputStream(uri, "wt")?.use { it.write(data); it.flush() }
+                    return true
+                }
+            }
+            @Suppress("DEPRECATION")
+            val pubDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS), "NovaPulse")
+            if (!pubDir.exists()) pubDir.mkdirs()
+            val target = File(pubDir, fileName)
+            FileOutputStream(target).use { it.write(data); it.flush() }
+            true
+        } catch (_: Throwable) {
+            try {
+                val fallback = File(ctx.filesDir, fileName)
+                FileOutputStream(fallback).use { it.write(data); it.flush() }
+                true
+            } catch (_: Throwable) {
+                false
+            }
+        }
+    }
+
+    private fun loadVaultFromLocalDocumentsSync(ctx: Context, fileName: String): ByteArray? {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val collection = MediaStore.Files.getContentUri("external")
+                val proj = arrayOf(MediaStore.MediaColumns._ID)
+                val sel = "${MediaStore.MediaColumns.DISPLAY_NAME}=?"
+                ctx.contentResolver.query(collection, proj, sel, arrayOf(fileName), "${MediaStore.MediaColumns.DATE_MODIFIED} DESC")?.use { c ->
+                    if (c.moveToFirst()) {
+                        val id = c.getLong(0)
+                        val uri = android.content.ContentUris.withAppendedId(collection, id)
+                        ctx.contentResolver.openInputStream(uri)?.use { return it.readBytes() }
+                    }
+                }
+            }
+            @Suppress("DEPRECATION")
+            val pubFile = File(File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS), "NovaPulse"), fileName)
+            if (pubFile.exists() && pubFile.length() > 32L) return pubFile.readBytes()
+            val privFile = File(ctx.filesDir, fileName)
+            if (privFile.exists() && privFile.length() > 32L) return privFile.readBytes()
+        } catch (_: Throwable) {}
+        return null
+    }
+
+    private fun exportSharedPrefsToJson(ctx: Context, prefName: String, keyFilter: ((String) -> Boolean)? = null): JSONObject {
+        val out = JSONObject()
+        try {
+            val all = ctx.applicationContext.getSharedPreferences(prefName, Context.MODE_PRIVATE).all
+            for ((k, v) in all) {
+                if (keyFilter != null && !keyFilter(k)) continue
+                when (v) {
+                    is Boolean -> out.put(k, JSONObject().put("t", "B").put("v", v))
+                    is Int -> out.put(k, JSONObject().put("t", "I").put("v", v))
+                    is Long -> out.put(k, JSONObject().put("t", "L").put("v", v))
+                    is Float -> out.put(k, JSONObject().put("t", "F").put("v", v.toDouble()))
+                    is String -> out.put(k, JSONObject().put("t", "S").put("v", v))
+                    is Set<*> -> {
+                        val arr = JSONArray()
+                        v.forEach { if (it is String) arr.put(it) }
+                        out.put(k, JSONObject().put("t", "SS").put("v", arr))
+                    }
+                }
+            }
+        } catch (_: Throwable) {}
+        return out
+    }
+
+    private fun importSharedPrefsFromJson(ctx: Context, prefName: String, obj: JSONObject) {
+        try {
+            val ed = ctx.applicationContext.getSharedPreferences(prefName, Context.MODE_PRIVATE).edit()
+            val it = obj.keys()
+            while (it.hasNext()) {
+                val k = it.next()
+                val entry = obj.optJSONObject(k) ?: continue
+                when (entry.optString("t")) {
+                    "B" -> ed.putBoolean(k, entry.optBoolean("v"))
+                    "I" -> ed.putInt(k, entry.optInt("v"))
+                    "L" -> ed.putLong(k, entry.optLong("v"))
+                    "F" -> ed.putFloat(k, entry.optDouble("v").toFloat())
+                    "S" -> ed.putString(k, entry.optString("v"))
+                    "SS" -> {
+                        val arr = entry.optJSONArray("v")
+                        val set = HashSet<String>()
+                        if (arr != null) for (i in 0 until arr.length()) set.add(arr.optString(i))
+                        ed.putStringSet(k, set)
+                    }
+                }
+            }
+            ed.apply()
+        } catch (_: Throwable) {}
+    }
+
+    fun runHybridBackupNowAsync(
+        ctx: Context,
+        incChats: Boolean,
+        incMedia: Boolean,
+        incStickers: Boolean,
+        incPlaylists: Boolean,
+        incLikedSongs: Boolean,
+        onProgress: (String) -> Unit,
+        onDone: (Boolean, String) -> Unit
+    ) {
+        val app = ctx.applicationContext
+        bgExecutor.execute {
+            try {
+                val accId = resolveBackupAccountId(app)
+                val fileName = "NovaPulse_Vault_${accId}.npv"
+                mainHandler.post { onProgress("Packing important settings & data...") }
+
+                val baos = ByteArrayOutputStream()
+                var totalChats = 0
+                var totalMedia = 0
+                var totalStickers = 0
+
+                ZipOutputStream(baos).use { zos ->
+                    // 1. ALWAYS include Important Settings (Mandatory & Locked ON!)
+                    val settingsBundle = JSONObject().apply {
+                        put("version", 1)
+                        put("ts", System.currentTimeMillis())
+                        put("accountId", accId)
+                        put("pref_music_filter", exportSharedPrefsToJson(app, "novapulse_music_filter_v1"))
+                        put("pref_taste", exportSharedPrefsToJson(app, "novapulse_spotify_taste_v1"))
+                        put("pref_chat_settings", exportSharedPrefsToJson(app, "novapulse_friends_prefs_v1"))
+                        put("pref_main_settings", exportSharedPrefsToJson(app, "StudyPulsePrefs") { k ->
+                            !k.contains("recent_tracks") && !k.contains("liked_tracks")
+                        })
+                    }
+                    zos.putNextEntry(ZipEntry("settings.json"))
+                    zos.write(settingsBundle.toString().toByteArray(Charsets.UTF_8))
+                    zos.closeEntry()
+
+                    // 2. Playlists
+                    if (incPlaylists) {
+                        val plObj = exportSharedPrefsToJson(app, "novapulse_user_playlists_v1")
+                        zos.putNextEntry(ZipEntry("playlists.json"))
+                        zos.write(plObj.toString().toByteArray(Charsets.UTF_8))
+                        zos.closeEntry()
+                    }
+
+                    // 3. Liked & Saved Songs
+                    if (incLikedSongs) {
+                        val likedObj = exportSharedPrefsToJson(app, "StudyPulsePrefs") { k ->
+                            k.contains("liked", ignoreCase = true) || k.contains("recent", ignoreCase = true)
+                        }
+                        zos.putNextEntry(ZipEntry("liked_songs.json"))
+                        zos.write(likedObj.toString().toByteArray(Charsets.UTF_8))
+                        zos.closeEntry()
+                    }
+
+                    // 4. Text Chats (with lightweight icon metadata when media is excluded)
+                    if (incChats) {
+                        val chatsDir = File(app.filesDir, "nova_chats_db_v2")
+                        if (chatsDir.exists()) {
+                            val chatFiles = chatsDir.listFiles()?.filter { it.isFile && it.name.endsWith(".json") }.orEmpty()
+                            for (cf in chatFiles) {
+                                try {
+                                    val raw = cf.readText(Charsets.UTF_8)
+                                    val contentBytes = if (incMedia) {
+                                        raw.toByteArray(Charsets.UTF_8)
+                                    } else {
+                                        // Strip local binary paths while keeping mediaType icon tags clean!
+                                        val arr = JSONArray(raw)
+                                        for (i in 0 until arr.length()) {
+                                            val o = arr.optJSONObject(i) ?: continue
+                                            if (o.optString("mediaType").isNotBlank()) {
+                                                o.put("mediaLocalPath", "")
+                                            }
+                                        }
+                                        arr.toString().toByteArray(Charsets.UTF_8)
+                                    }
+                                    zos.putNextEntry(ZipEntry("chats/${cf.name}"))
+                                    zos.write(contentBytes)
+                                    zos.closeEntry()
+                                    totalChats++
+                                } catch (_: Throwable) {}
+                            }
+                        }
+                    }
+
+                    // 5. Chat Photos & Videos (bounded to 18 MB so Drive & Local backup stay snappy!)
+                    if (incMedia) {
+                        mainHandler.post { onProgress("Bundling chat photos & videos...") }
+                        val mediaDir = File(app.filesDir, "nova_chat_media_v1")
+                        if (mediaDir.exists()) {
+                            var mediaBytes = 0L
+                            val maxMediaTotal = 18L * 1024L * 1024L
+                            val filesSorted = mediaDir.listFiles()?.filter { it.isFile && it.length() in 200L..(6L * 1024L * 1024L) }
+                                ?.sortedByDescending { it.lastModified() }.orEmpty()
+                            for (mf in filesSorted) {
+                                if (mediaBytes + mf.length() > maxMediaTotal) break
+                                try {
+                                    zos.putNextEntry(ZipEntry("media/${mf.name}"))
+                                    FileInputStream(mf).use { it.copyTo(zos, 32 * 1024) }
+                                    zos.closeEntry()
+                                    mediaBytes += mf.length()
+                                    totalMedia++
+                                } catch (_: Throwable) {}
+                            }
+                        }
+                    }
+
+                    // 6. Stickers & Packs
+                    if (incStickers) {
+                        mainHandler.post { onProgress("Bundling custom stickers & packs...") }
+                        val stkDirs = listOf("nova_custom_stickers_v1", "nova_sticker_packs_v1")
+                        var stkBytes = 0L
+                        val maxStkTotal = 12L * 1024L * 1024L
+                        for (dn in stkDirs) {
+                            val dir = File(app.filesDir, dn)
+                            if (!dir.exists()) continue
+                            for (sf in dir.listFiles()?.filter { it.isFile }.orEmpty()) {
+                                if (stkBytes + sf.length() > maxStkTotal) break
+                                try {
+                                    zos.putNextEntry(ZipEntry("stickers/$dn/${sf.name}"))
+                                    FileInputStream(sf).use { it.copyTo(zos, 32 * 1024) }
+                                    zos.closeEntry()
+                                    stkBytes += sf.length()
+                                    totalStickers++
+                                } catch (_: Throwable) {}
+                            }
+                        }
+                    }
+                }
+
+                mainHandler.post { onProgress("Encrypting AES-256 vault...") }
+                val encrypted = encryptVaultBytes(baos.toByteArray(), accId)
+                val sizeKb = (encrypted.size / 1024).coerceAtLeast(1)
+
+                mainHandler.post { onProgress("Saving to Local Vault (Documents/NovaPulse)...") }
+                val localOk = saveVaultToLocalDocumentsSync(app, fileName, encrypted)
+
+                var driveOk = false
+                val token = acquireDriveAppDataTokenSync(app)
+                if (!token.isNullOrBlank()) {
+                    mainHandler.post { onProgress("Uploading to Google Drive (Hidden AppData)...") }
+                    driveOk = uploadVaultToDriveAppDataSync(token, fileName, encrypted)
+                }
+
+                val destLabel = when {
+                    driveOk && localOk -> "Drive + Local Vault"
+                    driveOk -> "Google Drive"
+                    localOk -> "Local Vault"
+                    else -> ""
+                }
+                if (destLabel.isNotBlank()) {
+                    backupPrefs(app).edit()
+                        .putLong("last_backup_ms", System.currentTimeMillis())
+                        .putString("last_backup_dest", destLabel)
+                        .putInt("last_backup_kb", sizeKb)
+                        .apply()
+                    val summary = "Backup complete ($sizeKb KB) -> $destLabel!\nChats: $totalChats • Media: $totalMedia • Stickers: $totalStickers"
+                    mainHandler.post { onDone(true, summary) }
+                } else {
+                    mainHandler.post { onDone(false, "Backup failed — check storage or Google sign-in.") }
+                }
+            } catch (t: Throwable) {
+                mainHandler.post { onDone(false, "Backup error: ${t.message}") }
+            }
+        }
+    }
+
+    fun runHybridRestoreNowAsync(
+        ctx: Context,
+        onProgress: (String) -> Unit,
+        onDone: (Boolean, String) -> Unit
+    ) {
+        val app = ctx.applicationContext
+        bgExecutor.execute {
+            try {
+                val accId = resolveBackupAccountId(app)
+                val fileName = "NovaPulse_Vault_${accId}.npv"
+                var sourceLabel = ""
+                var encrypted: ByteArray? = null
+
+                val token = acquireDriveAppDataTokenSync(app)
+                if (!token.isNullOrBlank()) {
+                    mainHandler.post { onProgress("Checking Google Drive AppData...") }
+                    encrypted = downloadVaultFromDriveAppDataSync(token, fileName)
+                    if (encrypted != null) sourceLabel = "Google Drive"
+                }
+                if (encrypted == null) {
+                    mainHandler.post { onProgress("Checking Local Vault (Documents/NovaPulse)...") }
+                    encrypted = loadVaultFromLocalDocumentsSync(app, fileName)
+                    if (encrypted != null) sourceLabel = "Local Vault"
+                }
+                if (encrypted == null) {
+                    mainHandler.post { onDone(false, "No backup found on Google Drive or Local Vault for this account.") }
+                    return@execute
+                }
+
+                mainHandler.post { onProgress("Decrypting & restoring from $sourceLabel...") }
+                val plainZip = decryptVaultBytes(encrypted, accId)
+                if (plainZip == null) {
+                    mainHandler.post { onDone(false, "Backup file could not be decrypted (wrong account or corrupted).") }
+                    return@execute
+                }
+
+                var restoredChats = 0
+                var restoredFiles = 0
+                ZipInputStream(ByteArrayInputStream(plainZip)).use { zis ->
+                    while (true) {
+                        val entry = zis.nextEntry ?: break
+                        val name = entry.name
+                        if (name.contains("..")) continue
+                        when {
+                            name == "settings.json" -> {
+                                val obj = JSONObject(zis.readBytes().toString(Charsets.UTF_8))
+                                obj.optJSONObject("pref_music_filter")?.let { importSharedPrefsFromJson(app, "novapulse_music_filter_v1", it) }
+                                obj.optJSONObject("pref_taste")?.let { importSharedPrefsFromJson(app, "novapulse_spotify_taste_v1", it) }
+                                obj.optJSONObject("pref_chat_settings")?.let { importSharedPrefsFromJson(app, "novapulse_friends_prefs_v1", it) }
+                                obj.optJSONObject("pref_main_settings")?.let { importSharedPrefsFromJson(app, "StudyPulsePrefs", it) }
+                            }
+                            name == "playlists.json" -> {
+                                val obj = JSONObject(zis.readBytes().toString(Charsets.UTF_8))
+                                importSharedPrefsFromJson(app, "novapulse_user_playlists_v1", obj)
+                            }
+                            name == "liked_songs.json" -> {
+                                val obj = JSONObject(zis.readBytes().toString(Charsets.UTF_8))
+                                importSharedPrefsFromJson(app, "StudyPulsePrefs", obj)
+                            }
+                            name.startsWith("chats/") -> {
+                                val fn = name.removePrefix("chats/")
+                                val dir = File(app.filesDir, "nova_chats_db_v2").apply { if (!exists()) mkdirs() }
+                                FileOutputStream(File(dir, fn)).use { zis.copyTo(it, 32 * 1024) }
+                                restoredChats++
+                            }
+                            name.startsWith("media/") -> {
+                                val fn = name.removePrefix("media/")
+                                val dir = File(app.filesDir, "nova_chat_media_v1").apply { if (!exists()) mkdirs() }
+                                FileOutputStream(File(dir, fn)).use { zis.copyTo(it, 32 * 1024) }
+                                restoredFiles++
+                            }
+                            name.startsWith("stickers/") -> {
+                                val sub = name.removePrefix("stickers/")
+                                val dst = File(app.filesDir, sub)
+                                dst.parentFile?.mkdirs()
+                                FileOutputStream(dst).use { zis.copyTo(it, 32 * 1024) }
+                                restoredFiles++
+                            }
+                        }
+                        zis.closeEntry()
+                    }
+                }
+
+                try { NovaSpotifyTasteEngine.reloadFromPrefs(app) } catch (_: Throwable) {}
+                mainHandler.post {
+                    onDone(true, "Restored from $sourceLabel! ($restoredChats chats, $restoredFiles media/stickers + all settings & playlists)")
+                }
+            } catch (t: Throwable) {
+                mainHandler.post { onDone(false, "Restore failed: ${t.message}") }
+            }
+        }
+    }
+
+    /**
+     * WhatsApp-Grade Obsidian Glass Backup & Restore Studio Dialog:
+     * - Master Backup ON/OFF toggle (controls & Backup/Restore buttons appear ONLY when ON!)
+     * - Important Settings is ALWAYS ON & Locked (cannot be disabled)
+     * - User picks: Text (Chats), Photos & Videos, Stickers & Packs, Playlists, Liked & Saved Songs
+     * - Dual Encrypted Engine: Google Drive (hidden appDataFolder) + Offline Local Vault (Documents/NovaPulse)
+     */
+    @SuppressLint("SetTextI18n")
+    fun openBackupStudioDialog(activity: Activity, onUpdated: (() -> Unit)? = null) {
+        val d = activity.resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * d).toInt()
+        val sp = backupPrefs(activity)
+
+        val dlg = android.app.Dialog(activity)
+        dlg.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+
+        val root = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.parseColor("#FA131826"), Color.parseColor("#FC090C14"))
+            ).apply {
+                val r = dp(26).toFloat()
+                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+                setStroke(dp(1), Color.parseColor("#441ED760"))
+            }
+            setPadding(dp(18), dp(12), dp(18), dp(22))
+        }
+        root.addView(View(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(42), dp(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(12) }
+            background = GradientDrawable().apply { cornerRadius = dp(2).toFloat(); setColor(Color.parseColor("#55FFFFFF")) }
+        })
+
+        val headRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val headCol = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        headCol.addView(TextView(activity).apply {
+            text = "Backup & Restore Studio"
+            setTextColor(Color.WHITE); textSize = 18.5f; setTypeface(null, Typeface.BOLD)
+        })
+        val tvBackupMeta = TextView(activity).apply {
+            text = getHybridBackupStatusSummary(activity)
+            setTextColor(Color.parseColor("#9DA3B4")); textSize = 11.2f; setPadding(0, dp(2), 0, 0)
+        }
+        headCol.addView(tvBackupMeta)
+        val btnClose = TextView(activity).apply {
+            text = "✕"; setTextColor(Color.WHITE); textSize = 14f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#22FFFFFF")) }
+            setOnClickListener { dlg.dismiss() }
+        }
+        headRow.addView(headCol); headRow.addView(btnClose)
+        root.addView(headRow)
+
+        // Master Backup ON/OFF Switch Card
+        val masterCard = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp(16).toFloat()
+                setColor(Color.parseColor("#182032"))
+                setStroke(dp(1), Color.parseColor("#441ED760"))
+            }
+            setPadding(dp(14), dp(12), dp(12), dp(12))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(14)
+            }
+        }
+        val mCol = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(10) }
+        }
+        mCol.addView(TextView(activity).apply {
+            text = "Enable Hybrid Backup"
+            setTextColor(Color.WHITE); textSize = 14.8f; setTypeface(null, Typeface.BOLD)
+        })
+        mCol.addView(TextView(activity).apply {
+            text = "Google Drive (Hidden AppData) + Offline Encrypted Local Vault"
+            setTextColor(Color.parseColor("#7DD3FC")); textSize = 11f; setPadding(0, dp(2), 0, 0)
+        })
+        val swMaster = SwitchCompat(activity).apply {
+            isChecked = isHybridBackupEnabled(activity)
+        }
+        masterCard.addView(mCol); masterCard.addView(swMaster)
+        root.addView(masterCard)
+
+        // Expandable Options + Action Panel (HIDDEN when Master Backup is OFF!)
+        val optionsWrap = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = if (swMaster.isChecked) View.VISIBLE else View.GONE
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(12)
+            }
+        }
+
+        optionsWrap.addView(TextView(activity).apply {
+            text = "WHAT TO BACK UP"
+            setTextColor(Color.parseColor("#9DA3B4")); textSize = 10.2f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.12f
+            setPadding(dp(4), 0, 0, dp(6))
+        })
+
+        val optsCard = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp(16).toFloat()
+                setColor(Color.parseColor("#111624"))
+                setStroke(dp(1), Color.parseColor("#22FFFFFF"))
+            }
+            setPadding(dp(13), dp(4), dp(12), dp(4))
+        }
+
+        fun addBackupOptionRow(
+            title: String,
+            sub: String,
+            prefKey: String?,
+            defaultVal: Boolean,
+            lockedOn: Boolean = false,
+            isLast: Boolean = false
+        ): SwitchCompat {
+            val row = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(2), dp(10), dp(0), dp(10))
+            }
+            val tc = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+            }
+            tc.addView(TextView(activity).apply {
+                text = if (lockedOn) "$title  •  Always ON" else title
+                setTextColor(if (lockedOn) Color.parseColor("#FDE047") else Color.WHITE)
+                textSize = 13.6f; setTypeface(null, Typeface.BOLD)
+            })
+            tc.addView(TextView(activity).apply {
+                text = sub; setTextColor(Color.parseColor("#9DA3B4")); textSize = 10.8f; setPadding(0, dp(2), 0, 0)
+            })
+            val sw = SwitchCompat(activity).apply {
+                isChecked = if (lockedOn) true else (prefKey?.let { sp.getBoolean(it, defaultVal) } ?: defaultVal)
+                isEnabled = !lockedOn
+                alpha = if (lockedOn) 0.72f else 1f
+                if (!lockedOn && prefKey != null) {
+                    setOnCheckedChangeListener { _, checked -> sp.edit().putBoolean(prefKey, checked).apply() }
+                }
+            }
+            row.addView(tc); row.addView(sw)
+            optsCard.addView(row)
+            if (!isLast) {
+                optsCard.addView(View(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1))
+                    setBackgroundColor(Color.parseColor("#14FFFFFF"))
+                })
+            }
+            return sw
+        }
+
+        addBackupOptionRow("Important Settings", "Theme, fonts, crossfade, taste, blocked list & preferences", null, true, lockedOn = true)
+        val swChats = addBackupOptionRow("Text (Chats)", "All Friend Zone text messages (media saved as clean icon tags if OFF)", "backup_inc_chats", true)
+        val swMedia = addBackupOptionRow("Photos & Videos", "Bundle recent chat photos & videos into encrypted vault", "backup_inc_media", false)
+        val swStickers = addBackupOptionRow("Stickers & Packs", "All custom stickers & sticker packs", "backup_inc_stickers", true)
+        val swPlaylists = addBackupOptionRow("Playlists", "All custom playlists & track lists", "backup_inc_playlists", true)
+        val swLiked = addBackupOptionRow("Liked & Saved Songs", "Liked songs, recent history & replay mix", "backup_inc_liked", true, isLast = true)
+        optionsWrap.addView(optsCard)
+
+        val tvProg = TextView(activity).apply {
+            text = ""
+            setTextColor(Color.parseColor("#7DD3FC")); textSize = 11.4f; gravity = Gravity.CENTER
+            visibility = View.GONE
+            setPadding(dp(4), dp(10), dp(4), dp(2))
+        }
+        optionsWrap.addView(tvProg)
+
+        val btnRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(12)
+            }
+        }
+        val btnBackupNow = TextView(activity).apply {
+            text = "Backup Now"; gravity = Gravity.CENTER; setTextColor(Color.parseColor("#080B12")); textSize = 13.4f; setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#1ED760"), Color.parseColor("#34D399"))
+            ).apply { cornerRadius = dp(15).toFloat() }
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f).apply { marginEnd = dp(8) }
+        }
+        val btnRestoreNow = TextView(activity).apply {
+            text = "Restore"; gravity = Gravity.CENTER; setTextColor(Color.WHITE); textSize = 13.4f; setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(15).toFloat(); setColor(Color.parseColor("#1E2538")); setStroke(dp(1), Color.parseColor("#4438BDF8"))
+            }
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+
+        var busy = false
+        btnBackupNow.setOnClickListener {
+            if (busy) return@setOnClickListener
+            busy = true
+            tvProg.visibility = View.VISIBLE
+            tvProg.text = "Starting encrypted backup..."
+            btnBackupNow.alpha = 0.6f; btnRestoreNow.alpha = 0.6f
+            runHybridBackupNowAsync(
+                ctx = activity,
+                incChats = swChats.isChecked,
+                incMedia = swMedia.isChecked,
+                incStickers = swStickers.isChecked,
+                incPlaylists = swPlaylists.isChecked,
+                incLikedSongs = swLiked.isChecked,
+                onProgress = { msg -> tvProg.text = msg },
+                onDone = { ok, msg ->
+                    busy = false
+                    btnBackupNow.alpha = 1f; btnRestoreNow.alpha = 1f
+                    tvProg.text = msg
+                    tvProg.setTextColor(if (ok) Color.parseColor("#4ADE80") else Color.parseColor("#FCA5A5"))
+                    tvBackupMeta.text = getHybridBackupStatusSummary(activity)
+                    onUpdated?.invoke()
+                    Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
+                }
+            )
+        }
+
+        btnRestoreNow.setOnClickListener {
+            if (busy) return@setOnClickListener
+            busy = true
+            tvProg.visibility = View.VISIBLE
+            tvProg.text = "Searching Google Drive & Local Vault..."
+            btnBackupNow.alpha = 0.6f; btnRestoreNow.alpha = 0.6f
+            runHybridRestoreNowAsync(
+                ctx = activity,
+                onProgress = { msg -> tvProg.text = msg },
+                onDone = { ok, msg ->
+                    busy = false
+                    btnBackupNow.alpha = 1f; btnRestoreNow.alpha = 1f
+                    tvProg.text = msg
+                    tvProg.setTextColor(if (ok) Color.parseColor("#4ADE80") else Color.parseColor("#FCA5A5"))
+                    onUpdated?.invoke()
+                    Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
+                }
+            )
+        }
+
+        btnRow.addView(btnBackupNow); btnRow.addView(btnRestoreNow)
+        optionsWrap.addView(btnRow)
+        root.addView(optionsWrap)
+
+        swMaster.setOnCheckedChangeListener { _, checked ->
+            setHybridBackupEnabled(activity, checked)
+            optionsWrap.visibility = if (checked) View.VISIBLE else View.GONE
+            tvBackupMeta.text = getHybridBackupStatusSummary(activity)
+            onUpdated?.invoke()
+        }
+
+        val sc = ScrollView(activity).apply { isVerticalScrollBarEnabled = false; addView(root) }
+        dlg.setContentView(sc)
+        dlg.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setGravity(Gravity.BOTTOM)
+            setLayout(android.view.WindowManager.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setDimAmount(0.68f)
+        }
+        dlg.show()
     }
 }
 

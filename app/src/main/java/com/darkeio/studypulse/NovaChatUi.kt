@@ -112,9 +112,18 @@ import com.darkeio.studypulse.NovaChatEngine.CHAT_IMAGE_COMPRESS_THRESHOLD_BYTES
 import com.darkeio.studypulse.NovaChatEngine.CHAT_WALLPAPER_PRESETS
 import com.darkeio.studypulse.NovaChatEngine.ChatWallpaperConfig
 import com.darkeio.studypulse.NovaChatEngine.applyChatWallpaper
+import com.darkeio.studypulse.NovaChatEngine.applyChatWallpaperLocallyOnly
 import com.darkeio.studypulse.NovaChatEngine.chatWallpaperListeners
 import com.darkeio.studypulse.NovaChatEngine.formatChatWallpaperLabel
 import com.darkeio.studypulse.NovaChatEngine.getChatWallpaperConfig
+import com.darkeio.studypulse.NovaChatEngine.ChatBubbleConfig
+import com.darkeio.studypulse.NovaChatEngine.CHAT_BUBBLE_STYLES
+import com.darkeio.studypulse.NovaChatEngine.NovaChatBubbleDrawable
+import com.darkeio.studypulse.NovaChatEngine.applyChatBubbleStyle
+import com.darkeio.studypulse.NovaChatEngine.chatBubbleStyleListeners
+import com.darkeio.studypulse.NovaChatEngine.formatChatBubbleStyleLabel
+import com.darkeio.studypulse.NovaChatEngine.getChatBubbleConfig
+import com.darkeio.studypulse.NovaChatEngine.resolveBubbleStylePalette
 import com.darkeio.studypulse.NovaChatEngine.openImageCropEditorDialog
 import com.darkeio.studypulse.NovaChatEngine.openImageDrawEditorDialog
 import com.darkeio.studypulse.NovaChatEngine.prepareChatWallpaperPhotoFile
@@ -262,6 +271,7 @@ import com.darkeio.studypulse.NovaChatEngine.addStickerPackChangeListener
 import com.darkeio.studypulse.NovaChatEngine.findCachedStickerByHash
 import com.darkeio.studypulse.NovaChatEngine.findStickersMatchingEmojiInput
 import com.darkeio.studypulse.NovaChatEngine.getAllStickerPacks
+import com.darkeio.studypulse.NovaChatEngine.reorderStickerPackToIndex
 import com.darkeio.studypulse.NovaChatEngine.getFavoriteStickerItems
 import com.darkeio.studypulse.NovaChatEngine.getRecentStickerItems
 import com.darkeio.studypulse.NovaChatEngine.installSharedStickerPackAsync
@@ -1548,9 +1558,10 @@ internal object NovaChatUi {
         }
         composerDock.addView(stickerSuggestCard)
 
-        // Active Chat Font (Synced Both Sides!)
+        // Active Chat Font & Bubble Style (Synced Both Sides or Only Me!)
         var activeChatFontKey = getChatFontKeyLocal(activity, myUid, friend.uid)
         var activeChatTypeface: Typeface = resolveChatTypeface(activity, activeChatFontKey)
+        var activeChatBubbleCfg: ChatBubbleConfig = getChatBubbleConfig(activity, myUid, friend.uid)
 
         // Unified TG-Style Merged Footer Card (Reply / Quote / Inline Edit Message + Input Pill in ONE seamless glass card!)
         var activeReplyTarget: DirectChatMessage? = null
@@ -1654,6 +1665,80 @@ internal object NovaChatUi {
             background = null
             setPadding(dp(4), dp(9), dp(8), dp(9))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        // Telegram-Style Keyboard Selection Formatting Menu: Bold, Italic, Spoiler, Strike, Mono!
+        etMsg.customSelectionActionModeCallback = object : android.view.ActionMode.Callback {
+            private val ID_BOLD = 70101
+            private val ID_ITALIC = 70102
+            private val ID_SPOILER = 70103
+            private val ID_STRIKE = 70104
+            private val ID_MONO = 70105
+
+            override fun onCreateActionMode(mode: android.view.ActionMode?, menu: android.view.Menu?): Boolean {
+                if (menu == null) return true
+                menu.add(0, ID_BOLD, 10, "Bold")
+                menu.add(0, ID_ITALIC, 11, "Italic")
+                menu.add(0, ID_SPOILER, 12, "Spoiler")
+                menu.add(0, ID_STRIKE, 13, "Strike")
+                menu.add(0, ID_MONO, 14, "Mono")
+                return true
+            }
+
+            override fun onPrepareActionMode(mode: android.view.ActionMode?, menu: android.view.Menu?): Boolean = false
+
+            override fun onActionItemClicked(mode: android.view.ActionMode?, item: android.view.MenuItem?): Boolean {
+                val (pref, suf) = when (item?.itemId) {
+                    ID_BOLD -> "**" to "**"
+                    ID_ITALIC -> "*" to "*"
+                    ID_SPOILER -> "||" to "||"
+                    ID_STRIKE -> "~~" to "~~"
+                    ID_MONO -> "`" to "`"
+                    else -> return false
+                }
+                val ed = etMsg.text ?: return false
+                val a = minOf(etMsg.selectionStart, etMsg.selectionEnd).coerceIn(0, ed.length)
+                val b = maxOf(etMsg.selectionStart, etMsg.selectionEnd).coerceIn(0, ed.length)
+                if (b <= a) {
+                    mode?.finish()
+                    return true
+                }
+                val selected = ed.subSequence(a, b).toString()
+                val alreadyWrappedInside = selected.length > pref.length + suf.length &&
+                    selected.startsWith(pref) && selected.endsWith(suf)
+                val alreadyWrappedOutside = a >= pref.length && b + suf.length <= ed.length &&
+                    ed.subSequence(a - pref.length, a).toString() == pref &&
+                    ed.subSequence(b, b + suf.length).toString() == suf
+                markdownEnabledForDraft = true
+                when {
+                    alreadyWrappedInside -> {
+                        val unwrapped = selected.substring(pref.length, selected.length - suf.length)
+                        ed.replace(a, b, unwrapped)
+                        etMsg.setSelection((a + unwrapped.length).coerceAtMost(ed.length))
+                    }
+                    alreadyWrappedOutside -> {
+                        ed.delete(b, b + suf.length)
+                        ed.delete(a - pref.length, a)
+                        etMsg.setSelection((b - pref.length).coerceIn(0, ed.length))
+                    }
+                    else -> {
+                        val wrapped = "$pref$selected$suf"
+                        ed.replace(a, b, wrapped)
+                        etMsg.setSelection((a + wrapped.length).coerceAtMost(ed.length))
+                    }
+                }
+                styleMarkdownTogglePill()
+                if (markdownTogglePill.visibility != View.VISIBLE) {
+                    markdownTogglePill.visibility = View.VISIBLE
+                    markdownTogglePill.alpha = 1f
+                    markdownTogglePill.translationY = 0f
+                    updateMsgListBottomPadding()
+                }
+                etMsg.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                mode?.finish()
+                return true
+            }
+
+            override fun onDestroyActionMode(mode: android.view.ActionMode?) {}
         }
         val ivSendOrMic = ImageView(activity).apply {
             layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
@@ -3290,13 +3375,16 @@ internal object NovaChatUi {
                 addRailGlyphBtn("SEC_REC", "clock", ACCENT_SKY) { jumpToStickerSection("SEC_REC") }
             }
 
-            for (pk in allPacks) {
-                if (pk.items.isEmpty()) continue
+            val packRailStartIdx = packRailRow.childCount
+            val nonEmptyRailPacks = allPacks.filter { it.items.isNotEmpty() }
+            val railSlotStepPx = dp(40).toFloat()
+
+            for (pk in nonEmptyRailPacks) {
                 val coverFile = pk.items.firstOrNull()?.filePath?.let { java.io.File(it) }?.takeIf { it.exists() }
                 val box = FrameLayout(activity).apply {
+                    tag = pk.id
                     layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(4) }
                     setPadding(dp(3), dp(3), dp(3), dp(3))
-                    setOnClickListener { jumpToStickerSection("PACK_${pk.id}") }
                 }
                 val ivCov = ImageView(activity).apply {
                     layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
@@ -3309,7 +3397,131 @@ internal object NovaChatUi {
                 if (coverFile != null) loadStickerIntoImageView(activity, coverFile, ivCov, 220)
                 else ivCov.setImageDrawable(FzGlyph("sticker_add", colIconTint()))
                 box.addView(ivCov)
-                springTap(box, 0.86f)
+
+                // 144Hz Hold & Drag Left/Right Reorder (Zero conflict with tap or HorizontalScrollView!)
+                var holdArmed = false
+                var isDraggingPack = false
+                var downRawX = 0f
+                var downRawY = 0f
+                var anchorRawX = 0f
+                var origPackIdx = -1
+                var curPackIdx = -1
+                val holdTrigger = Runnable {
+                    if (!holdArmed || !box.isAttachedToWindow) return@Runnable
+                    val curChildIdx = packRailRow.indexOfChild(box)
+                    if (curChildIdx < packRailStartIdx) return@Runnable
+                    isDraggingPack = true
+                    origPackIdx = curChildIdx - packRailStartIdx
+                    curPackIdx = origPackIdx
+                    anchorRawX = downRawX
+                    packRailScroll.requestDisallowInterceptTouchEvent(true)
+                    box.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                    box.animate().cancel()
+                    box.elevation = dp(10).toFloat()
+                    box.background = GradientDrawable().apply {
+                        cornerRadius = dp(11).toFloat()
+                        setColor(Color.argb(68, 56, 189, 248))
+                        setStroke(dp(2), Color.parseColor("#38BDF8"))
+                    }
+                    box.animate().scaleX(1.22f).scaleY(1.22f).setDuration(120L).setInterpolator(OvershootInterpolator(1.6f)).start()
+                }
+                box.setOnTouchListener { v, ev ->
+                    when (ev.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> {
+                            downRawX = ev.rawX; downRawY = ev.rawY
+                            anchorRawX = ev.rawX
+                            holdArmed = true
+                            isDraggingPack = false
+                            v.animate().cancel()
+                            v.animate().scaleX(0.88f).scaleY(0.88f).setDuration(60L).start()
+                            mainHandler.removeCallbacks(holdTrigger)
+                            if (nonEmptyRailPacks.size > 1) {
+                                mainHandler.postDelayed(holdTrigger, 220L)
+                            }
+                            true
+                        }
+                        MotionEvent.ACTION_MOVE -> {
+                            if (!isDraggingPack) {
+                                if (kotlin.math.abs(ev.rawX - downRawX) > dp(8) || kotlin.math.abs(ev.rawY - downRawY) > dp(10)) {
+                                    holdArmed = false
+                                    mainHandler.removeCallbacks(holdTrigger)
+                                    v.animate().scaleX(1f).scaleY(1f).setDuration(90L).start()
+                                    return@setOnTouchListener false
+                                }
+                                return@setOnTouchListener true
+                            }
+                            val dx = ev.rawX - anchorRawX
+                            v.translationX = dx
+                            val maxPackIdx = (packRailRow.childCount - 1) - packRailStartIdx
+                            if (dx > railSlotStepPx * 0.62f && curPackIdx < maxPackIdx) {
+                                val nextChildIdx = packRailStartIdx + curPackIdx + 1
+                                val neighbor = packRailRow.getChildAt(nextChildIdx)
+                                packRailRow.removeViewAt(packRailStartIdx + curPackIdx)
+                                packRailRow.addView(v, nextChildIdx)
+                                curPackIdx++
+                                anchorRawX += railSlotStepPx
+                                v.translationX = ev.rawX - anchorRawX
+                                v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                neighbor?.let { nb ->
+                                    nb.translationX = railSlotStepPx
+                                    nb.animate().translationX(0f).setDuration(115L).setInterpolator(DecelerateInterpolator()).start()
+                                }
+                            } else if (dx < -railSlotStepPx * 0.62f && curPackIdx > 0) {
+                                val prevChildIdx = packRailStartIdx + curPackIdx - 1
+                                val neighbor = packRailRow.getChildAt(prevChildIdx)
+                                packRailRow.removeViewAt(packRailStartIdx + curPackIdx)
+                                packRailRow.addView(v, prevChildIdx)
+                                curPackIdx--
+                                anchorRawX -= railSlotStepPx
+                                v.translationX = ev.rawX - anchorRawX
+                                v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                neighbor?.let { nb ->
+                                    nb.translationX = -railSlotStepPx
+                                    nb.animate().translationX(0f).setDuration(115L).setInterpolator(DecelerateInterpolator()).start()
+                                }
+                            }
+                            // Gentle edge auto-scroll when dragging near left/right edge of the rail
+                            val loc = IntArray(2)
+                            packRailScroll.getLocationOnScreen(loc)
+                            val relX = ev.rawX - loc[0]
+                            if (relX > packRailScroll.width - dp(38)) packRailScroll.smoothScrollBy(dp(18), 0)
+                            else if (relX < dp(38)) packRailScroll.smoothScrollBy(-dp(18), 0)
+                            true
+                        }
+                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                            holdArmed = false
+                            mainHandler.removeCallbacks(holdTrigger)
+                            if (isDraggingPack) {
+                                isDraggingPack = false
+                                packRailScroll.requestDisallowInterceptTouchEvent(false)
+                                v.elevation = 0f
+                                v.animate().scaleX(1f).scaleY(1f).translationX(0f).setDuration(140L).setInterpolator(DecelerateInterpolator()).start()
+                                val movedIdx = curPackIdx
+                                if (movedIdx >= 0 && movedIdx != origPackIdx) {
+                                    reorderStickerPackToIndex(activity, pk.id, movedIdx)
+                                    Toast.makeText(activity, "Moved '${pk.name}'", Toast.LENGTH_SHORT).show()
+                                    mainHandler.postDelayed({
+                                        if (dlg.isShowing && activeTrayMode == "STICKER" && emojiTrayOpen) {
+                                            buildStickerTabOnce()
+                                        }
+                                    }, 150L)
+                                } else {
+                                    highlightRailKey("PACK_${pk.id}", scrollRail = false)
+                                }
+                            } else {
+                                v.animate().scaleX(1f).scaleY(1f).setDuration(120L).setInterpolator(OvershootInterpolator(1.5f)).start()
+                                if (ev.actionMasked == MotionEvent.ACTION_UP &&
+                                    kotlin.math.abs(ev.rawX - downRawX) <= dp(10) &&
+                                    kotlin.math.abs(ev.rawY - downRawY) <= dp(10)
+                                ) {
+                                    jumpToStickerSection("PACK_${pk.id}")
+                                }
+                            }
+                            true
+                        }
+                        else -> false
+                    }
+                }
                 railIndicators["PACK_${pk.id}"] = box
                 packRailRow.addView(box)
             }
@@ -3828,7 +4040,42 @@ internal object NovaChatUi {
                 trayContentHost.addView(emojiTabWrap)
                 trayContentHost.addView(gifTabWrap)
                 trayContentHost.addView(stickerTabWrap)
+                trayContentHost.setPadding(dp(8), dp(14), dp(8), 0)
                 emojiTrayCard.addView(trayContentHost)
+
+                // Top Swipe-Down / Tap Handle Pill to smoothly close Emoji/Sticker Tray
+                val trayHandleZone = FrameLayout(activity).apply {
+                    layoutParams = FrameLayout.LayoutParams(dp(92), dp(18), Gravity.TOP or Gravity.CENTER_HORIZONTAL)
+                    addView(View(activity).apply {
+                        layoutParams = FrameLayout.LayoutParams(dp(38), dp(4), Gravity.CENTER)
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(2).toFloat()
+                            setColor(if (isLight) Color.parseColor("#4464748B") else Color.parseColor("#5594A3B8"))
+                        }
+                    })
+                    var hdDownY = 0f
+                    setOnTouchListener { _, ev ->
+                        when (ev.actionMasked) {
+                            MotionEvent.ACTION_DOWN -> { hdDownY = ev.rawY; true }
+                            MotionEvent.ACTION_MOVE -> {
+                                val dy = (ev.rawY - hdDownY).coerceAtLeast(0f)
+                                floatingBottomWrap.translationY = dy
+                                true
+                            }
+                            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                                val dy = ev.rawY - hdDownY
+                                if (dy > dp(42) || (ev.actionMasked == MotionEvent.ACTION_UP && kotlin.math.abs(dy) < dp(8))) {
+                                    setEmojiTrayVisible(false, instant = false)
+                                } else {
+                                    floatingBottomWrap.animate().translationY(0f).setDuration(140L).setInterpolator(DecelerateInterpolator()).start()
+                                }
+                                true
+                            }
+                            else -> false
+                        }
+                    }
+                }
+                emojiTrayCard.addView(trayHandleZone)
 
                 val bottomDock = FrameLayout(activity).apply {
                     layoutParams = FrameLayout.LayoutParams(
@@ -4008,12 +4255,18 @@ internal object NovaChatUi {
         populateEmojiTrayCb = { populateEmojiTray() }
 
         var ignoreImeCloseTrayUntilMs = 0L
+        var trayAnimatingClose = false
+        val trayUpCurve = PathInterpolator(0.16f, 1.0f, 0.28f, 1.0f)
+        val trayDownCurve = PathInterpolator(0.40f, 0.0f, 0.22f, 1.0f)
 
-        fun setEmojiTrayVisible(show: Boolean) {
-            if (emojiTrayOpen == show) return
+        fun setEmojiTrayVisible(show: Boolean, instant: Boolean = false) {
+            if (emojiTrayOpen == show && !trayAnimatingClose) return
             emojiTrayOpen = show
+            floatingBottomWrap.animate().cancel()
+            emojiTrayCard.animate().cancel()
             if (show) {
-                ignoreImeCloseTrayUntilMs = System.currentTimeMillis() + 460L
+                trayAnimatingClose = false
+                ignoreImeCloseTrayUntilMs = System.currentTimeMillis() + 480L
                 hideEmojiStickerSuggestions()
                 val targetH = resolveTrayHeight()
                 (emojiTrayCard.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
@@ -4023,67 +4276,101 @@ internal object NovaChatUi {
                     }
                 }
                 populateEmojiTray()
-                emojiTrayCard.animate().cancel()
                 emojiTrayCard.visibility = View.VISIBLE
                 emojiTrayCard.alpha = 1f
+                emojiTrayCard.translationY = 0f
                 val wasKeyboardUp = lastEffBottom > dp(120)
-                if (wasKeyboardUp) {
-                    emojiTrayCard.translationY = dp(10).toFloat()
-                    emojiTrayCard.animate()
-                        .translationY(0f)
-                        .setDuration(130L)
-                        .setInterpolator(PathInterpolator(0.18f, 0.96f, 0.22f, 1f))
-                        .start()
-                } else {
-                    emojiTrayCard.translationY = dp(64).toFloat()
-                    emojiTrayCard.alpha = 0.72f
-                    emojiTrayCard.animate()
-                        .translationY(0f)
-                        .alpha(1f)
-                        .setDuration(185L)
-                        .setInterpolator(PathInterpolator(0.18f, 0.96f, 0.22f, 1f))
-                        .start()
-                }
                 syncBottomDockInsets()
                 syncEmojiToggleIcon()
                 updateMsgListBottomPadding()
                 scrollChatToBottom(false)
+
+                if (wasKeyboardUp || instant) {
+                    floatingBottomWrap.translationY = 0f
+                    emojiTrayCard.alpha = 0.72f
+                    emojiTrayCard.translationY = dp(18).toFloat()
+                    emojiTrayCard.animate()
+                        .alpha(1f)
+                        .translationY(0f)
+                        .setDuration(155L)
+                        .setInterpolator(trayUpCurve)
+                        .start()
+                } else {
+                    // Pure 144Hz GPU Slide-Up of Composer + Tray together from exact bottom edge (ZERO jump!)
+                    floatingBottomWrap.translationY = (targetH - lastNavBottom).coerceAtLeast(dp(160)).toFloat()
+                    floatingBottomWrap.animate()
+                        .translationY(0f)
+                        .setDuration(240L)
+                        .setInterpolator(trayUpCurve)
+                        .withEndAction {
+                            if (dlg.isShowing && emojiTrayOpen) {
+                                floatingBottomWrap.translationY = 0f
+                                refreshChatChromeBlur(true)
+                            }
+                        }
+                        .start()
+                }
                 try {
                     val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
                     imm?.hideSoftInputFromWindow(etMsg.windowToken, 0)
                 } catch (_: Throwable) {}
-                emojiTrayCard.postDelayed({ refreshChatChromeBlur(true) }, 160L)
+                emojiTrayCard.postDelayed({ refreshChatChromeBlur(true) }, 210L)
             } else {
-                emojiTrayCard.animate().cancel()
-                emojiTrayCard.visibility = View.GONE
-                emojiTrayCard.translationY = 0f
-                emojiTrayCard.alpha = 1f
-                syncBottomDockInsets()
                 syncEmojiToggleIcon()
-                updateMsgListBottomPadding()
-                scrollChatToBottom(false)
-                rootFrame.postDelayed({ refreshChatChromeBlur(true) }, 60L)
+                if (instant || emojiTrayCard.visibility != View.VISIBLE) {
+                    trayAnimatingClose = false
+                    emojiTrayCard.visibility = View.GONE
+                    emojiTrayCard.translationY = 0f
+                    emojiTrayCard.alpha = 1f
+                    floatingBottomWrap.translationY = 0f
+                    syncBottomDockInsets()
+                    updateMsgListBottomPadding()
+                    scrollChatToBottom(false)
+                    rootFrame.postDelayed({ refreshChatChromeBlur(true) }, 60L)
+                } else {
+                    // Pure 144Hz GPU Slide-Down when closing the tray (Back / Dismiss!)
+                    trayAnimatingClose = true
+                    val slideH = ((emojiTrayCard.height.takeIf { it > dp(100) } ?: resolveTrayHeight()) - lastNavBottom)
+                        .coerceAtLeast(dp(160)).toFloat()
+                    floatingBottomWrap.animate()
+                        .translationY(slideH)
+                        .setDuration(205L)
+                        .setInterpolator(trayDownCurve)
+                        .withEndAction {
+                            if (trayAnimatingClose && !emojiTrayOpen) {
+                                trayAnimatingClose = false
+                                emojiTrayCard.visibility = View.GONE
+                                emojiTrayCard.translationY = 0f
+                                emojiTrayCard.alpha = 1f
+                                floatingBottomWrap.translationY = 0f
+                                syncBottomDockInsets()
+                                updateMsgListBottomPadding()
+                                rootFrame.postDelayed({ refreshChatChromeBlur(true) }, 50L)
+                            }
+                        }
+                        .start()
+                }
             }
         }
 
         btnEmojiToggle.setOnClickListener {
             if (emojiTrayOpen) {
-                setEmojiTrayVisible(false)
+                setEmojiTrayVisible(false, instant = true)
                 etMsg.requestFocus()
                 try {
                     val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
                     imm?.showSoftInput(etMsg, InputMethodManager.SHOW_IMPLICIT)
                 } catch (_: Throwable) {}
             } else {
-                setEmojiTrayVisible(true)
+                setEmojiTrayVisible(true, instant = false)
             }
         }
         etMsg.setOnClickListener {
-            if (emojiTrayOpen) setEmojiTrayVisible(false)
+            if (emojiTrayOpen) setEmojiTrayVisible(false, instant = true)
             scrollChatToBottom(false)
         }
         etMsg.setOnFocusChangeListener { _, hasFocus ->
-            if (hasFocus && emojiTrayOpen) setEmojiTrayVisible(false)
+            if (hasFocus && emojiTrayOpen) setEmojiTrayVisible(false, instant = true)
             if (hasFocus) scrollChatToBottom(false)
         }
 
@@ -4318,6 +4605,7 @@ internal object NovaChatUi {
 
         lateinit var openChatFontPickerSheet: () -> Unit
         lateinit var openChatWallpaperPickerSheet: () -> Unit
+        lateinit var openChatBubbleStylePickerSheet: () -> Unit
         lateinit var openPinnedMessagesViewerDialog: () -> Unit
         lateinit var enterChatSearchMode: () -> Unit
         lateinit var exitChatSearchMode: () -> Unit
@@ -4441,6 +4729,8 @@ internal object NovaChatUi {
             addMenuRow("search", "Search", fgCol, fgCol) { enterChatSearchMode() }
             // 2. Change Wallpaper
             addMenuRow("wallpaper", "Change Wallpaper", fgCol, fgCol) { openChatWallpaperPickerSheet() }
+            // 2b. Chat Bubble Style (4 Cute + 2 Alag + Classic)
+            addMenuRow("chat", "Chat Bubbles", Color.parseColor("#F472B6"), fgCol) { openChatBubbleStylePickerSheet() }
             // 3. Invite to Live Room
             addMenuRow("room_invite", "Invite to Live Room", if (isLight) Color.parseColor("#059669") else GREEN, fgCol) {
                 inviteFriendToRoom(activity, friend) { _, msg -> Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show() }
@@ -7390,8 +7680,346 @@ internal object NovaChatUi {
             }
         }
 
+        fun openTelegramWallpaperEventPreview(evCfg: ChatWallpaperConfig, changedByName: String, changedByMe: Boolean) {
+            var previewCfg = evCfg
+            val pDlg = Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+            val root = FrameLayout(activity).apply {
+                layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                setBackgroundColor(Color.BLACK)
+            }
+            val liveWp = ChatWallpaperView(activity, isLight).apply {
+                wallpaperConfig = previewCfg
+                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+            }
+            root.addView(liveWp)
+
+            // Top frosted header
+            val topBar = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    intArrayOf(Color.parseColor("#B8050810"), Color.TRANSPARENT)
+                )
+                setPadding(dp(14), dp(40), dp(14), dp(16))
+                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP)
+            }
+            val btnBackPrev = FrameLayout(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginEnd = dp(12) }
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#55000000")) }
+                addView(ImageView(activity).apply {
+                    layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
+                    setImageDrawable(FzGlyph("back", Color.WHITE))
+                })
+                setOnClickListener { pDlg.dismiss() }
+            }
+            springTap(btnBackPrev, 0.90f)
+            val headCol = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            headCol.addView(TextView(activity).apply {
+                text = "Chat Background"
+                setTextColor(Color.WHITE); textSize = 17f; setTypeface(null, Typeface.BOLD)
+            })
+            headCol.addView(TextView(activity).apply {
+                text = if (changedByMe) "Set by You" else "Set by ${changedByName.ifBlank { friend.name }}"
+                setTextColor(Color.parseColor("#CBD5E1")); textSize = 11.4f
+            })
+            topBar.addView(btnBackPrev); topBar.addView(headCol)
+            root.addView(topBar)
+
+            // Sample floating chat bubbles so user previews readability live!
+            val sampleWrap = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(18), dp(104), dp(18), dp(220))
+                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+            }
+            sampleWrap.addView(TextView(activity).apply {
+                text = "Look how clean this chat background looks ✨"
+                setTextColor(if (isLight) Color.parseColor("#0F172A") else Color.WHITE)
+                textSize = 13.6f
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(18).toFloat()
+                    setColor(if (isLight) Color.WHITE else Color.parseColor("#E6161F33"))
+                }
+                setPadding(dp(14), dp(10), dp(14), dp(10))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) }
+            })
+            sampleWrap.addView(TextView(activity).apply {
+                text = "Blurred, Motion & Dimming all update live!"
+                setTextColor(Color.WHITE); textSize = 13.6f
+                background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(ACCENT_SKY, ACCENT_BLUE)).apply {
+                    cornerRadius = dp(18).toFloat()
+                }
+                setPadding(dp(14), dp(10), dp(14), dp(10))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    gravity = Gravity.END
+                }
+            })
+            root.addView(sampleWrap)
+
+            // Bottom Telegram-style controls dock (Blurred, Motion, Dimming, Apply for Me / Apply for Both)
+            val botDock = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    intArrayOf(Color.parseColor("#E8101626"), Color.parseColor("#F6090D18"))
+                ).apply {
+                    val r = dp(26).toFloat()
+                    cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+                    setStroke(dp(1), Color.parseColor("#28FFFFFF"))
+                }
+                setPadding(dp(16), dp(14), dp(16), dp(22))
+                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM)
+            }
+
+            // Toggle pills: Blurred & Motion
+            val togRow = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) }
+            }
+            val btnBlur = TextView(activity).apply {
+                gravity = Gravity.CENTER; textSize = 12.6f; setTypeface(null, Typeface.BOLD)
+                setPadding(dp(12), dp(9), dp(12), dp(9))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+            }
+            val btnMotion = TextView(activity).apply {
+                gravity = Gravity.CENTER; textSize = 12.6f; setTypeface(null, Typeface.BOLD)
+                setPadding(dp(12), dp(9), dp(12), dp(9))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            fun syncTogglePills() {
+                btnBlur.text = if (previewCfg.blurred) "✓ Blurred" else "Blurred"
+                btnBlur.setTextColor(if (previewCfg.blurred) Color.WHITE else Color.parseColor("#CBD5E1"))
+                btnBlur.background = GradientDrawable().apply {
+                    cornerRadius = dp(14).toFloat()
+                    setColor(if (previewCfg.blurred) ACCENT_BLUE else Color.parseColor("#22FFFFFF"))
+                    setStroke(dp(1), if (previewCfg.blurred) ACCENT_SKY else Color.parseColor("#2AFFFFFF"))
+                }
+                btnMotion.text = if (previewCfg.motion) "✓ Motion" else "Motion"
+                btnMotion.setTextColor(if (previewCfg.motion) Color.WHITE else Color.parseColor("#CBD5E1"))
+                btnMotion.background = GradientDrawable().apply {
+                    cornerRadius = dp(14).toFloat()
+                    setColor(if (previewCfg.motion) Color.parseColor("#8B5CF6") else Color.parseColor("#22FFFFFF"))
+                    setStroke(dp(1), if (previewCfg.motion) Color.parseColor("#C4B5FD") else Color.parseColor("#2AFFFFFF"))
+                }
+            }
+            btnBlur.setOnClickListener {
+                previewCfg = previewCfg.copy(blurred = !previewCfg.blurred)
+                liveWp.wallpaperConfig = previewCfg
+                syncTogglePills()
+            }
+            btnMotion.setOnClickListener {
+                previewCfg = previewCfg.copy(motion = !previewCfg.motion)
+                liveWp.wallpaperConfig = previewCfg
+                syncTogglePills()
+            }
+            syncTogglePills()
+            springTap(btnBlur, 0.94f); springTap(btnMotion, 0.94f)
+            togRow.addView(btnBlur); togRow.addView(btnMotion)
+            botDock.addView(togRow)
+
+            // Dimming slider
+            val dimRow = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            }
+            dimRow.addView(TextView(activity).apply {
+                text = "Dimming"; setTextColor(Color.WHITE); textSize = 12.2f; setTypeface(null, Typeface.BOLD)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            val tvPrevDim = TextView(activity).apply {
+                text = "${previewCfg.dimPercent}%"; setTextColor(ACCENT_SKY); textSize = 12f; setTypeface(null, Typeface.BOLD)
+            }
+            dimRow.addView(tvPrevDim)
+            botDock.addView(dimRow)
+            botDock.addView(android.widget.SeekBar(activity).apply {
+                max = 82; progress = previewCfg.dimPercent.coerceIn(0, 82)
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) }
+                setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(sb: android.widget.SeekBar?, p: Int, fromUser: Boolean) {
+                        tvPrevDim.text = "$p%"
+                        previewCfg = previewCfg.copy(dimPercent = p)
+                        liveWp.wallpaperConfig = previewCfg
+                    }
+                    override fun onStartTrackingTouch(sb: android.widget.SeekBar?) {}
+                    override fun onStopTrackingTouch(sb: android.widget.SeekBar?) {}
+                })
+            })
+
+            // Apply buttons: Apply for Me & Apply for Both
+            val ctaRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+            val btnApplyMe = TextView(activity).apply {
+                text = "Apply for Me"; gravity = Gravity.CENTER; setTextColor(Color.WHITE); textSize = 13.4f; setTypeface(null, Typeface.BOLD)
+                background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(ACCENT_SKY, ACCENT_BLUE)).apply {
+                    cornerRadius = dp(15).toFloat()
+                }
+                setPadding(dp(12), dp(12), dp(12), dp(12))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f).apply { marginEnd = dp(8) }
+                setOnClickListener {
+                    pDlg.dismiss()
+                    applyChatWallpaperLocallyOnly(activity, friend.uid, previewCfg)
+                    Toast.makeText(activity, "Wallpaper applied for you!", Toast.LENGTH_SHORT).show()
+                }
+            }
+            val btnApplyBoth = TextView(activity).apply {
+                text = "Apply for Both"; gravity = Gravity.CENTER; setTextColor(Color.WHITE); textSize = 13f; setTypeface(null, Typeface.BOLD)
+                background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(Color.parseColor("#EC4899"), Color.parseColor("#8B5CF6"))).apply {
+                    cornerRadius = dp(15).toFloat()
+                }
+                setPadding(dp(12), dp(12), dp(12), dp(12))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                setOnClickListener {
+                    pDlg.dismiss()
+                    applyChatWallpaper(activity, friend.uid, previewCfg, forBothSides = true)
+                    Toast.makeText(activity, "Wallpaper synced for both sides!", Toast.LENGTH_SHORT).show()
+                }
+            }
+            springTap(btnApplyMe, 0.94f); springTap(btnApplyBoth, 0.94f)
+            ctaRow.addView(btnApplyMe); ctaRow.addView(btnApplyBoth)
+            botDock.addView(ctaRow)
+            root.addView(botDock)
+
+            pDlg.setContentView(root)
+            pDlg.window?.apply {
+                setBackgroundDrawable(ColorDrawable(Color.BLACK))
+                setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+            }
+            pDlg.show()
+        }
+
         fun buildSingleMessageRowView(m: DirectChatMessage, sameSenderAsPrev: Boolean, sameSenderAsNext: Boolean): LinearLayout {
             if (m.isSystemMsg || m.senderUid == "__system__") {
+                if (m.mediaType == "WALLPAPER_EVENT") {
+                    val metaObj = try { JSONObject(m.albumItemsJson.ifBlank { "{}" }) } catch (_: Throwable) { JSONObject() }
+                    val wpKind = metaObj.optString("kind", "DEFAULT").uppercase(Locale.ENGLISH)
+                    val wpPresetId = metaObj.optString("presetId", "")
+                    val wpCloudUrl = metaObj.optString("cloudUrl", "").ifBlank { m.mediaUrl }
+                    val wpDim = metaObj.optInt("dimPercent", 32).coerceIn(0, 82)
+                    val wpBlur = metaObj.optBoolean("blurred", false)
+                    val wpMotion = metaObj.optBoolean("motion", false)
+                    val wpForBoth = metaObj.optBoolean("forBothSides", false)
+                    val wpByName = metaObj.optString("changedByName", friend.name)
+                    val wpByMe = metaObj.optBoolean("changedByMe", m.text.startsWith("You ", true))
+                    val evCfg = ChatWallpaperConfig(
+                        kind = wpKind,
+                        presetId = wpPresetId,
+                        localPath = m.mediaLocalPath,
+                        cloudUrl = wpCloudUrl,
+                        dimPercent = wpDim,
+                        isSyncedBoth = wpForBoth,
+                        blurred = wpBlur,
+                        motion = wpMotion
+                    )
+
+                    val cardWrap = LinearLayout(activity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        gravity = Gravity.CENTER_HORIZONTAL
+                        setPadding(dp(12), dp(8), dp(12), dp(10))
+                        layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                    }
+                    val tgCard = LinearLayout(activity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        gravity = Gravity.CENTER_HORIZONTAL
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(22).toFloat()
+                            setColor(if (isLight) Color.parseColor("#E6FFFFFF") else Color.parseColor("#CC141B2D"))
+                            setStroke(dp(1), if (isLight) Color.parseColor("#1A0F172A") else Color.parseColor("#2EFFFFFF"))
+                        }
+                        elevation = dp(if (isLight) 3 else 1).toFloat()
+                        setPadding(dp(18), dp(14), dp(18), dp(13))
+                        layoutParams = LinearLayout.LayoutParams(dp(236), ViewGroup.LayoutParams.WRAP_CONTENT)
+                    }
+
+                    // Circular 74dp Telegram Wallpaper Thumbnail
+                    val thumbRing = FrameLayout(activity).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(74), dp(74)).apply { bottomMargin = dp(9) }
+                        background = GradientDrawable().apply {
+                            shape = GradientDrawable.OVAL
+                            setStroke(dp(2), if (wpForBoth) Color.parseColor("#88EC4899") else Color.parseColor("#6638BDF8"))
+                        }
+                        setPadding(dp(3), dp(3), dp(3), dp(3))
+                    }
+                    val thumbCircle = FrameLayout(activity).apply {
+                        layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                        outlineProvider = object : ViewOutlineProvider() {
+                            override fun getOutline(v: View, o: Outline) { o.setOval(0, 0, v.width, v.height) }
+                        }
+                        clipToOutline = true
+                    }
+                    if (wpKind == "PHOTO") {
+                        val ivThumb = ImageView(activity).apply {
+                            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                            scaleType = ImageView.ScaleType.CENTER_CROP
+                            if (wpBlur && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                setRenderEffect(android.graphics.RenderEffect.createBlurEffect(12f, 12f, Shader.TileMode.CLAMP))
+                            }
+                        }
+                        val localF = m.mediaLocalPath.takeIf { it.isNotBlank() }?.let { java.io.File(it) }?.takeIf { it.exists() }
+                        val loadSrc: Any? = localF ?: wpCloudUrl.takeIf { it.startsWith("http") }
+                        if (loadSrc != null) {
+                            try { Glide.with(activity).load(loadSrc).override(180, 180).centerCrop().into(ivThumb) } catch (_: Throwable) {}
+                        } else {
+                            ivThumb.setBackgroundColor(Color.parseColor("#1E293B"))
+                        }
+                        thumbCircle.addView(ivThumb)
+                    } else {
+                        val pr = CHAT_WALLPAPER_PRESETS.firstOrNull { it.id == wpPresetId }
+                        thumbCircle.background = if (pr != null) {
+                            GradientDrawable(GradientDrawable.Orientation.TL_BR, pr.gradColors)
+                        } else {
+                            GradientDrawable(
+                                GradientDrawable.Orientation.TL_BR,
+                                if (isLight) intArrayOf(Color.parseColor("#E0F2FE"), Color.parseColor("#DBEAFE"))
+                                else intArrayOf(Color.parseColor("#0F172A"), Color.parseColor("#1E293B"))
+                            )
+                        }
+                    }
+                    thumbRing.addView(thumbCircle)
+                    tgCard.addView(thumbRing)
+
+                    tgCard.addView(TextView(activity).apply {
+                        text = m.text
+                        setTextColor(colTextPrimary())
+                        textSize = 12.6f
+                        setTypeface(null, Typeface.BOLD)
+                        gravity = Gravity.CENTER
+                        setLineSpacing(dp(2).toFloat(), 1.1f)
+                    })
+
+                    val fxBits = ArrayList<String>().apply {
+                        if (wpBlur) add("Blurred")
+                        if (wpMotion) add("Motion")
+                        if (wpForBoth) add("Both Sides")
+                    }
+                    if (fxBits.isNotEmpty()) {
+                        tgCard.addView(TextView(activity).apply {
+                            text = fxBits.joinToString(" • ")
+                            setTextColor(colTextSub()); textSize = 10.2f; gravity = Gravity.CENTER
+                            setPadding(0, dp(3), 0, 0)
+                        })
+                    }
+
+                    val btnViewWp = TextView(activity).apply {
+                        text = "View Wallpaper"
+                        setTextColor(Color.WHITE); textSize = 12.2f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                        background = GradientDrawable(
+                            GradientDrawable.Orientation.LEFT_RIGHT,
+                            intArrayOf(ACCENT_SKY, ACCENT_BLUE)
+                        ).apply { cornerRadius = dp(16).toFloat() }
+                        setPadding(dp(18), dp(7), dp(18), dp(7))
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                            topMargin = dp(10)
+                        }
+                        setOnClickListener {
+                            openTelegramWallpaperEventPreview(evCfg, wpByName, wpByMe)
+                        }
+                    }
+                    springTap(btnViewWp, 0.93f)
+                    tgCard.addView(btnViewWp)
+                    cardWrap.addView(tgCard)
+                    return cardWrap
+                }
+
                 return LinearLayout(activity).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER
@@ -7524,7 +8152,10 @@ internal object NovaChatUi {
                                 val line = layout.getLineForVertical(ly)
                                 if (lx >= layout.getLineLeft(line) - dp(4) && lx <= layout.getLineRight(line) + dp(8)) {
                                     val off = layout.getOffsetForHorizontal(line, lx.toFloat())
-                                    val hits = sp.getSpans(off, off, android.text.style.ClickableSpan::class.java)
+                                    var hits = sp.getSpans(off, off, android.text.style.ClickableSpan::class.java)
+                                    if (hits.isEmpty() && off > 0) {
+                                        hits = sp.getSpans(off - 1, off - 1, android.text.style.ClickableSpan::class.java)
+                                    }
                                     if (hits.isNotEmpty()) return root to hits[0]
                                 }
                             }
@@ -7843,6 +8474,93 @@ internal object NovaChatUi {
                     onSongCardToggle = { trk -> handleChatSongToggle(trk) },
                     lightMode = isLight
                 )
+                if (m.roomInviteCode.isNotBlank()) {
+                    val aiRoomBox = LinearLayout(activity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        background = GradientDrawable(
+                            GradientDrawable.Orientation.TL_BR,
+                            if (isLight) intArrayOf(Color.parseColor("#ECFDF5"), Color.parseColor("#F0FDF4"))
+                            else intArrayOf(Color.parseColor("#112622"), Color.parseColor("#0F1B26"))
+                        ).apply {
+                            cornerRadius = dp(16).toFloat()
+                            setStroke(dp(1), Color.parseColor(if (isLight) "#5510B981" else "#551ED760"))
+                        }
+                        setPadding(dp(12), dp(10), dp(12), dp(10))
+                        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                            topMargin = dp(10)
+                        }
+                    }
+                    val aiRmHead = LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                            bottomMargin = dp(5)
+                        }
+                    }
+                    aiRmHead.addView(View(activity).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(8), dp(8)).apply { marginEnd = dp(6) }
+                        background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(GREEN) }
+                    })
+                    aiRmHead.addView(TextView(activity).apply {
+                        text = "NOVA AI LIVE DJ ROOM"
+                        setTextColor(GREEN); textSize = 9.6f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.08f
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    })
+                    aiRmHead.addView(TextView(activity).apply {
+                        text = m.roomInviteCode
+                        setTextColor(if (isLight) Color.parseColor("#065F46") else Color.parseColor("#A7F3D0"))
+                        textSize = 10f; setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(8).toFloat()
+                            setColor(if (isLight) Color.parseColor("#DCFCE7") else Color.parseColor("#241ED760"))
+                        }
+                        setPadding(dp(7), dp(2), dp(7), dp(2))
+                    })
+                    aiRoomBox.addView(aiRmHead)
+                    aiRoomBox.addView(TextView(activity).apply {
+                        text = m.roomInviteName.ifBlank { "NovaAI DJ Lounge" }
+                        setTextColor(colTextPrimary()); textSize = 14.6f; setTypeface(null, Typeface.BOLD)
+                        maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                    })
+                    aiRoomBox.addView(TextView(activity).apply {
+                        text = "Host: NovaAI • Auto-DJ Queue Synced"
+                        setTextColor(colTextSub()); textSize = 11.2f
+                        setPadding(0, dp(2), 0, dp(9))
+                    })
+                    val btnJoinAiRoom = LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+                        background = GradientDrawable(
+                            GradientDrawable.Orientation.LEFT_RIGHT,
+                            intArrayOf(Color.parseColor("#10B981"), Color.parseColor("#059669"))
+                        ).apply { cornerRadius = dp(13).toFloat() }
+                        setPadding(dp(12), dp(9), dp(12), dp(9))
+                        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                        addView(ImageView(activity).apply {
+                            layoutParams = LinearLayout.LayoutParams(dp(14), dp(14)).apply { marginEnd = dp(7) }
+                            setImageDrawable(FzGlyph("headphones", Color.WHITE))
+                        })
+                        addView(TextView(activity).apply {
+                            text = "Join Live Room"
+                            setTextColor(Color.WHITE); textSize = 12.6f; setTypeface(null, Typeface.BOLD)
+                        })
+                        setOnClickListener {
+                            if (multiSelectActive) { toggleMessageSelection(m.id); return@setOnClickListener }
+                            val codeToJoin = m.roomInviteCode
+                            Toast.makeText(activity, "Joining NovaAI Room $codeToJoin...", Toast.LENGTH_SHORT).show()
+                            if (onJoinRoomCode != null) {
+                                dlg.dismiss()
+                                onJoinRoomCode(codeToJoin)
+                            } else {
+                                NovaLiveHub.joinRoomByInviteInput(activity, codeToJoin) { ok, msgRes ->
+                                    Toast.makeText(activity, msgRes, Toast.LENGTH_LONG).show()
+                                    if (ok) dlg.dismiss()
+                                }
+                            }
+                        }
+                    }
+                    springTap(btnJoinAiRoom, 0.94f)
+                    aiRoomBox.addView(btnJoinAiRoom)
+                    aiBubble.addView(aiRoomBox)
+                }
                 aiBubble.addView(TextView(activity).apply {
                     text = formatChatClockTime(m.tsMs)
                     setTextColor(colTextSub())
@@ -8067,11 +8785,33 @@ internal object NovaChatUi {
                         })
                     }
                     stkWrap.addView(missingPill)
+                    val fallbackMeta = LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(10).toFloat()
+                            setColor(if (isLight) Color.parseColor("#D8FFFFFF") else Color.parseColor("#B8162033"))
+                        }
+                        setPadding(dp(7), dp(2), dp(7), dp(2))
+                    }
+                    fallbackMeta.addView(TextView(activity).apply { text = formatChatClockTime(m.tsMs); setTextColor(colTextSub()); textSize = 9.6f })
+                    if (isMine) {
+                        val (icKind, icCol) = resolveCircleStatus(m, onBlueBubble = false)
+                        val ivStat = ImageView(activity).apply {
+                            layoutParams = LinearLayout.LayoutParams(dp(12), dp(12)).apply { marginStart = dp(4) }
+                            setImageDrawable(FzGlyph(icKind, icCol))
+                        }
+                        renderedStatusIcons[m.id] = ivStat to false
+                        fallbackMeta.addView(ivStat)
+                    }
+                    stkWrap.addView(fallbackMeta)
                 } else {
+                    // Telegram-Exact Big Crisp Sticker (~204dp) with Overlaid Bottom-Right Frosted Time + Tick Pill!
+                    val stkSizePx = (activity.resources.displayMetrics.widthPixels * 0.54f).toInt().coerceIn(dp(186), dp(212))
                     val stkBox = FrameLayout(activity).apply {
-                        layoutParams = LinearLayout.LayoutParams(dp(152), dp(152)).apply { bottomMargin = dp(4) }
+                        layoutParams = LinearLayout.LayoutParams(stkSizePx, stkSizePx).apply { bottomMargin = dp(2) }
                         outlineProvider = object : ViewOutlineProvider() {
-                            override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(14).toFloat()) }
+                            override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(16).toFloat()) }
                         }
                         clipToOutline = true
                     }
@@ -8086,7 +8826,7 @@ internal object NovaChatUi {
                     if (progPct != null) {
                         val inBox = FrameLayout(activity).apply {
                             layoutParams = FrameLayout.LayoutParams(dp(38), dp(38), Gravity.TOP or Gravity.START).apply {
-                                topMargin = dp(6); marginStart = dp(6)
+                                topMargin = dp(7); marginStart = dp(7)
                             }
                             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#CC080D18")) }
                             setOnClickListener {
@@ -8103,30 +8843,42 @@ internal object NovaChatUi {
                         stkBox.addView(inBox)
                         renderedProgressRings[m.id] = Triple(inBox, ring, tvStub)
                     }
+
+                    val overlayMetaPill = LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                        layoutParams = FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            Gravity.BOTTOM or Gravity.END
+                        ).apply {
+                            marginEnd = dp(7)
+                            bottomMargin = dp(7)
+                        }
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(11).toFloat()
+                            setColor(Color.parseColor("#8C0B1220"))
+                            setStroke(dp(1), Color.parseColor("#2AFFFFFF"))
+                        }
+                        setPadding(dp(7), dp(2), dp(7), dp(2))
+                    }
+                    overlayMetaPill.addView(TextView(activity).apply {
+                        text = formatChatClockTime(m.tsMs)
+                        setTextColor(Color.WHITE)
+                        textSize = 9.8f
+                        setTypeface(null, Typeface.BOLD)
+                    })
+                    if (isMine) {
+                        val (icKind, icCol) = resolveCircleStatus(m, onBlueBubble = true)
+                        val ivStat = ImageView(activity).apply {
+                            layoutParams = LinearLayout.LayoutParams(dp(12), dp(12)).apply { marginStart = dp(4) }
+                            setImageDrawable(FzGlyph(icKind, icCol))
+                        }
+                        renderedStatusIcons[m.id] = ivStat to true
+                        overlayMetaPill.addView(ivStat)
+                    }
+                    stkBox.addView(overlayMetaPill)
                     stkWrap.addView(stkBox)
                 }
-
-                val metaPill = LinearLayout(activity).apply {
-                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                    background = GradientDrawable().apply {
-                        cornerRadius = dp(10).toFloat()
-                        setColor(if (isLight) Color.parseColor("#D8FFFFFF") else Color.parseColor("#B8162033"))
-                        setStroke(dp(1), if (isLight) Color.parseColor("#140F172A") else Color.parseColor("#1FFFFFFF"))
-                    }
-                    setPadding(dp(7), dp(2), dp(7), dp(2))
-                }
-                metaPill.addView(TextView(activity).apply { text = formatChatClockTime(m.tsMs); setTextColor(colTextSub()); textSize = 9.6f })
-                if (isMine) {
-                    val (icKind, icCol) = resolveCircleStatus(m, onBlueBubble = false)
-                    val ivStat = ImageView(activity).apply {
-                        layoutParams = LinearLayout.LayoutParams(dp(12), dp(12)).apply { marginStart = dp(4) }
-                        setImageDrawable(FzGlyph(icKind, icCol))
-                    }
-                    renderedStatusIcons[m.id] = ivStat to false
-                    metaPill.addView(ivStat)
-                }
-                stkWrap.addView(metaPill)
                 bubbleStack.addView(stkWrap)
             } else if (m.mediaType == "STICKER_PACK") {
                 val progPct = mediaTransferProgress[m.id]
@@ -9200,8 +9952,8 @@ internal object NovaChatUi {
             } else {
                 val pureEmojiTokens = if (m.replyToPreview.isBlank()) extractPureShortEmojiTokens(m.text) else emptyList()
                 val pureEmojiCount = pureEmojiTokens.size
-                // ONLY single emoji (1) animates jumbo; double/triple+ emojis render crisp & static inside normal chat bubble!
-                val isJumboEmoji = pureEmojiCount == 1
+                // Telegram-style borderless multi-emoji (1..9 pure emojis without bubble background!)
+                val isJumboEmoji = pureEmojiCount in 1..9
 
                 if (isJumboEmoji) {
                     val jumboWrap = LinearLayout(activity).apply {
@@ -9213,47 +9965,65 @@ internal object NovaChatUi {
                     }
                     wireBubbleTapAndLongPress(jumboWrap)
 
-                    val emojiRow = LinearLayout(activity).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        gravity = Gravity.CENTER_VERTICAL
-                        clipChildren = false; clipToPadding = false
-                        setPadding(dp(2), dp(2), dp(2), dp(4))
-                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                    val tgsSizeDp = when (pureEmojiCount) { 1 -> 114; 2 -> 64; 3 -> 52; else -> 44 }
+                    val txtSizeSp = when (pureEmojiCount) {
+                        1 -> 48f
+                        2 -> 38f
+                        3 -> 33f
+                        4, 5, 6 -> 27f
+                        else -> 23f
                     }
-                    val tgsSizeDp = when (pureEmojiCount) { 1 -> 114; 2 -> 66; else -> 54 }
-                    val bmpSizeDp = when (pureEmojiCount) { 1 -> 66; 2 -> 50; else -> 44 }
-                    val txtSizeSp = when (pureEmojiCount) { 1 -> 46f; 2 -> 36f; else -> 30f }
+                    val maxPerRow = when {
+                        pureEmojiCount <= 4 -> pureEmojiCount
+                        pureEmojiCount <= 6 -> 3
+                        else -> 4
+                    }
+                    val allowLottie = pureEmojiCount <= 3
+                    val iosEmojiTf = getIosEmojiTypeface(activity) ?: Typeface.DEFAULT
 
-                    pureEmojiTokens.forEachIndexed { eIdx, eTok ->
-                        val tgsFile = resolveTgsFileForEmoji(activity, eTok)
-                        val gapEnd = if (eIdx < pureEmojiTokens.lastIndex) dp(4) else 0
-                        if (tgsFile != null) {
-                            val lottieEmoji = LottieAnimationView(activity).apply {
-                                layoutParams = LinearLayout.LayoutParams(dp(tgsSizeDp), dp(tgsSizeDp)).apply { marginEnd = gapEnd }
-                            }
-                            loadTgsIntoLottieView(lottieEmoji, tgsFile, loop = false, autoPlay = true)
-                            wireBubbleTapAndLongPress(lottieEmoji) {
-                                lottieEmoji.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                                lottieEmoji.progress = 0f
-                                lottieEmoji.playAnimation()
-                                lottieEmoji.animate().scaleX(1.12f).scaleY(1.12f).setDuration(90L).withEndAction {
-                                    lottieEmoji.animate().scaleX(1f).scaleY(1f).setDuration(140L).setInterpolator(OvershootInterpolator(1.6f)).start()
-                                }.start()
-                            }
-                            emojiRow.addView(lottieEmoji)
-                        } else {
-                            emojiRow.addView(TextView(activity).apply {
-                                text = eTok
-                                typeface = getIosEmojiTypeface(activity) ?: Typeface.DEFAULT
-                                setTextColor(colTextPrimary())
-                                textSize = txtSizeSp
-                                includeFontPadding = true
-                                setPadding(dp(3), dp(2), dp(3), dp(2))
-                                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = gapEnd }
-                            })
+                    var chunkStart = 0
+                    while (chunkStart < pureEmojiCount) {
+                        val chunkEnd = (chunkStart + maxPerRow).coerceAtMost(pureEmojiCount)
+                        val emojiRow = LinearLayout(activity).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            gravity = Gravity.CENTER_VERTICAL
+                            clipChildren = false; clipToPadding = false
+                            setPadding(dp(2), dp(2), dp(2), dp(3))
+                            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                         }
+                        for (eIdx in chunkStart until chunkEnd) {
+                            val eTok = pureEmojiTokens[eIdx]
+                            val tgsFile = if (allowLottie) resolveTgsFileForEmoji(activity, eTok) else null
+                            val gapEnd = if (eIdx < chunkEnd - 1) dp(4) else 0
+                            if (tgsFile != null) {
+                                val lottieEmoji = LottieAnimationView(activity).apply {
+                                    layoutParams = LinearLayout.LayoutParams(dp(tgsSizeDp), dp(tgsSizeDp)).apply { marginEnd = gapEnd }
+                                }
+                                loadTgsIntoLottieView(lottieEmoji, tgsFile, loop = false, autoPlay = true)
+                                wireBubbleTapAndLongPress(lottieEmoji) {
+                                    lottieEmoji.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                                    lottieEmoji.progress = 0f
+                                    lottieEmoji.playAnimation()
+                                    lottieEmoji.animate().scaleX(1.12f).scaleY(1.12f).setDuration(90L).withEndAction {
+                                        lottieEmoji.animate().scaleX(1f).scaleY(1f).setDuration(140L).setInterpolator(OvershootInterpolator(1.6f)).start()
+                                    }.start()
+                                }
+                                emojiRow.addView(lottieEmoji)
+                            } else {
+                                emojiRow.addView(TextView(activity).apply {
+                                    text = eTok
+                                    typeface = iosEmojiTf
+                                    setTextColor(colTextPrimary())
+                                    textSize = txtSizeSp
+                                    includeFontPadding = true
+                                    setPadding(dp(2), dp(1), dp(2), dp(1))
+                                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = gapEnd }
+                                })
+                            }
+                        }
+                        jumboWrap.addView(emojiRow)
+                        chunkStart = chunkEnd
                     }
-                    jumboWrap.addView(emojiRow)
                     val metaPill = LinearLayout(activity).apply {
                         orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -9292,34 +10062,47 @@ internal object NovaChatUi {
                         val bl = if (sameSenderAsNext) rJoin else rTail
                         floatArrayOf(tl, tl, rBig, rBig, rBig, rBig, bl, bl)
                     }
-                    val bubbleBg = if (isMine) {
-                        GradientDrawable(
-                            GradientDrawable.Orientation.TL_BR,
-                            if (isLight) intArrayOf(Color.parseColor("#3B82F6"), Color.parseColor("#2563EB"))
-                            else intArrayOf(Color.parseColor("#3B5BDB"), Color.parseColor("#2563EB"))
-                        ).apply { cornerRadii = radii }
-                    } else {
-                        GradientDrawable().apply {
-                            cornerRadii = radii
-                            setColor(if (isLight) Color.WHITE else Color.parseColor("#151C2A"))
-                            setStroke(dp(1), if (isLight) Color.parseColor("#120F172A") else Color.parseColor("#1EFFFFFF"))
+                    val styleIdNow = activeChatBubbleCfg.styleId
+                    val bubPal = resolveBubbleStylePalette(styleIdNow, isMine, isLight)
+                    val bubbleBg: Drawable = if (styleIdNow == "DEFAULT") {
+                        if (isMine) {
+                            GradientDrawable(
+                                GradientDrawable.Orientation.TL_BR,
+                                if (isLight) intArrayOf(Color.parseColor("#3B82F6"), Color.parseColor("#2563EB"))
+                                else intArrayOf(Color.parseColor("#3B5BDB"), Color.parseColor("#2563EB"))
+                            ).apply { cornerRadii = radii }
+                        } else {
+                            GradientDrawable().apply {
+                                cornerRadii = radii
+                                setColor(if (isLight) Color.WHITE else Color.parseColor("#151C2A"))
+                                setStroke(dp(1), if (isLight) Color.parseColor("#120F172A") else Color.parseColor("#1EFFFFFF"))
+                            }
                         }
+                    } else {
+                        NovaChatBubbleDrawable(activity, styleIdNow, isMine, isLight, sameSenderAsPrev, sameSenderAsNext)
                     }
-                    val bubbleTextCol = if (isMine) Color.WHITE else colTextPrimary()
-                    val mentionCol = if (isMine) Color.parseColor("#FEF08A") else (if (isLight) ACCENT_BLUE else Color.parseColor("#93C5FD"))
+                    val bubbleTextCol = bubPal.textColor
+                    val mentionCol = bubPal.mentionColor
+                    val onDarkBubble = bubPal.onDarkBg
 
                     val bubble = LinearLayout(activity).apply {
                         orientation = LinearLayout.VERTICAL
                         background = bubbleBg
                         elevation = 0f
                         if (m.replyToPreview.isNotBlank()) minimumWidth = dp(132)
-                        setPadding(dp(12), dp(6), dp(11), dp(6))
+                        else if (styleIdNow == "BUNNY" || styleIdNow == "WASHI") minimumWidth = dp(86)
+                        setPadding(
+                            dp(12 + bubPal.extraHorizPadDp),
+                            dp(6 + bubPal.extraTopPadDp),
+                            dp(11 + bubPal.extraHorizPadDp),
+                            dp(6 + bubPal.extraBottomPadDp)
+                        )
                         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                     }
                     wireBubbleTapAndLongPress(bubble)
 
                     fun buildMetaChip(): LinearLayout {
-                        val metaCol = if (isMine) colMetaMine() else colMetaPeer()
+                        val metaCol = bubPal.metaColor
                         val mr = LinearLayout(activity).apply {
                             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                         }
@@ -9331,12 +10114,12 @@ internal object NovaChatUi {
                             text = timeStr; setTextColor(metaCol); textSize = 9.8f
                         })
                         if (isMine) {
-                            val (icKind, icCol) = resolveCircleStatus(m, onBlueBubble = true)
+                            val (icKind, icCol) = resolveCircleStatus(m, onBlueBubble = onDarkBubble)
                             val ivStat = ImageView(activity).apply {
                                 layoutParams = LinearLayout.LayoutParams(dp(13), dp(13)).apply { marginStart = dp(4) }
                                 setImageDrawable(FzGlyph(icKind, icCol))
                             }
-                            renderedStatusIcons[m.id] = ivStat to true
+                            renderedStatusIcons[m.id] = ivStat to onDarkBubble
                             mr.addView(ivStat)
                         }
                         return mr
@@ -9344,8 +10127,8 @@ internal object NovaChatUi {
 
                     bubble.clipChildren = false
                     bubble.clipToPadding = false
-                    addForwardedBadgeIfAny(bubble, onBlueBg = isMine)
-                    addQuotedReplyStripIfAny(bubble, onBlueBg = isMine)
+                    addForwardedBadgeIfAny(bubble, onBlueBg = isMine && onDarkBubble)
+                    addQuotedReplyStripIfAny(bubble, onBlueBg = isMine && onDarkBubble)
                     val useMdNow = m.useMarkdown
                     val hasRichBlocksNow = useMdNow && hasRichBlockSyntaxFast(m.text)
                     val hasUrlInBody = m.text.contains("http", ignoreCase = true) || m.text.contains("www.", ignoreCase = true)
@@ -9358,7 +10141,7 @@ internal object NovaChatUi {
                             mentionColor = mentionCol,
                             liftPx = dp(1),
                             searchHighlightQuery = activeSearchQueryText,
-                            onDarkBg = isMine || !isLight,
+                            onDarkBg = onDarkBubble,
                             enableMarkdown = useMdNow
                         )
                     } else null
@@ -9421,7 +10204,7 @@ internal object NovaChatUi {
                             textAcc.setLength(0)
                             if (t.isBlank()) return
                             val tvPart = TextView(activity).apply {
-                                text = buildRichChatTextWithCustomEmojis(activity, t, dp(25), mentionCol, liftPx = dp(1), searchHighlightQuery = activeSearchQueryText, onDarkBg = isMine || !isLight, enableMarkdown = true)
+                                text = buildRichChatTextWithCustomEmojis(activity, t, dp(25), mentionCol, liftPx = dp(1), searchHighlightQuery = activeSearchQueryText, onDarkBg = onDarkBubble, enableMarkdown = true)
                                 typeface = activeChatTypeface
                                 setTextColor(bubbleTextCol)
                                 textSize = 14.4f
@@ -9662,7 +10445,7 @@ internal object NovaChatUi {
                             mentionColor = mentionCol,
                             liftPx = dp(1),
                             searchHighlightQuery = activeSearchQueryText,
-                            onDarkBg = isMine || !isLight,
+                            onDarkBg = onDarkBubble,
                             enableMarkdown = useMdNow
                         )
                         if (m.text.isNotBlank()) {
@@ -9729,7 +10512,7 @@ internal object NovaChatUi {
         fun contentSig(m: DirectChatMessage): String {
             val uploading = mediaTransferProgress.containsKey(m.id)
             val err = mediaTransferErrors[m.id].orEmpty()
-            return "${m.text}|${m.useMarkdown}|${m.editedAtMs}|${m.songId}|${m.songTitle}|${m.isAiReply}|${m.aiBlocksJson.length}|${m.replyToId}|${m.replyIsQuote}|${m.roomInviteCode}|${m.mediaType}|${m.mediaUrl}|${m.mediaLocalPath}|${m.albumItemsJson.length}|${m.isForwarded}|${m.isViewOnce}|${m.viewOnceOpenedAtMs}|${m.voiceDurationMs}|$uploading|$err|$activeChatFontKey|$activeSearchQueryText"
+            return "${m.text}|${m.useMarkdown}|${m.editedAtMs}|${m.songId}|${m.songTitle}|${m.isAiReply}|${m.aiBlocksJson.length}|${m.replyToId}|${m.replyIsQuote}|${m.roomInviteCode}|${m.mediaType}|${m.mediaUrl}|${m.mediaLocalPath}|${m.albumItemsJson.length}|${m.isForwarded}|${m.isViewOnce}|${m.viewOnceOpenedAtMs}|${m.voiceDurationMs}|$uploading|$err|$activeChatFontKey|${activeChatBubbleCfg.styleId}|$activeSearchQueryText"
         }
 
         val smoothMsgCurve = PathInterpolator(0.20f, 0.95f, 0.25f, 1f)
@@ -10357,6 +11140,50 @@ internal object NovaChatUi {
                 addView(presetRow)
             })
 
+            // 4.5 Blurred & Motion Toggles (Live Preview)
+            val wpFxRow = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) }
+            }
+            val btnPickBlur = TextView(activity).apply {
+                gravity = Gravity.CENTER; textSize = 12f; setTypeface(null, Typeface.BOLD)
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+            }
+            val btnPickMotion = TextView(activity).apply {
+                gravity = Gravity.CENTER; textSize = 12f; setTypeface(null, Typeface.BOLD)
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            fun styleWpFxBtns() {
+                btnPickBlur.text = if (draftCfg.blurred) "✓ Blurred" else "Blurred"
+                btnPickBlur.setTextColor(if (draftCfg.blurred) Color.WHITE else colTextSub())
+                btnPickBlur.background = GradientDrawable().apply {
+                    cornerRadius = dp(12).toFloat()
+                    setColor(if (draftCfg.blurred) ACCENT_BLUE else colIconPillBg())
+                }
+                btnPickMotion.text = if (draftCfg.motion) "✓ Motion" else "Motion"
+                btnPickMotion.setTextColor(if (draftCfg.motion) Color.WHITE else colTextSub())
+                btnPickMotion.background = GradientDrawable().apply {
+                    cornerRadius = dp(12).toFloat()
+                    setColor(if (draftCfg.motion) Color.parseColor("#8B5CF6") else colIconPillBg())
+                }
+            }
+            btnPickBlur.setOnClickListener {
+                draftCfg = draftCfg.copy(blurred = !draftCfg.blurred)
+                miniWpView.wallpaperConfig = draftCfg
+                styleWpFxBtns()
+            }
+            btnPickMotion.setOnClickListener {
+                draftCfg = draftCfg.copy(motion = !draftCfg.motion)
+                miniWpView.wallpaperConfig = draftCfg
+                styleWpFxBtns()
+            }
+            styleWpFxBtns()
+            springTap(btnPickBlur, 0.94f); springTap(btnPickMotion, 0.94f)
+            wpFxRow.addView(btnPickBlur); wpFxRow.addView(btnPickMotion)
+            sheet.addView(wpFxRow)
+
             // 5. Dimness / Readability Slider (0%..82%)
             val dimHead = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
@@ -10426,6 +11253,269 @@ internal object NovaChatUi {
                 setDimAmount(0.58f)
             }
             wDlg.show()
+        }
+
+        // PRO CHAT BUBBLE STYLE PICKER SHEET (LIVE MINI-CHAT PREVIEW + ONLY FOR ME / BOTH SIDES SYNC!)
+        openChatBubbleStylePickerSheet = {
+            var chosenId = activeChatBubbleCfg.styleId
+            val bDlg = Dialog(activity)
+            bDlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
+            val sheet = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    if (isLight) intArrayOf(Color.WHITE, Color.parseColor("#F4F7FC"))
+                    else intArrayOf(Color.parseColor("#FC141B2D"), Color.parseColor("#FC090D16"))
+                ).apply {
+                    val r = dp(26).toFloat()
+                    cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+                    setStroke(dp(1), colHeaderStroke())
+                }
+                setPadding(dp(16), dp(12), dp(16), dp(22))
+            }
+            sheet.addView(View(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(42), dp(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(10) }
+                background = GradientDrawable().apply { cornerRadius = dp(2).toFloat(); setColor(Color.parseColor("#F472B6")) }
+            })
+
+            val topRow = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) }
+            }
+            val topCol = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            topCol.addView(TextView(activity).apply {
+                text = "Chat Bubble Styles"
+                setTextColor(colTextPrimary()); textSize = 17f; setTypeface(null, Typeface.BOLD)
+            })
+            val tvPrevSub = TextView(activity).apply {
+                text = "Zero-lag 144Hz static styles • Live preview below"
+                setTextColor(colTextSub()); textSize = 11.2f
+            }
+            topCol.addView(tvPrevSub)
+            val tvStyleBadge = TextView(activity).apply {
+                text = "CLASSIC"
+                setTextColor(Color.WHITE); textSize = 10f; setTypeface(null, Typeface.BOLD)
+                background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(ACCENT_BLUE) }
+                setPadding(dp(9), dp(4), dp(9), dp(4))
+            }
+            topRow.addView(topCol); topRow.addView(tvStyleBadge)
+            sheet.addView(topRow)
+
+            // LIVE INTERACTIVE MINI-CHAT PREVIEW STAGE (Uses current chat's real wallpaper + real NovaChatBubbleDrawable!)
+            val previewStage = FrameLayout(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(222)).apply { bottomMargin = dp(12) }
+                outlineProvider = object : ViewOutlineProvider() {
+                    override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(20).toFloat()) }
+                }
+                clipToOutline = true
+            }
+            val previewWp = ChatWallpaperView(activity, isLight).apply {
+                wallpaperConfig = getChatWallpaperConfig(activity, myUid, friend.uid)
+                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+            }
+            val previewChatCol = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+            }
+            val previewBorderOverlay = View(activity).apply {
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(20).toFloat()
+                    setColor(Color.TRANSPARENT)
+                    setStroke(dp(1), colHeaderStroke())
+                }
+                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+            }
+            previewStage.addView(previewWp)
+            previewStage.addView(previewChatCol)
+            previewStage.addView(previewBorderOverlay)
+            sheet.addView(previewStage)
+
+            fun buildPreviewSampleBubble(styleId: String, mine: Boolean, txt: String, timeTxt: String): LinearLayout {
+                val pal = resolveBubbleStylePalette(styleId, mine, isLight)
+                val bg: Drawable = if (styleId == "DEFAULT") {
+                    if (mine) {
+                        GradientDrawable(
+                            GradientDrawable.Orientation.TL_BR,
+                            if (isLight) intArrayOf(Color.parseColor("#3B82F6"), Color.parseColor("#2563EB"))
+                            else intArrayOf(Color.parseColor("#3B5BDB"), Color.parseColor("#2563EB"))
+                        ).apply { cornerRadius = dp(18).toFloat() }
+                    } else {
+                        GradientDrawable().apply {
+                            cornerRadius = dp(18).toFloat()
+                            setColor(if (isLight) Color.WHITE else Color.parseColor("#151C2A"))
+                            setStroke(dp(1), if (isLight) Color.parseColor("#120F172A") else Color.parseColor("#1EFFFFFF"))
+                        }
+                    }
+                } else {
+                    NovaChatBubbleDrawable(activity, styleId, mine, isLight, samePrev = false, sameNext = false)
+                }
+                val wrap = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = if (mine) Gravity.END else Gravity.START
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = dp(7)
+                    }
+                }
+                val b = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = bg
+                    setPadding(
+                        dp(11 + pal.extraHorizPadDp),
+                        dp(5 + pal.extraTopPadDp),
+                        dp(11 + pal.extraHorizPadDp),
+                        dp(5 + pal.extraBottomPadDp)
+                    )
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                }
+                b.addView(TextView(activity).apply {
+                    text = buildRichChatTextWithCustomEmojis(activity, txt, dp(19), pal.mentionColor, onDarkBg = pal.onDarkBg, enableMarkdown = true)
+                    typeface = activeChatTypeface
+                    setTextColor(pal.textColor); textSize = 13f
+                })
+                val meta = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        gravity = Gravity.END; topMargin = dp(2)
+                    }
+                }
+                meta.addView(TextView(activity).apply { text = timeTxt; setTextColor(pal.metaColor); textSize = 9f })
+                if (mine) {
+                    meta.addView(ImageView(activity).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(11), dp(11)).apply { marginStart = dp(4) }
+                        setImageDrawable(FzGlyph("circle_check_big", if (pal.onDarkBg) Color.parseColor("#A5F3FC") else Color.parseColor("#0EA5E9")))
+                    })
+                }
+                b.addView(meta)
+                wrap.addView(b)
+                return wrap
+            }
+
+            fun renderLivePreview() {
+                val def = CHAT_BUBBLE_STYLES.firstOrNull { it.id == chosenId } ?: CHAT_BUBBLE_STYLES.first()
+                tvPrevSub.text = "${def.name} • ${def.tagline}"
+                tvStyleBadge.text = def.badge
+                val badgeCol = when (def.badge) {
+                    "CUTE" -> Color.parseColor("#EC4899")
+                    "ALAG" -> Color.parseColor("#0EA5E9")
+                    else -> ACCENT_BLUE
+                }
+                tvStyleBadge.background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(badgeCol) }
+
+                previewChatCol.removeAllViews()
+                previewChatCol.addView(buildPreviewSampleBubble(chosenId, false, "Oye ye **new bubble** kaisa lag raha?", "7:44 PM"))
+                previewChatCol.addView(buildPreviewSampleBubble(chosenId, true, "Ekdam pro real vibe hai ✨", "7:45 PM"))
+                previewChatCol.addView(buildPreviewSampleBubble(chosenId, false, "Try ||spoiler|| & zero lag!", "7:45 PM"))
+            }
+
+            // Horizontal Visual Swatch Selector (Classic + 4 Cute + 2 Alag)
+            val chipsRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            val chipsScroll = HorizontalScrollView(activity).apply {
+                isHorizontalScrollBarEnabled = false
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(14) }
+                addView(chipsRow)
+            }
+            fun renderStyleChips() {
+                chipsRow.removeAllViews()
+                for (st in CHAT_BUBBLE_STYLES) {
+                    val sel = st.id == chosenId
+                    val card = LinearLayout(activity).apply {
+                        orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(16).toFloat()
+                            setColor(if (sel) Color.argb(38, 59, 130, 246) else colIconPillBg())
+                            setStroke(dp(if (sel) 2 else 1), if (sel) ACCENT_SKY else colHeaderStroke())
+                        }
+                        setPadding(dp(10), dp(9), dp(10), dp(8))
+                        layoutParams = LinearLayout.LayoutParams(dp(96), ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(8) }
+                        setOnClickListener {
+                            chosenId = st.id
+                            renderStyleChips()
+                            renderLivePreview()
+                        }
+                    }
+                    val swatch = FrameLayout(activity).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(58), dp(34)).apply { bottomMargin = dp(6) }
+                        background = if (st.id == "DEFAULT") {
+                            GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(st.swatchMineStart, st.swatchMineEnd)).apply {
+                                cornerRadius = dp(12).toFloat()
+                            }
+                        } else {
+                            NovaChatBubbleDrawable(activity, st.id, isMine = true, isLight = isLight, samePrev = false, sameNext = false)
+                        }
+                    }
+                    card.addView(swatch)
+                    card.addView(TextView(activity).apply {
+                        text = st.name; setTextColor(if (sel) ACCENT_SKY else colTextPrimary())
+                        textSize = 11.2f; setTypeface(null, Typeface.BOLD); maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                    })
+                    val bCol = when (st.badge) {
+                        "CUTE" -> Color.parseColor("#EC4899")
+                        "ALAG" -> Color.parseColor("#0EA5E9")
+                        else -> colTextSub()
+                    }
+                    card.addView(TextView(activity).apply {
+                        text = st.badge; setTextColor(bCol); textSize = 9f; setTypeface(null, Typeface.BOLD)
+                    })
+                    springTap(card, 0.92f)
+                    chipsRow.addView(card)
+                }
+            }
+            renderStyleChips()
+            renderLivePreview()
+            sheet.addView(chipsScroll)
+
+            // Dual 1-Tap Apply Buttons: Only for Me | Both Sides (Syncs Live!)
+            val actRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+            val btnOnlyMe = TextView(activity).apply {
+                text = "Only for Me"
+                gravity = Gravity.CENTER; setTextColor(colTextPrimary()); textSize = 13.4f; setTypeface(null, Typeface.BOLD)
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(16).toFloat()
+                    setColor(colIconPillBg())
+                    setStroke(dp(1), colHeaderStroke())
+                }
+                setPadding(dp(12), dp(12), dp(12), dp(12))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(9) }
+                setOnClickListener {
+                    bDlg.dismiss()
+                    applyChatBubbleStyle(activity, friend.uid, chosenId, forBothSides = false)
+                    val nm = CHAT_BUBBLE_STYLES.firstOrNull { it.id == chosenId }?.name ?: "Classic"
+                    Toast.makeText(activity, "Bubble set to $nm (only for you)", Toast.LENGTH_SHORT).show()
+                }
+            }
+            val btnBothSides = TextView(activity).apply {
+                text = "For Both Sides"
+                gravity = Gravity.CENTER; setTextColor(Color.WHITE); textSize = 13.4f; setTypeface(null, Typeface.BOLD)
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.LEFT_RIGHT,
+                    intArrayOf(Color.parseColor("#EC4899"), ACCENT_BLUE)
+                ).apply { cornerRadius = dp(16).toFloat() }
+                setPadding(dp(12), dp(12), dp(12), dp(12))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.18f)
+                setOnClickListener {
+                    bDlg.dismiss()
+                    applyChatBubbleStyle(activity, friend.uid, chosenId, forBothSides = true)
+                    val nm = CHAT_BUBBLE_STYLES.firstOrNull { it.id == chosenId }?.name ?: "Classic"
+                    Toast.makeText(activity, "Bubble set to $nm for both sides!", Toast.LENGTH_SHORT).show()
+                }
+            }
+            springTap(btnOnlyMe, 0.95f); springTap(btnBothSides, 0.95f)
+            actRow.addView(btnOnlyMe); actRow.addView(btnBothSides)
+            sheet.addView(actRow)
+
+            bDlg.setContentView(sheet)
+            bDlg.window?.apply {
+                setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+                setGravity(Gravity.BOTTOM)
+                setLayout(WindowManager.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                setDimAmount(0.58f)
+            }
+            bDlg.show()
         }
 
         // SYNCED BOTH-SIDES CHAT FONT PICKER SHEET (assets/fonts/ + Built-ins)
@@ -11779,6 +12869,18 @@ internal object NovaChatUi {
                 openChatWallpaperPickerSheet()
             }
 
+            val curBubNice = formatChatBubbleStyleLabel(activeChatBubbleCfg)
+            addSettingsRow(
+                iconKind = "chat",
+                iconTint = Color.parseColor("#F472B6"),
+                title = "Chat Bubble Style",
+                subtitle = "$curBubNice — live preview • single or both sides",
+                showDividerTop = true
+            ) {
+                pDlg.dismiss()
+                openChatBubbleStylePickerSheet()
+            }
+
             addSettingsRow(
                 iconKind = if (isLight) "moon" else "sun",
                 iconTint = ACCENT_SKY,
@@ -12422,7 +13524,16 @@ internal object NovaChatUi {
                 setEphemeralTypingSignal(activity, friend.uid, false)
             }
 
-            val aiQuery = NovaAiAssistant.extractNovaAiMentionQuery(txt)
+            val repliedToNovaAi = replyRef != null && (replyRef.isAiReply || replyRef.senderUid == "__nova_ai__")
+            val mentionQuery = NovaAiAssistant.extractNovaAiMentionQuery(txt)
+            val aiQuery = when {
+                mentionQuery != null -> mentionQuery
+                repliedToNovaAi -> {
+                    val refSnippet = replyRef?.text?.trim()?.take(180).orEmpty()
+                    if (refSnippet.isNotBlank()) "[Replying to Nova AI: \"$refSnippet\"]\n$txt" else txt
+                }
+                else -> null
+            }
             if (aiQuery != null && !aiIsThinkingInFriendChat) {
                 aiIsThinkingInFriendChat = true
                 syncTypingBanner()
@@ -12553,6 +13664,16 @@ internal object NovaChatUi {
         }
         chatWallpaperListeners.add(wallpaperSyncListener)
 
+        val bubbleStyleSyncListener: (String, ChatBubbleConfig) -> Unit = { changedKey, newCfg ->
+            if (changedKey == fKey && dlg.isShowing) {
+                activeChatBubbleCfg = newCfg
+                rowViewCache.evictAll()
+                hasCompletedInitialRender = false
+                renderChatMessages(false)
+            }
+        }
+        chatBubbleStyleListeners.add(bubbleStyleSyncListener)
+
         val iosEmojiReadyListener: () -> Unit = {
             if (dlg.isShowing && !isClosingChat) {
                 rowViewCache.evictAll()
@@ -12634,12 +13755,14 @@ internal object NovaChatUi {
 
         fun closeChatSmoothly() {
             if (isClosingChat) return
-            if (msgPopupBackdrop.visibility == View.VISIBLE) { closeMsgPopup(); return }
-            if (menuBackdrop.visibility == View.VISIBLE) { closeMenu(); return }
-            if (activeEditTarget != null) { cancelInlineEditMessage(restoreDraft = true); return }
-            if (chatSearchActive) { exitChatSearchMode(); return }
-            if (multiSelectActive) { exitMultiSelectMode(); return }
-            if (emojiTrayOpen) { setEmojiTrayVisible(false); return }
+            if (chatLockShield.visibility != View.VISIBLE) {
+                if (msgPopupBackdrop.visibility == View.VISIBLE) { closeMsgPopup(); return }
+                if (menuBackdrop.visibility == View.VISIBLE) { closeMenu(); return }
+                if (activeEditTarget != null) { cancelInlineEditMessage(restoreDraft = true); return }
+                if (chatSearchActive) { exitChatSearchMode(); return }
+                if (multiSelectActive) { exitMultiSelectMode(); return }
+                if (emojiTrayOpen) { setEmojiTrayVisible(false, instant = false); return }
+            }
             isClosingChat = true
             // Stop all live UI callbacks BEFORE sliding so ZERO redraws or keyboard relayouts stutter the exit!
             activeChatRefreshListeners.remove(chatListener)
@@ -12731,6 +13854,7 @@ internal object NovaChatUi {
             chatScreenshotListeners.remove(ssSyncListener)
             chatPinListeners.remove(pinSyncListener)
             chatWallpaperListeners.remove(wallpaperSyncListener)
+            chatBubbleStyleListeners.remove(bubbleStyleSyncListener)
             iosEmojiReadyListeners.remove(iosEmojiReadyListener)
             voicePlaybackListeners.remove(voicePlayUiListener)
             mediaProgressListeners.remove(mediaProgListener)

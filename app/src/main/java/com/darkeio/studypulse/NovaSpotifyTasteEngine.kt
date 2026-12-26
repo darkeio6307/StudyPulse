@@ -24,6 +24,8 @@ import java.lang.reflect.Proxy
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -133,9 +135,20 @@ object NovaSpotifyTasteEngine {
         val blockedAt: Long
     )
 
+    data class ListeningStatsSummary(
+        val dailyCount: Int,
+        val weeklyCount: Int,
+        val monthlyCount: Int,
+        val lifetimeCount: Long
+    )
+
+    // Hard Daily Anti-Repeat Cap: a song plays once + at most 1 repeat (MAX 2 plays/day in autoplay!)
+    const val MAX_DAILY_AUTOPLAY_PLAYS = 2
+
     private val mainHandler = Handler(Looper.getMainLooper())
     private val ioExec = Executors.newSingleThreadExecutor()
     private val playBuildSeq = java.util.concurrent.atomic.AtomicLong(0L)
+    private val resolveNextSeq = java.util.concurrent.atomic.AtomicLong(0L)
     private var pendingDiscoveryTask: Runnable? = null
     private val lyricsExec = Executors.newSingleThreadExecutor()
     private val artExec = Executors.newSingleThreadExecutor()
@@ -165,6 +178,17 @@ object NovaSpotifyTasteEngine {
     private val sessionPlayedTitleKeys = LinkedHashSet<String>()
     private val sessionPlayedRawTitles = ArrayList<String>()
     private val recentPlayedArtists = ArrayDeque<String>()
+
+    // Persistent Daily Anti-Repeat Tracker (auto-resets every midnight yyyy-MM-dd!)
+    @Volatile private var todayPlayDateKey: String = ""
+    private val todayTrackIdPlaysMem = ConcurrentHashMap<String, Int>()
+    private val todayTitleKeyPlaysMem = ConcurrentHashMap<String, Int>()
+    private val recentRepeatGapIds = ArrayDeque<String>()
+    private val recentRepeatGapTitles = ArrayDeque<String>()
+
+    // Persistent Daily / Weekly / Monthly / Lifetime Listening Counter (Cloud Synced!)
+    private val dailyListenCountsMem = ConcurrentHashMap<String, Int>()
+    @Volatile private var lifetimeSongsListened: Long = 0L
     private val variantNoiseRegex = Regex(
         """\b(remix|lofi|lo\s*fi|slowed|reverb|unplugged|acoustic|instrumental|karaoke|cover|mashup|reprise|version|female|male|sad|dance|club|dj|8d|ringtone|sped\s*up|status|lyrics|lyric|live|official|audio|video|from|mix|edit|extended|radio|flip|bootleg|trap|bass|boosted|chill)\b""",
         RegexOption.IGNORE_CASE
@@ -221,6 +245,7 @@ object NovaSpotifyTasteEngine {
     private var trackedTrack: NovaTrack? = null
     private var trackedMaxRatio: Float = 0f
     private var trackedMaxPosMs: Long = 0L
+    private var trackedListenCounted = false
     private var trackedPositiveDone = false
     private var trackedDeepDone = false
     private var trackedOwnerDone = false
@@ -376,6 +401,10 @@ object NovaSpotifyTasteEngine {
                         if (ratio > trackedMaxRatio) trackedMaxRatio = ratio
                         if (pos > trackedMaxPosMs) trackedMaxPosMs = pos
 
+                        if (!trackedListenCounted && (trackedMaxRatio >= 0.30f || trackedMaxPosMs >= 20_000L)) {
+                            trackedListenCounted = true
+                            recordSongListenedStat(ctx, cur)
+                        }
                         if (!trackedPositiveDone && trackedMaxRatio >= 0.40f && (trackedMaxPosMs >= 15_000L || dur <= 40_000L)) {
                             trackedPositiveDone = true
                             recordPositiveListen(ctx, cur, isDeep = false)
@@ -406,11 +435,12 @@ object NovaSpotifyTasteEngine {
                 trackedTrack = track
                 trackedMaxRatio = 0f
                 trackedMaxPosMs = 0L
+                trackedListenCounted = false
                 trackedPositiveDone = false
                 trackedDeepDone = false
                 trackedOwnerDone = false
                 if (track != null) {
-                    markSessionTrackPlayed(track)
+                    markSessionTrackPlayed(track, recordDailyPlay = true, ctxForPersist = ctx)
                     if (smartPool.size < 4) ensureSmartPoolWarm(ctx)
                 }
             }
@@ -683,6 +713,48 @@ object NovaSpotifyTasteEngine {
                 if (id.isNotBlank()) excludedReplayIdsMem.add(id)
             }
         } catch (_: Throwable) {}
+
+        // Hydrate Daily / Weekly / Monthly / Lifetime Listening Stats
+        dailyListenCountsMem.clear()
+        try {
+            val dlObj = JSONObject(p.getString("daily_listen_counts_json", "{}") ?: "{}")
+            val ks = dlObj.keys()
+            while (ks.hasNext()) {
+                val dk = ks.next()
+                val cnt = dlObj.optInt(dk, 0)
+                if (dk.length == 10 && cnt > 0) dailyListenCountsMem[dk] = cnt
+            }
+        } catch (_: Throwable) {}
+        val savedLife = p.getLong("lifetime_songs_listened", 0L)
+        val freqSum = frequentSongsMem.values.sumOf { it.playCount }.toLong()
+        val dailySum = dailyListenCountsMem.values.sum().toLong()
+        lifetimeSongsListened = maxOf(savedLife, cachedQualifiedListens.toLong(), freqSum, dailySum)
+
+        // Hydrate Today's Anti-Repeat Per-Song Play Counts (auto-clears cleanly on a new day!)
+        val todayKey = currentDateKey()
+        todayPlayDateKey = todayKey
+        todayTrackIdPlaysMem.clear()
+        todayTitleKeyPlaysMem.clear()
+        if (p.getString("daily_track_plays_date", "") == todayKey) {
+            try {
+                val idObj = JSONObject(p.getString("daily_track_id_plays_json", "{}") ?: "{}")
+                val iks = idObj.keys()
+                while (iks.hasNext()) {
+                    val k = iks.next()
+                    val v = idObj.optInt(k, 0)
+                    if (k.isNotBlank() && v > 0) todayTrackIdPlaysMem[k] = v
+                }
+            } catch (_: Throwable) {}
+            try {
+                val tObj = JSONObject(p.getString("daily_title_plays_json", "{}") ?: "{}")
+                val tks = tObj.keys()
+                while (tks.hasNext()) {
+                    val k = tks.next()
+                    val v = tObj.optInt(k, 0)
+                    if (k.isNotBlank() && v > 0) todayTitleKeyPlaysMem[k] = v
+                }
+            } catch (_: Throwable) {}
+        }
     }
 
     private fun loadDoubleMap(raw: String?, dst: ConcurrentHashMap<String, Double>) {
@@ -702,6 +774,11 @@ object NovaSpotifyTasteEngine {
         val fqSnap = ArrayList(frequentSongsMem.values)
         val exReplaySnap = ArrayList(excludedReplayIdsMem)
         val lcSnap = HashMap(langCountsMem)
+        val dlSnap = HashMap(dailyListenCountsMem)
+        val lifeSnap = lifetimeSongsListened
+        val dpDateSnap = todayPlayDateKey.ifBlank { currentDateKey() }
+        val dpIdSnap = HashMap(todayTrackIdPlaysMem)
+        val dpTitleSnap = HashMap(todayTitleKeyPlaysMem)
         val smSnap = synchronized(sessionMoodsMem) { sessionMoodsMem.joinToString(",") }
         val qSnap = cachedQualifiedListens; val plSnap = cachedPrimaryLang
         val slSnap = cachedSecondaryLang; val slListSnap = cachedSecondaryLangs.joinToString(","); val spSnap = cachedSecondaryPct
@@ -742,8 +819,17 @@ object NovaSpotifyTasteEngine {
                     })
                 }
                 val lcJson = JSONObject(); lcSnap.forEach { (k, v) -> lcJson.put(k, v) }
+                val dlJson = JSONObject()
+                dlSnap.entries.sortedByDescending { it.key }.take(95).forEach { (k, v) -> if (v > 0) dlJson.put(k, v) }
+                val dpIdJson = JSONObject(); dpIdSnap.forEach { (k, v) -> if (v > 0) dpIdJson.put(k, v) }
+                val dpTitleJson = JSONObject(); dpTitleSnap.forEach { (k, v) -> if (v > 0) dpTitleJson.put(k, v) }
 
                 prefs(ctx).edit()
+                    .putString("daily_listen_counts_json", dlJson.toString())
+                    .putLong("lifetime_songs_listened", lifeSnap)
+                    .putString("daily_track_plays_date", dpDateSnap)
+                    .putString("daily_track_id_plays_json", dpIdJson.toString())
+                    .putString("daily_title_plays_json", dpTitleJson.toString())
                     .putString("artist_scores", toJsonDouble(aSnap, 80))
                     .putString("mood_scores", toJsonDouble(mSnap, 20))
                     .putString("track_scores", toJsonDouble(tSnap, 120))
@@ -1353,6 +1439,11 @@ object NovaSpotifyTasteEngine {
         val primLang = cachedPrimaryLang
         val secLangs = cachedSecondaryLangs.joinToString(",")
         val qListens = cachedQualifiedListens
+        val dailyStatsSnap = dailyListenCountsMem.entries
+            .sortedByDescending { it.key }
+            .take(35)
+            .associate { it.key to it.value }
+        val lifeListensSnap = lifetimeSongsListened
 
         ioExec.execute {
             try {
@@ -1389,6 +1480,8 @@ object NovaSpotifyTasteEngine {
                     put("primary_lang", primLang)
                     put("secondary_langs", secLangs)
                     put("qualified_listens", qListens)
+                    put("daily_listen_counts", dailyStatsSnap)
+                    put("lifetime_songs_listened", lifeListensSnap)
                     put("updatedAt", System.currentTimeMillis())
                 }
                 val db = Class.forName("com.google.firebase.database.FirebaseDatabase").getMethod("getInstance").invoke(null)
@@ -1516,6 +1609,21 @@ object NovaSpotifyTasteEngine {
                                     changed = true
                                 }
 
+                                val rawDaily = map["daily_listen_counts"] as? Map<*, *>
+                                rawDaily?.forEach { (k, v) ->
+                                    val dk = k?.toString()?.trim().orEmpty()
+                                    val dv = (v as? Number)?.toInt() ?: return@forEach
+                                    if (dk.length == 10 && dv > (dailyListenCountsMem[dk] ?: 0)) {
+                                        dailyListenCountsMem[dk] = dv
+                                        changed = true
+                                    }
+                                }
+                                val cloudLife = (map["lifetime_songs_listened"] as? Number)?.toLong() ?: 0L
+                                if (cloudLife > lifetimeSongsListened) {
+                                    lifetimeSongsListened = cloudLife
+                                    changed = true
+                                }
+
                                 if (changed) {
                                     persistTasteAsync(app, syncCloud = false)
                                     notifyUiChanged()
@@ -1577,14 +1685,98 @@ object NovaSpotifyTasteEngine {
         return minSz >= 2 && (inter.toFloat() / minSz.toFloat()) >= 0.72f
     }
 
-    private fun markSessionTrackPlayed(track: NovaTrack) {
+    private fun currentDateKey(daysOffset: Int = 0): String {
+        val cal = Calendar.getInstance()
+        if (daysOffset != 0) cal.add(Calendar.DAY_OF_YEAR, daysOffset)
+        return SimpleDateFormat("yyyy-MM-dd", Locale.ENGLISH).format(cal.time)
+    }
+
+    private fun ensureTodayPlayBucketFresh() {
+        val today = currentDateKey()
+        if (todayPlayDateKey != today) {
+            todayPlayDateKey = today
+            todayTrackIdPlaysMem.clear()
+            todayTitleKeyPlaysMem.clear()
+        }
+    }
+
+    fun getTodayPlayCountForTrack(track: NovaTrack): Int {
+        ensureTodayPlayBucketFresh()
+        val idCnt = todayTrackIdPlaysMem[track.id] ?: 0
+        val tk = normalizeTitleKey(track.title)
+        val titleCnt = if (tk.length >= 3) (todayTitleKeyPlaysMem[tk] ?: 0) else 0
+        return maxOf(idCnt, titleCnt)
+    }
+
+    fun isInRecentRepeatGap(track: NovaTrack, gap: Int = 10): Boolean {
+        synchronized(sessionPlayedLock) {
+            val recentIds = recentRepeatGapIds.takeLast(gap)
+            if (track.id in recentIds) return true
+            val recentTitles = recentRepeatGapTitles.takeLast(gap)
+            for (raw in recentTitles) {
+                if (isSameSongVariant(raw, track.title)) return true
+            }
+            return false
+        }
+    }
+
+    /**
+     * Hard Daily Anti-Repeat Gate:
+     * - NEVER repeats any song within the last 10 tracks (kills song-after-song repeating!)
+     * - NEVER lets autoplay play the same song more than MAX_DAILY_AUTOPLAY_PLAYS (2) times in a calendar day!
+     */
+    fun canAutoplayTrackToday(track: NovaTrack, maxPlaysPerDay: Int = MAX_DAILY_AUTOPLAY_PLAYS): Boolean {
+        if (getTodayPlayCountForTrack(track) >= maxPlaysPerDay) return false
+        if (isInRecentRepeatGap(track, gap = 10)) return false
+        return true
+    }
+
+    private fun recordSongListenedStat(ctx: Context, track: NovaTrack) {
+        val today = currentDateKey()
+        dailyListenCountsMem[today] = (dailyListenCountsMem[today] ?: 0) + 1
+        lifetimeSongsListened += 1L
+        // Keep only last 95 calendar days in map
+        if (dailyListenCountsMem.size > 95) {
+            val oldest = dailyListenCountsMem.keys.sorted().take(dailyListenCountsMem.size - 90)
+            for (ok in oldest) dailyListenCountsMem.remove(ok)
+        }
+        persistTasteAsync(ctx, syncCloud = true)
+        notifyUiChanged()
+    }
+
+    fun getListeningStats(ctx: Context): ListeningStatsSummary {
+        if (!initialized) init(ctx)
+        val today = currentDateKey(0)
+        val daily = dailyListenCountsMem[today] ?: 0
+        var weekly = 0
+        for (d in 0 until 7) {
+            weekly += dailyListenCountsMem[currentDateKey(-d)] ?: 0
+        }
+        var monthly = 0
+        for (d in 0 until 30) {
+            monthly += dailyListenCountsMem[currentDateKey(-d)] ?: 0
+        }
+        val life = maxOf(lifetimeSongsListened, monthly.toLong(), daily.toLong())
+        return ListeningStatsSummary(
+            dailyCount = daily,
+            weeklyCount = weekly,
+            monthlyCount = monthly,
+            lifetimeCount = life
+        )
+    }
+
+    private fun markSessionTrackPlayed(
+        track: NovaTrack,
+        recordDailyPlay: Boolean = false,
+        ctxForPersist: Context? = null
+    ) {
+        val tk = normalizeTitleKey(track.title)
         synchronized(sessionPlayedLock) {
             sessionPlayedIds.add(track.id)
             while (sessionPlayedIds.size > 150) {
                 val first = sessionPlayedIds.firstOrNull() ?: break
                 sessionPlayedIds.remove(first)
             }
-            val tk = normalizeTitleKey(track.title)
             if (tk.length >= 3) {
                 sessionPlayedTitleKeys.add(tk)
                 while (sessionPlayedTitleKeys.size > 150) {
@@ -1595,15 +1787,32 @@ object NovaSpotifyTasteEngine {
             sessionPlayedRawTitles.add(track.title)
             while (sessionPlayedRawTitles.size > 120) sessionPlayedRawTitles.removeAt(0)
 
+            // Maintain ordered recency deque for strict 10-track repeat spacing!
+            if (recentRepeatGapIds.lastOrNull() != track.id) {
+                recentRepeatGapIds.addLast(track.id)
+                while (recentRepeatGapIds.size > 24) recentRepeatGapIds.removeFirst()
+                recentRepeatGapTitles.addLast(track.title)
+                while (recentRepeatGapTitles.size > 24) recentRepeatGapTitles.removeFirst()
+            }
+
             val artKey = normalizeArtist(track.artist)
             if (artKey.isNotBlank()) {
                 recentPlayedArtists.addLast(artKey)
                 while (recentPlayedArtists.size > 6) recentPlayedArtists.removeFirst()
             }
         }
+        if (recordDailyPlay) {
+            ensureTodayPlayBucketFresh()
+            todayTrackIdPlaysMem[track.id] = (todayTrackIdPlaysMem[track.id] ?: 0) + 1
+            if (tk.length >= 3) {
+                todayTitleKeyPlaysMem[tk] = (todayTitleKeyPlaysMem[tk] ?: 0) + 1
+            }
+            ctxForPersist?.let { persistTasteAsync(it, syncCloud = false) }
+        }
     }
 
     fun isPlayedInSession(track: NovaTrack): Boolean {
+        if (getTodayPlayCountForTrack(track) >= MAX_DAILY_AUTOPLAY_PLAYS) return true
         synchronized(sessionPlayedLock) {
             if (sessionPlayedIds.contains(track.id)) return true
             val tk = normalizeTitleKey(track.title)
@@ -1746,7 +1955,13 @@ object NovaSpotifyTasteEngine {
         synchronized(sessionPlayedLock) {
             sessionPlayedIds.clear(); sessionPlayedTitleKeys.clear()
             sessionPlayedRawTitles.clear(); recentPlayedArtists.clear()
+            recentRepeatGapIds.clear(); recentRepeatGapTitles.clear()
         }
+        dailyListenCountsMem.clear()
+        lifetimeSongsListened = 0L
+        todayTrackIdPlaysMem.clear()
+        todayTitleKeyPlaysMem.clear()
+        trackedListenCounted = false
         manualQueue.clear()
         activeContextQueue.clear()
         activeContextType = ""
@@ -2400,6 +2615,7 @@ object NovaSpotifyTasteEngine {
      */
     fun playSearchTrackWithYtRadio(ctx: Context, track: NovaTrack) {
         val app = ctx.applicationContext
+        resolveNextSeq.incrementAndGet()
         val seq = playBuildSeq.incrementAndGet()
         resolvedTrackCache[track.id] = track
         markSessionTrackPlayed(track)
@@ -2494,15 +2710,17 @@ object NovaSpotifyTasteEngine {
         val seenTitles = mutableListOf(seedTrack.title)
         manualQueue.forEach { seenIds.add(it.id); seenTitles.add(it.title) }
 
-        fun isFreshAndUnique(cand: NovaTrack): Boolean {
+        fun isFreshAndUnique(cand: NovaTrack, strictZeroToday: Boolean = false): Boolean {
             if (cand.id in seenIds) return false
             if (sessionDismissedIds.contains(cand.id) || isTrackBlocked(cand.id) || isArtistBlocked(cand.artist) || isJunkOrPoetryTrack(cand)) return false
-            if (isPlayedInSession(cand)) return false
+            val todayPlays = getTodayPlayCountForTrack(cand)
+            if (strictZeroToday && todayPlays > 0) return false
+            if (!canAutoplayTrackToday(cand, MAX_DAILY_AUTOPLAY_PLAYS)) return false
             if (seenTitles.any { isSameSongVariant(it, cand.title) }) return false
             return true
         }
 
-        // 1. Familiar Repeat Pool (60%): Frequent songs (Cloud + Cache) -> Liked -> Recent (strictly respecting Auto-Play Owner Playlist toggle!)
+        // 1. Familiar Pool (STRICT Daily Max-2 Cap — 0-plays-today favorites ranked FIRST, 2+ plays today BLOCKED!)
         val allowOwnerAuto = isOwnerPlaylistAutoPlayEnabled(ctx)
         val ownerOnlyIds = if (!allowOwnerAuto) {
             val likedIds = PrefsManager(ctx).getLikedTracks().map { it.id }.toHashSet()
@@ -2513,7 +2731,11 @@ object NovaSpotifyTasteEngine {
         val freqSorted = frequentSongsMem.values
             .filter { !isTrackBlocked(it.id) && !isArtistBlocked(it.artist) && it.id !in ownerOnlyIds }
             .sortedByDescending { e ->
-                var s = e.score * 1.4 + e.playCount * 3.8 + (Math.random() * 6.0)
+                val mock = NovaTrack(e.id, e.title, e.artist, e.streamUrl, e.artworkUrl.takeIf { it.isNotBlank() }, false)
+                val todayPlays = getTodayPlayCountForTrack(mock)
+                var s = e.score * 1.2 + e.playCount * 2.5 + (Math.random() * 9.0)
+                // Strongly prefer songs NOT yet played today over songs already played once today!
+                if (todayPlays == 0) s += 32.0 else if (todayPlays == 1) s -= 18.0 else s -= 200.0
                 if (e.mood == seedMood) s += 8.0
                 if (seedLang != "UNKNOWN" && e.language.equals(seedLang, ignoreCase = true)) s += 6.0
                 s
@@ -2549,17 +2771,17 @@ object NovaSpotifyTasteEngine {
             }
         }
 
-        // 2. Fresh Discovery Pool (40%): Brand-new songs NOT in user's repeat history!
+        // 2. Fresh Discovery Pool (PRIMARY 80%): Unplayed-today songs FIRST so songs NEVER repeat after every track!
         val newPool = ArrayList<NovaTrack>()
         for (t in smartPool.shuffled()) {
-            if (t.id in freqIds || t.id in ownerOnlyIds || !isFreshAndUnique(t)) continue
+            if (t.id in ownerOnlyIds || !isFreshAndUnique(t, strictZeroToday = true)) continue
             if (!isTrackAllowedByLanguageAndQuality(ctx, t)) continue
             newPool.add(t)
             seenIds.add(t.id); seenTitles.add(t.title)
-            if (newPool.size >= 12) break
+            if (newPool.size >= 16) break
         }
 
-        // 3. EXACT 60% Repeat + 40% New Interleave (2 Repeat -> 1 New -> 1 Repeat -> 1 New = 3/5 Repeat + 2/5 New) + Artist Variety!
+        // 3. Fresh-First Interleave (3 Fresh -> 1 Familiar -> 1 Fresh = 80% Fresh / 20% Familiar, Max 2 plays/day!)
         val mixed = ArrayList<NovaTrack>()
         var lastArtistKey = normalizeArtist(seedTrack.artist)
         val perArtistCap = HashMap<String, Int>()
@@ -2590,16 +2812,17 @@ object NovaSpotifyTasteEngine {
 
         val favMut = favPool.toMutableList()
         val newMut = newPool.toMutableList()
-        val pattern = booleanArrayOf(true, true, false, true, false) // 60% Repeat (3) + 40% New (2) interleaved!
+        // Fresh-First: 3 Fresh -> 1 Familiar -> 1 Fresh (NEVER puts repeats back-to-back after every song!)
+        val pattern = booleanArrayOf(false, false, false, true, false)
         var patIdx = 0
         while ((favMut.isNotEmpty() || newMut.isNotEmpty()) && mixed.size < 20) {
-            val wantRepeat = pattern[patIdx % pattern.size]
+            val wantFav = pattern[patIdx % pattern.size]
             patIdx++
             val targetList = when {
-                wantRepeat && favMut.isNotEmpty() -> favMut
-                !wantRepeat && newMut.isNotEmpty() -> newMut
-                favMut.isNotEmpty() -> favMut
-                else -> newMut
+                wantFav && favMut.isNotEmpty() -> favMut
+                !wantFav && newMut.isNotEmpty() -> newMut
+                newMut.isNotEmpty() -> newMut
+                else -> favMut
             }
             val (picked, _) = pickDiverseFrom(targetList, 0)
             if (picked != null) mixed.add(picked)
@@ -2651,6 +2874,7 @@ object NovaSpotifyTasteEngine {
         contextType: String = "FEED"
     ) {
         val app = ctx.applicationContext
+        resolveNextSeq.incrementAndGet()
         val seq = playBuildSeq.incrementAndGet()
         resolvedTrackCache[track.id] = track
         markSessionTrackPlayed(track)
@@ -2721,11 +2945,19 @@ object NovaSpotifyTasteEngine {
         mainHandler.postDelayed(discTask, 420L)
     }
 
-    private fun playResolvedTrackCleanly(ctx: Context, next: NovaTrack, curId: String?, retryDepth: Int = 0) {
+    private fun playResolvedTrackCleanly(
+        ctx: Context,
+        next: NovaTrack,
+        curId: String?,
+        retryDepth: Int = 0,
+        isAutoAdvance: Boolean = false
+    ) {
+        val reqSeq = resolveNextSeq.incrementAndGet()
         if (!next.isLocal && !next.streamUrl.startsWith("http")) {
-            // Silently resolve fresh streamUrl for Cloud-synced / Owner tracks (zero dead stops!)
+            // Silently resolve fresh streamUrl for Cloud-synced / Owner tracks (stale-seq guarded -> ZERO double skip!)
             val cleanQ = "${next.title.replace(Regex("""\s*\(From .*?\)""", RegexOption.IGNORE_CASE), "").trim()} ${getPrimaryDisplayArtist(next.artist)}".trim()
             NovaMusicEngine.searchOnlineJioSaavnPaged(ctx, cleanQ.ifBlank { next.title }, 1) { res ->
+                if (reqSeq != resolveNextSeq.get()) return@searchOnlineJioSaavnPaged
                 val valid = res.filter { !it.isLocal && it.streamUrl.startsWith("http") }
                 val fresh = valid.firstOrNull { it.id == next.id }
                     ?: valid.firstOrNull { isSameSongVariant(it.title, next.title) }
@@ -2736,11 +2968,12 @@ object NovaSpotifyTasteEngine {
                     frequentSongsMem[next.id]?.let { old ->
                         frequentSongsMem[next.id] = old.copy(streamUrl = fresh.streamUrl)
                     }
-                    playResolvedTrackCleanly(ctx, fresh, curId, retryDepth = 0)
-                } else if (retryDepth < 3) {
-                    playNextSmartOrQueued(ctx, retryDepth + 1)
+                    playResolvedTrackCleanly(ctx, fresh, curId, retryDepth = 0, isAutoAdvance = isAutoAdvance)
+                } else if (retryDepth < 2) {
+                    playNextSmartOrQueued(ctx, retryDepth + 1, isAutoAdvance = true)
                 } else {
-                    NovaMusicEngine.advanceInternalFallback(ctx, next)
+                    // Hard stop instead of recursive infinite fallback!
+                    notifyUiChanged()
                 }
             }
             return
@@ -2755,13 +2988,13 @@ object NovaSpotifyTasteEngine {
             .take(10).forEach { tail[it.id] = it }
         smartPool.filter { it.id != next.id && it.id != curId && !isPlayedInSession(it) && !isTrackBlocked(it.id) && !isArtistBlocked(it.artist) }
             .take(6).forEach { tail[it.id] = it }
-        NovaMusicEngine.playFromQueue(ctx, tail.values.toList(), 0)
+        NovaMusicEngine.playFromQueue(ctx, tail.values.toList(), 0, isAutoAdvance = isAutoAdvance)
         if (ytAutoplayQueue.size < 4) enrichYtAutoplayWithFreshDiscoveryAsync(ctx, next)
         if (smartPool.size < 4) ensureSmartPoolWarm(ctx)
         notifyUiChanged()
     }
 
-    fun playNextSmartOrQueued(ctx: Context, retryDepth: Int = 0) {
+    fun playNextSmartOrQueued(ctx: Context, retryDepth: Int = 0, isAutoAdvance: Boolean = false) {
         val cur = NovaMusicEngine.currentTrack
         val curId = cur?.id
         val curTitle = cur?.title.orEmpty()
@@ -2770,7 +3003,7 @@ object NovaSpotifyTasteEngine {
         while (manualQueue.isNotEmpty()) {
             val cand = manualQueue.removeAt(0)
             if (cand.id == curId || isTrackBlocked(cand.id) || isArtistBlocked(cand.artist)) continue
-            playResolvedTrackCleanly(ctx, cand, curId, retryDepth)
+            playResolvedTrackCleanly(ctx, cand, curId, retryDepth, isAutoAdvance)
             return
         }
 
@@ -2778,73 +3011,93 @@ object NovaSpotifyTasteEngine {
         while (activeContextQueue.isNotEmpty()) {
             val cand = activeContextQueue.removeAt(0)
             if (cand.id == curId || isTrackBlocked(cand.id) || isArtistBlocked(cand.artist)) continue
-            playResolvedTrackCleanly(ctx, cand, curId, retryDepth)
+            playResolvedTrackCleanly(ctx, cand, curId, retryDepth, isAutoAdvance)
             return
         }
         activeContextType = ""
 
-        // 3. 60% Repeat + 40% New Autoplay Mix (ZERO session repeats!)
-        val ytIdx = ytAutoplayQueue.indexOfFirst { cand ->
+        // 3. Fresh-First Autoplay Mix (STRICT Daily Max-2 Plays/Song + 10-track anti-repeat gap!)
+        val ytZeroTodayIdx = ytAutoplayQueue.indexOfFirst { cand ->
+            cand.id != curId &&
+                (cand.isLocal || cand.streamUrl.startsWith("http")) &&
+                !isTrackBlocked(cand.id) &&
+                !isArtistBlocked(cand.artist) &&
+                getTodayPlayCountForTrack(cand) == 0 &&
+                !isInRecentRepeatGap(cand, 10) &&
+                (curTitle.isBlank() || !isSameSongVariant(curTitle, cand.title))
+        }
+        val ytReadyIdx = if (ytZeroTodayIdx >= 0) ytZeroTodayIdx else ytAutoplayQueue.indexOfFirst { cand ->
+            cand.id != curId &&
+                (cand.isLocal || cand.streamUrl.startsWith("http")) &&
+                !isTrackBlocked(cand.id) &&
+                !isArtistBlocked(cand.artist) &&
+                canAutoplayTrackToday(cand, MAX_DAILY_AUTOPLAY_PLAYS) &&
+                (curTitle.isBlank() || !isSameSongVariant(curTitle, cand.title))
+        }
+        val ytIdx = if (ytReadyIdx >= 0) ytReadyIdx else ytAutoplayQueue.indexOfFirst { cand ->
             cand.id != curId &&
                 !isTrackBlocked(cand.id) &&
                 !isArtistBlocked(cand.artist) &&
-                !isPlayedInSession(cand) &&
+                canAutoplayTrackToday(cand, MAX_DAILY_AUTOPLAY_PLAYS) &&
                 (curTitle.isBlank() || !isSameSongVariant(curTitle, cand.title))
         }
         if (ytIdx >= 0) {
             val next = ytAutoplayQueue.removeAt(ytIdx)
-            playResolvedTrackCleanly(ctx, next, curId, retryDepth)
+            playResolvedTrackCleanly(ctx, next, curId, retryDepth, isAutoAdvance)
             return
         }
 
-        // 4. Smart Pool fallback (STRICT zero session repeats + artist variety!)
+        // 4. Smart Pool fallback (STRICT Daily Max-2 Cap + unplayed-today first + artist variety!)
         val recentArtistSet = synchronized(sessionPlayedLock) { recentPlayedArtists.takeLast(2).toSet() }
         val preferredIdx = smartPool.indexOfFirst { cand ->
             cand.id != curId &&
                 isTrackAllowedByLanguageAndQuality(ctx, cand) &&
-                !isPlayedInSession(cand) &&
+                getTodayPlayCountForTrack(cand) == 0 &&
+                !isInRecentRepeatGap(cand, 10) &&
                 normalizeArtist(cand.artist) !in recentArtistSet &&
                 (curTitle.isBlank() || !isSameSongVariant(curTitle, cand.title))
         }
         val fallbackIdx = if (preferredIdx >= 0) preferredIdx else smartPool.indexOfFirst { cand ->
             cand.id != curId &&
                 isTrackAllowedByLanguageAndQuality(ctx, cand) &&
-                !isPlayedInSession(cand) &&
+                canAutoplayTrackToday(cand, MAX_DAILY_AUTOPLAY_PLAYS) &&
                 (curTitle.isBlank() || !isSameSongVariant(curTitle, cand.title))
         }
         if (fallbackIdx >= 0) {
             val next = smartPool.removeAt(fallbackIdx)
-            playResolvedTrackCleanly(ctx, next, curId, retryDepth)
+            playResolvedTrackCleanly(ctx, next, curId, retryDepth, isAutoAdvance)
             return
         }
 
-        // 5. Rebuild fresh 60/40 Mix from frequent + new pool if exhausted
+        // 5. Rebuild fresh Mix (strictly respecting Daily Max-2 Cap) or pull BRAND-NEW songs online instead of looping!
         if (cur != null) {
             val rebuilt = buildImmediateYtMixList(ctx, cur)
             if (rebuilt.isNotEmpty()) {
                 ytAutoplayQueue.addAll(rebuilt.drop(1))
-                playResolvedTrackCleanly(ctx, rebuilt.first(), curId, retryDepth)
+                playResolvedTrackCleanly(ctx, rebuilt.first(), curId, retryDepth, isAutoAdvance)
                 return
             }
-            // If every single track in local memory was already played this session, trim oldest half of session memory so music NEVER stops!
-            synchronized(sessionPlayedLock) {
-                if (sessionPlayedIds.size > 6) {
-                    val keepIds = sessionPlayedIds.toList().takeLast(4)
-                    sessionPlayedIds.clear(); sessionPlayedIds.addAll(keepIds)
-                    val keepKeys = sessionPlayedTitleKeys.toList().takeLast(4)
-                    sessionPlayedTitleKeys.clear(); sessionPlayedTitleKeys.addAll(keepKeys)
-                    val keepRaw = sessionPlayedRawTitles.takeLast(4)
-                    sessionPlayedRawTitles.clear(); sessionPlayedRawTitles.addAll(keepRaw)
+            if (!cur.isLocal) {
+                val reqSeq = resolveNextSeq.incrementAndGet()
+                val excludeNow = (todayTrackIdPlaysMem.keys + listOfNotNull(curId)).toHashSet()
+                bumpRefreshSalt()
+                val seedIdx = ((System.currentTimeMillis() / 7_000L).toInt() and 0x1F) + 2
+                fetchSmartTasteBatch(ctx, excludeNow, seedIdx) { freshBatch ->
+                    if (reqSeq != resolveNextSeq.get()) return@fetchSmartTasteBatch
+                    val pick = freshBatch.firstOrNull { cand ->
+                        cand.id != curId &&
+                            canAutoplayTrackToday(cand, MAX_DAILY_AUTOPLAY_PLAYS) &&
+                            (curTitle.isBlank() || !isSameSongVariant(curTitle, cand.title))
+                    } ?: freshBatch.firstOrNull { it.id != curId }
+                    if (pick != null) {
+                        ytAutoplayQueue.addAll(freshBatch.filter { it.id != pick.id })
+                        playResolvedTrackCleanly(ctx, pick, curId, retryDepth, isAutoAdvance)
+                    } else {
+                        NovaMusicEngine.advanceInternalFallback(ctx, cur)
+                    }
                 }
-            }
-            val refreshed = buildImmediateYtMixList(ctx, cur)
-            if (refreshed.isNotEmpty()) {
-                ytAutoplayQueue.addAll(refreshed.drop(1))
-                playResolvedTrackCleanly(ctx, refreshed.first(), curId, retryDepth)
                 return
             }
-            ensureSmartPoolWarm(ctx)
-            // Direct internal fallback (NEVER re-calls NovaMusicEngine.playNext() which had 280ms debounce!)
             NovaMusicEngine.advanceInternalFallback(ctx, cur)
             return
         }

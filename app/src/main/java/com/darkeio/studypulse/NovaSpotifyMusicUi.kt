@@ -1137,6 +1137,9 @@ class NovaSpotifyMusicUi(
     private var lastPatchedActiveId: String? = null
     private var lastPatchedPlaying: Boolean = false
     private var tasteThrottleRunnable: Runnable? = null
+    private var npArtLoaderShowRunnable: Runnable? = null
+    private var lastSongRowTapId: String = ""
+    private var lastSongRowTapMs: Long = 0L
 
     private fun musicFeedCachePrefs() =
         activity.applicationContext.getSharedPreferences("novapulse_music_feed_cache_v1", Context.MODE_PRIVATE)
@@ -8095,7 +8098,7 @@ class NovaSpotifyMusicUi(
             subtitle = minLikesSub,
             selectedLabel = NovaMusicEngine.formatSuggestThresholdLabel(minLikesNow),
             accentValue = minLikesNow > 0L,
-            isLast = true
+            isLast = false
         ) {
             val opts = listOf(
                 "0" to "Any Likes (Default)",
@@ -8140,6 +8143,43 @@ class NovaSpotifyMusicUi(
                     renderProfileTastePage()
                     Toast.makeText(activity, "Min Likes: ${NovaMusicEngine.formatSuggestThresholdLabel(valLong)}", Toast.LENGTH_SHORT).show()
                 }
+            }
+        }
+
+        // Row 8: Crossfade (Next Song Fade-In/Out) + 30s Pre-Load
+        val cfSecNow = NovaMusicEngine.getCrossfadeSeconds(activity)
+        val cfSub = if (cfSecNow > 0) {
+            "${cfSecNow}s fade-in/out  •  Next song pre-loads 30s before end"
+        } else {
+            "Off  •  Next song still pre-loads 30s early for 0ms gapless"
+        }
+        addSettingSelectorRow(
+            title = "Crossfade (Next Song)",
+            subtitle = cfSub,
+            selectedLabel = NovaMusicEngine.formatCrossfadeLabel(cfSecNow),
+            accentValue = cfSecNow > 0,
+            isLast = true
+        ) {
+            val opts = listOf(
+                "0" to "Off — 0ms Gapless (No Fade)",
+                "2" to "2s — Crisp Fade",
+                "4" to "4s — Balanced Smooth",
+                "5" to "5s — Studio Smooth (Recommended)",
+                "6" to "6s — Deep Blend",
+                "8" to "8s — Long DJ Mix",
+                "10" to "10s — Club Seamless",
+                "12" to "12s — Max Crossfade"
+            )
+            openSmokedSelectorSheet("Crossfade (Next Song)", opts, cfSecNow.toString()) { chosen ->
+                val sec = chosen.toIntOrNull()?.coerceIn(0, 12) ?: 5
+                NovaMusicEngine.setCrossfadeSeconds(activity, sec)
+                renderProfileTastePage()
+                NovaMotionEngine.showGlassToast(
+                    activity = activity,
+                    message = if (sec > 0) "Crossfade: ${sec}s Fade • Pre-loads 30s early" else "Crossfade OFF • 0ms Gapless Active",
+                    accentColor = SP_GREEN,
+                    bottomClearanceDp = if (::miniBar.isInitialized && miniBar.visibility == View.VISIBLE) 176 else 112
+                )
             }
         }
 
@@ -8761,6 +8801,10 @@ class NovaSpotifyMusicUi(
                         bottomMargin = dp(7)
                     }
                     setOnClickListener {
+                        val nowTap = System.currentTimeMillis()
+                        if (lastSongRowTapId == track.id && (nowTap - lastSongRowTapMs) < 380L) return@setOnClickListener
+                        lastSongRowTapId = track.id
+                        lastSongRowTapMs = nowTap
                         if (fromSearch) NovaSpotifyTasteEngine.addSearchSongHistory(activity, track)
                         if (NovaMusicEngine.currentTrack?.id == track.id) {
                             NovaMusicEngine.togglePlayPause(activity)
@@ -8782,6 +8826,10 @@ class NovaSpotifyMusicUi(
                         bottomMargin = dp(6)
                     }
                     setOnClickListener {
+                        val nowTap = System.currentTimeMillis()
+                        if (lastSongRowTapId == track.id && (nowTap - lastSongRowTapMs) < 380L) return@setOnClickListener
+                        lastSongRowTapId = track.id
+                        lastSongRowTapMs = nowTap
                         if (fromSearch) NovaSpotifyTasteEngine.addSearchSongHistory(activity, track)
                         if (NovaMusicEngine.currentTrack?.id == track.id) {
                             NovaMusicEngine.togglePlayPause(activity)
@@ -10477,37 +10525,40 @@ class NovaSpotifyMusicUi(
         clipRounded(ivNpArt, 14)
         artWrap.addView(ivNpArt)
 
-        // Centered Smoked-Glass Orbital Spiral Loader right over Album Art when song buffers!
+        // Sleek Compact Bottom-Floating Smoked-Glass Buffering Pill (keeps HD Album Art vivid, 0% dark cover flash!)
         npArtLoadingSpinner = NovaSpiralLoaderView(activity, primaryColor = SP_GREEN, secondaryColor = Color.parseColor("#7DD3FC")).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(50), dp(50)).apply {
-                gravity = Gravity.CENTER_HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(dp(18), dp(18)).apply {
+                marginEnd = dp(9)
             }
         }
         val npLoaderPill = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
             background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.parseColor("#E6161B26"), Color.parseColor("#EC0C0F16"))
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#EB131824"), Color.parseColor("#F00C1018"))
             ).apply {
-                cornerRadius = dp(22).toFloat()
-                setStroke(dp(1), Color.parseColor("#441ED760"))
+                cornerRadius = dp(20).toFloat()
+                setStroke(dp(1), Color.parseColor("#551ED760"))
             }
-            setPadding(dp(22), dp(18), dp(22), dp(16))
-            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER)
+            setPadding(dp(14), dp(8), dp(16), dp(8))
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            ).apply { bottomMargin = dp(14) }
             addView(npArtLoadingSpinner)
             addView(TextView(activity).apply {
-                text = "Loading Stream..."
+                text = "Buffering..."
                 setTextColor(Color.WHITE)
                 textSize = 11.8f
                 setTypeface(null, Typeface.BOLD)
-                letterSpacing = 0.04f
-                setPadding(0, dp(10), 0, 0)
+                letterSpacing = 0.03f
             })
         }
         npArtLoadingOverlay = FrameLayout(activity).apply {
             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
-            setBackgroundColor(Color.parseColor("#8807090E"))
+            setBackgroundColor(Color.TRANSPARENT)
             visibility = View.GONE
             addView(npLoaderPill)
         }
@@ -10686,6 +10737,9 @@ class NovaSpotifyMusicUi(
                 syncNowPlayingControls()
             }
         }
+        applySmoothSpring(ivPrev, 0.86f)
+        applySmoothSpring(playCircle, 0.91f)
+        applySmoothSpring(ivNext, 0.86f)
         transRow.addView(ivNpShuffle); transRow.addView(ivPrev); transRow.addView(playCircle); transRow.addView(ivNext); transRow.addView(ivNpRepeat)
         npRootCol.addView(transRow)
 
@@ -10928,17 +10982,30 @@ class NovaSpotifyMusicUi(
         NovaMotionEngine.morphPlayPause(ivNpPlayPause, if (playing) R.drawable.ic_pause else R.drawable.ic_play)
         ivNpPlayPause.visibility = if (loading) View.GONE else View.VISIBLE
         npPlayLoadingSpinner.visibility = if (loading) View.VISIBLE else View.GONE
+        npArtLoaderShowRunnable?.let { mainHandler.removeCallbacks(it) }
+        npArtLoaderShowRunnable = null
         if (loading) {
             if (npArtLoadingOverlay.visibility != View.VISIBLE) {
-                npArtLoadingOverlay.visibility = View.VISIBLE
-                npArtLoadingOverlay.alpha = 0f
-                npArtLoadingOverlay.animate().cancel()
-                npArtLoadingOverlay.animate().alpha(1f).setDuration(140L).start()
+                // 220ms grace delay: instant / pre-loaded / crossfaded songs NEVER flash the buffering pill!
+                val showTask = Runnable {
+                    if (NovaMusicEngine.isLoading && npVisible) {
+                        npArtLoadingOverlay.visibility = View.VISIBLE
+                        npArtLoadingOverlay.alpha = 0f
+                        npArtLoadingOverlay.translationY = dp(8).toFloat()
+                        npArtLoadingOverlay.animate().cancel()
+                        npArtLoadingOverlay.animate().alpha(1f).translationY(0f).setDuration(150L).setInterpolator(DecelerateInterpolator()).start()
+                    }
+                }
+                npArtLoaderShowRunnable = showTask
+                mainHandler.postDelayed(showTask, 220L)
             }
         } else if (npArtLoadingOverlay.visibility == View.VISIBLE) {
             npArtLoadingOverlay.animate().cancel()
-            npArtLoadingOverlay.animate().alpha(0f).setDuration(150L).withEndAction {
-                if (!NovaMusicEngine.isLoading) npArtLoadingOverlay.visibility = View.GONE
+            npArtLoadingOverlay.animate().alpha(0f).translationY(dp(6).toFloat()).setDuration(120L).withEndAction {
+                if (!NovaMusicEngine.isLoading) {
+                    npArtLoadingOverlay.visibility = View.GONE
+                    npArtLoadingOverlay.translationY = 0f
+                }
             }.start()
         }
         val liked = prefs.isTrackLiked(track.id)
@@ -12421,27 +12488,19 @@ class NovaSpotifyMusicUi(
         private val secondaryColor: Int
     ) : View(ctx) {
         private var angleDeg = 0f
+        private var lastFrameMs = 0L
         private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            color = Color.argb(38, 255, 255, 255)
+            color = Color.argb(34, 255, 255, 255)
         }
-        private val outerArcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        private val arcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeCap = Paint.Cap.ROUND
-            color = primaryColor
-        }
-        private val innerArcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeCap = Paint.Cap.ROUND
-            color = secondaryColor
-        }
-        private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
             color = primaryColor
         }
         private val outerRect = RectF()
-        private val innerRect = RectF()
-
+        private var cachedShader: SweepGradient? = null
+        private val shaderMatrix = Matrix()
         private var spinAnim: ValueAnimator? = null
 
         private fun syncAnimatorState() {
@@ -12449,12 +12508,16 @@ class NovaSpotifyMusicUi(
             if (shouldRun) {
                 if (spinAnim == null) {
                     spinAnim = ValueAnimator.ofFloat(0f, 360f).apply {
-                        duration = 1050L
+                        duration = 820L
                         repeatCount = ValueAnimator.INFINITE
                         interpolator = LinearInterpolator()
                         addUpdateListener {
-                            angleDeg = it.animatedValue as Float
-                            postInvalidateOnAnimation()
+                            val now = android.os.SystemClock.uptimeMillis()
+                            if (now - lastFrameMs >= 16L) {
+                                lastFrameMs = now
+                                angleDeg = it.animatedValue as Float
+                                postInvalidateOnAnimation()
+                            }
                         }
                         start()
                     }
@@ -12464,6 +12527,24 @@ class NovaSpotifyMusicUi(
             } else {
                 spinAnim?.cancel()
                 spinAnim = null
+            }
+        }
+
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            super.onSizeChanged(w, h, oldw, oldh)
+            if (w > 4 && h > 4) {
+                val cx = w * 0.5f
+                val cy = h * 0.5f
+                cachedShader = SweepGradient(
+                    cx, cy,
+                    intArrayOf(
+                        Color.TRANSPARENT,
+                        Color.argb(120, Color.red(secondaryColor), Color.green(secondaryColor), Color.blue(secondaryColor)),
+                        primaryColor
+                    ),
+                    floatArrayOf(0.0f, 0.52f, 0.92f)
+                )
+                arcPaint.shader = cachedShader
             }
         }
 
@@ -12494,37 +12575,22 @@ class NovaSpotifyMusicUi(
             val s = minOf(w, h)
             if (s <= 4f) return
 
-            val cx = w / 2f
-            val cy = h / 2f
-            val outerStroke = (s * 0.088f).coerceIn(2.2f, 8.5f)
-            val innerStroke = (outerStroke * 0.78f).coerceAtLeast(1.8f)
+            val cx = w * 0.5f
+            val cy = h * 0.5f
+            val sw = (s * 0.105f).coerceIn(2.2f, 7.0f)
+            trackPaint.strokeWidth = sw
+            arcPaint.strokeWidth = sw
+            val r = (s * 0.5f) - sw
+            outerRect.set(cx - r, cy - r, cx + r, cy + r)
 
-            trackPaint.strokeWidth = outerStroke
-            outerArcPaint.strokeWidth = outerStroke
-            innerArcPaint.strokeWidth = innerStroke
-
-            val outerR = (s / 2f) - outerStroke
-            val innerR = outerR * 0.62f
-
-            outerRect.set(cx - outerR, cy - outerR, cx + outerR, cy + outerR)
-            innerRect.set(cx - innerR, cy - innerR, cx + innerR, cy + innerR)
-
-            // Base circular glass track
-            canvas.drawCircle(cx, cy, outerR, trackPaint)
-
-            // Outer glowing spiral arc (smoothly breathes 160°..245°)
-            val wave = kotlin.math.sin(Math.toRadians((angleDeg * 2f).toDouble())).toFloat()
-            val outerSweep = 200f + wave * 38f
-            canvas.drawArc(outerRect, angleDeg, outerSweep, false, outerArcPaint)
-
-            // Counter-rotating inner orbital spiral arc
-            val innerStart = -angleDeg * 1.6f + 60f
-            val innerSweep = 135f - wave * 25f
-            canvas.drawArc(innerRect, innerStart, innerSweep, false, innerArcPaint)
-
-            // Subtle pulsing center core dot
-            val coreR = (s * 0.068f) * (0.85f + 0.18f * wave)
-            canvas.drawCircle(cx, cy, coreR, dotPaint)
+            canvas.drawCircle(cx, cy, r, trackPaint)
+            cachedShader?.let { sg ->
+                shaderMatrix.setRotate(angleDeg, cx, cy)
+                sg.setLocalMatrix(shaderMatrix)
+            }
+            val wave = kotlin.math.sin(Math.toRadians(angleDeg.toDouble())).toFloat()
+            val sweep = 215f + wave * 38f
+            canvas.drawArc(outerRect, angleDeg + 35f, sweep, false, arcPaint)
         }
     }
 
@@ -12534,20 +12600,25 @@ class NovaSpotifyMusicUi(
         skeletonCount: Int,
         accentColor: Int
     ): LinearLayout {
-        val shimmerBars = ArrayList<View>()
+        val shimmerContainerRef = arrayOfNulls<View>(1)
         val wrap = object : LinearLayout(activity) {
             private var pulseAnim: ValueAnimator? = null
+            private var lastPulseMs = 0L
             private fun syncPulse() {
                 val run = isAttachedToWindow && isShown && windowVisibility == VISIBLE
                 if (run) {
                     if (pulseAnim == null) {
-                        pulseAnim = ValueAnimator.ofFloat(0.35f, 0.88f).apply {
-                            duration = 820L
+                        pulseAnim = ValueAnimator.ofFloat(0.42f, 0.94f).apply {
+                            duration = 760L
                             repeatMode = ValueAnimator.REVERSE
                             repeatCount = ValueAnimator.INFINITE
                             addUpdateListener { a ->
-                                val v = a.animatedValue as Float
-                                for (b in shimmerBars) b.alpha = v
+                                val now = android.os.SystemClock.uptimeMillis()
+                                if (now - lastPulseMs >= 24L) {
+                                    lastPulseMs = now
+                                    val v = a.animatedValue as Float
+                                    shimmerContainerRef[0]?.alpha = v
+                                }
                             }
                             start()
                         }
@@ -12595,7 +12666,6 @@ class NovaSpotifyMusicUi(
             layoutParams = LinearLayout.LayoutParams(dp(7), dp(7)).apply { marginEnd = dp(8) }
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(accentColor) }
         }
-        shimmerBars.add(accentDot)
         topStatusRow.addView(accentDot)
         topStatusRow.addView(TextView(activity).apply {
             text = "$titleText  •  $subtitleText"
@@ -12607,7 +12677,13 @@ class NovaSpotifyMusicUi(
         })
         wrap.addView(topStatusRow)
 
-        // Shimmer Skeleton Song Rows Preview
+        val skListWrap = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        shimmerContainerRef[0] = skListWrap
+
+        // Shimmer Skeleton Song Rows Preview (single GPU alpha pass -> 10x less RenderThread work!)
         for (i in 0 until skeletonCount) {
             val skRow = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -12640,11 +12716,11 @@ class NovaSpotifyMusicUi(
                 layoutParams = LinearLayout.LayoutParams(dp(wDp), dp(9))
                 background = GradientDrawable().apply { cornerRadius = dp(5).toFloat(); setColor(Color.parseColor("#1F2432")) }
             }
-            shimmerBars.add(thumb); shimmerBars.add(line1); shimmerBars.add(line2)
             txtCol.addView(line1); txtCol.addView(line2)
             skRow.addView(thumb); skRow.addView(txtCol)
-            wrap.addView(skRow)
+            skListWrap.addView(skRow)
         }
+        wrap.addView(skListWrap)
         return wrap
     }
 

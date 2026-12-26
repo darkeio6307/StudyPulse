@@ -98,7 +98,9 @@ data class NovaAiAssistantReply(
     val richBlocksJson: String = "[]",
     val modelUsed: String = "",
     val routeReason: String = "",
-    val errorMsg: String? = null
+    val errorMsg: String? = null,
+    val roomInviteCode: String = "",
+    val roomInviteName: String = ""
 )
 
 /**
@@ -1050,7 +1052,7 @@ object NovaAiAssistant {
         if (attachedTrack != null) return NovaIntent.LLM_FULL_BRAIN
 
         // Reject deterministic shortcut if user is asking a multi-topic / study / song-play combined question
-        val asksPlaySong = Regex("""(?i)\b(play|chalao|bajao|sunao|song|gaana|gana|lyrics|lyric)\b""").containsMatchIn(norm)
+        val asksPlaySong = Regex("""(?i)\b(play|chalao|bajao|sunao|song|gaana|gana|lyrics|lyric|room|dj)\b""").containsMatchIn(norm)
         val asksMathStudy = listOf(
             "math", "physics", "chemistry", "formula", "derive", "derivation", "numerical",
             "equation", "integral", "matrix", "vector", "theorem", "proof", "code", "kotlin", "python"
@@ -1478,7 +1480,9 @@ object NovaAiAssistant {
             append("4. SONG REVIEWS & INFO ('kaisa song hai', 'about this song', or attached song question): Give a punchy 1-line intro in \"reply\" + a rich \"kv\" block (Vibe, Vocals, Mood, Best For, Rating with pill 'gold') + a short \"card\" (style 'takeaway').\n")
             append("5. RECOMMENDATIONS: Return 3 to 5 mainstream hits in \"songs\" and set \"action\":\"RECOMMEND_SONGS\".\n")
             append("6. SHARE LINK: Set \"action\":\"SHARE_SONG\", \"target\":\"song title\", and ONE SHARE_SONG + ONE COPY_LINK button.\n")
-            append("7. STUDY / MATH / PHYSICS / CHEMISTRY / CODE: Answer accurately step-by-step with native rich blocks (\"table\", \"kv\", \"card\", \"code\", \"timeline\") and inline pills [[green:Active]] [[gold:Pro Tip]] [[blue:Formula]]. Use \$...\$ for inline math and \$\$...\$\$ for display formulas (NEVER \\( \\) or \\[ \\]).\n\n")
+            append("7. LIVE MUSIC ROOM / DJ ROOM: When user asks to create/start a live room, music room, DJ room, or listen together in a room, set \"action\":\"CREATE_AI_ROOM\", put a short catchy room name in \"target\" (e.g. 'Midnight Chill Lounge'), and include 4-5 mainstream hits in \"songs\" matching their vibe! NEVER say you cannot create rooms and NEVER invent a fake room code — the app creates the real Firebase room (Host: NovaAI) automatically!\n")
+            append("8. AI DJ ROOM NEXT SONG: When user says 'next song', 'gaana badlo', or 'change song' for the active room, set \"action\":\"AI_ROOM_NEXT\" and optional requested song/vibe in \"target\".\n")
+            append("9. STUDY / MATH / PHYSICS / CHEMISTRY / CODE: Answer accurately step-by-step with native rich blocks (\"table\", \"kv\", \"card\", \"code\", \"timeline\") and inline pills [[green:Active]] [[gold:Pro Tip]] [[blue:Formula]]. Use \$...\$ for inline math and \$\$...\$\$ for display formulas (NEVER \\( \\) or \\[ \\]).\n\n")
             append("=== AVAILABLE RICH BLOCKS IN \"blocks\":[...] ===\n")
             append("- Special App Cards: {\"type\":\"app_info\"} | {\"type\":\"developer_info\"} | {\"type\":\"policy_info\"} | {\"type\":\"subscription\"} | {\"type\":\"playlists\"}\n")
             append("- Table: {\"type\":\"table\",\"title\":\"Comparison\",\"pill\":\"green:Updated\",\"headers\":[\"Col1\",\"Col2\"],\"rows\":[[\"A\",\"B\"]]}\n")
@@ -1491,7 +1495,7 @@ object NovaAiAssistant {
             append("=== STRICT JSON OUTPUT FORMAT ===\n")
             append("Return ONLY valid JSON with these exact keys:\n")
             append("{\"reply\":\"natural text\",\"action\":\"NONE\",\"target\":\"\",\"buttons\":[],\"songs\":[],\"blocks\":[]}\n")
-            append("Valid actions: NONE, RECOMMEND_SONGS, PLAY_SONG, ADD_QUEUE, SHARE_SONG, SHOW_PLAYLISTS, OPEN_PLAYLIST, OPEN_PLANS, OPEN_FRIENDS, OPEN_STORY.\n")
+            append("Valid actions: NONE, RECOMMEND_SONGS, PLAY_SONG, ADD_QUEUE, SHARE_SONG, SHOW_PLAYLISTS, OPEN_PLAYLIST, OPEN_PLANS, OPEN_FRIENDS, OPEN_STORY, CREATE_AI_ROOM, AI_ROOM_NEXT.\n")
             append("Valid button types: VIEW_PLANS, SHARE_SONG, COPY_LINK, ADD_STORY, OPEN_PLAYLIST, OPEN_FRIENDS, EXPLAIN_MORE, SUMMARIZE.")
         }
     }
@@ -1619,21 +1623,25 @@ object NovaAiAssistant {
             }
         }
 
-        val cfg = NovaMusicEngine.getActiveAiLyricsConfig(appCtx)
-        val endpoints = NovaMusicEngine.getOrderedAiEndpointsForAssistant(cfg)
-        if (!cfg.enabled || endpoints.isEmpty()) {
-            mainHandler.post {
-                onResult(
-                    NovaAiAssistantReply(
-                        replyText = "Nova AI abhi configured nahi hai. Admin panel me API key save kar de.",
-                        errorMsg = "API not configured"
-                    )
-                )
-            }
-            return
-        }
-
         aiExec.execute {
+            var cfg = NovaMusicEngine.getActiveAiLyricsConfig(appCtx)
+            var endpoints = NovaMusicEngine.getOrderedAiEndpointsForAssistant(cfg)
+            if (!cfg.enabled || endpoints.isEmpty()) {
+                // Live 1-shot Firebase pull so friend devices NEVER falsely fail with "API key not configured"!
+                cfg = NovaMusicEngine.fetchGlobalAiConfigOnceSync(appCtx)
+                endpoints = NovaMusicEngine.getOrderedAiEndpointsForAssistant(cfg)
+            }
+            if (!cfg.enabled || endpoints.isEmpty()) {
+                mainHandler.post {
+                    onResult(
+                        NovaAiAssistantReply(
+                            replyText = "Nova AI config sync nahi ho paya — internet check karke ek baar dobara try karo.",
+                            errorMsg = "API not configured"
+                        )
+                    )
+                }
+                return@execute
+            }
             val promptMsg = cleanMsg.ifBlank { "Is song ke baare me batao aur iske jaise 4 badhiya songs suggest karo." }
             val sysPrompt = buildRichNovaAiSystemPrompt(appCtx, attachedTrack, detectedLang)
             val messagesArr = JSONArray().apply {
@@ -2025,6 +2033,69 @@ object NovaAiAssistant {
             val hasSubCard = (0 until parsedBlocks.length()).any { parsedBlocks.optJSONObject(it)?.optString("type") == "subscription" }
             val filteredButtons = if (hasSubCard) parsedButtons.filter { it.type != "VIEW_PLANS" } else parsedButtons
 
+            val lowAsk = cleanMsg.lowercase(Locale.ENGLISH)
+            val asksCreateRoom = action == "CREATE_AI_ROOM" ||
+                Regex("""(?i)\b(create|start|open|make|bana|banao|chalu|shuru|host)\b.*\b(room|dj|party|session)\b""").containsMatchIn(lowAsk) ||
+                Regex("""(?i)\b(live\s*room|music\s*room|dj\s*room)\b.*\b(create|start|bana|banao|open|make|kar|karo)\b""").containsMatchIn(lowAsk)
+            val asksRoomNext = action == "AI_ROOM_NEXT" ||
+                (NovaLiveHub.isAiDjRoomActive() && Regex("""(?i)\b(next\s*song|agla\s*gaana|change\s*song|gaana\s*badlo|skip\s*song)\b""").containsMatchIn(lowAsk))
+
+            var createdRoomCode = ""
+            var createdRoomName = ""
+
+            if (asksCreateRoom) {
+                action = "CREATE_AI_ROOM"
+                if (verifiedTracks.isEmpty()) {
+                    val vibeSeed = target.ifBlank {
+                        cleanMsg.replace(Regex("""(?i)\b(create|start|make|open|live|music|dj|room|banao|bana|do|karo|please|ek|for|us|saath|me|mein)\b"""), " ")
+                            .replace(Regex("""\s+"""), " ").trim().ifBlank { "bollywood romantic trending hits" }
+                    }
+                    val seeded = NovaMusicEngine.searchCatalogTracksListSync(appCtx, vibeSeed, 6)
+                    for (t in seeded) verifiedTracks[t.id] = t
+                }
+                val djSongs = verifiedTracks.values.toList()
+                val desiredName = target.trim().take(28).ifBlank { "NovaAI DJ Lounge" }
+                val roomLatch = CountDownLatch(1)
+                var createdRoom: NovaLiveHub.LiveRoom? = null
+                mainHandler.post {
+                    NovaLiveHub.createAiDjRoom(
+                        ctx = appCtx,
+                        customName = desiredName,
+                        initialSongs = djSongs,
+                        vibeSeed = target.ifBlank { cleanMsg }
+                    ) { r ->
+                        createdRoom = r
+                        roomLatch.countDown()
+                    }
+                }
+                try { roomLatch.await(3200L, TimeUnit.MILLISECONDS) } catch (_: Throwable) {}
+                val rFinal = createdRoom ?: NovaLiveHub.getActiveRoom()
+                if (rFinal != null) {
+                    createdRoomCode = rFinal.code
+                    createdRoomName = rFinal.name
+                    val firstTitle = djSongs.firstOrNull()?.title?.takeIf { it.isNotBlank() }
+                    replyText = buildString {
+                        append("Live DJ Room bana diya! **${rFinal.name}** (Host: **NovaAI**) ab live hai.\n")
+                        if (firstTitle != null) append("Abhi **$firstTitle** baj raha hai — gaana khatam hone par main apne aap agla hit play karta rahunga. Neeche **Join Live Room** tap karke sab saath suno!")
+                        else append("Neeche **Join Live Room** tap karke join karo — main auto-DJ queue chala raha hoon!")
+                    }
+                }
+            } else if (asksRoomNext && NovaLiveHub.isAiDjRoomActive()) {
+                action = "AI_ROOM_NEXT"
+                val explicitNext = verifiedTracks.values.firstOrNull()
+                val nextLatch = CountDownLatch(1)
+                var pickedNext: NovaTrack? = null
+                NovaLiveHub.advanceAiDjRoomTrack(appCtx, explicitNext) { trk ->
+                    pickedNext = trk
+                    nextLatch.countDown()
+                }
+                try { nextLatch.await(3000L, TimeUnit.MILLISECONDS) } catch (_: Throwable) {}
+                pickedNext?.let { nt ->
+                    if (verifiedTracks.isEmpty()) verifiedTracks[nt.id] = nt
+                    replyText = "Done! Room me ab **${nt.title}** (${nt.artist}) baja diya hai — enjoy!"
+                }
+            }
+
             val (cleanReplyText, finalBlocks) = extractAutoBlocksFromMarkdown(replyText, parsedBlocks)
 
             val finalReply = NovaAiAssistantReply(
@@ -2035,7 +2106,9 @@ object NovaAiAssistant {
                 songs = verifiedTracks.values.toList(),
                 richBlocksJson = finalBlocks.toString(),
                 modelUsed = usedModel,
-                routeReason = usedRoute
+                routeReason = usedRoute,
+                roomInviteCode = createdRoomCode,
+                roomInviteName = createdRoomName
             )
             mainHandler.post { onResult(finalReply) }
         }

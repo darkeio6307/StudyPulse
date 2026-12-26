@@ -1504,15 +1504,30 @@ internal object NovaChatEngine {
                 val wpPreset = map["presetId"]?.toString()?.trim().orEmpty()
                 val wpUrl = map["cloudUrl"]?.toString()?.trim().orEmpty()
                 val wpDim = ((map["dimPercent"] as? Number)?.toInt() ?: 32).coerceIn(0, 82)
+                val wpBlurred = (map["blurred"] as? Boolean) == true
+                val wpMotion = (map["motion"] as? Boolean) == true
+                val wpForBoth = (map["forBothSides"] as? Boolean) ?: true
                 val who = fromName.ifBlank { friendProfiles[fromUid]?.name ?: "Friend" }
-                val sysTxt = if (wpKind == "DEFAULT") "$who reset the chat wallpaper for both sides" else "$who changed the chat wallpaper for both sides"
+                val sysTxt = when {
+                    wpKind == "DEFAULT" && wpForBoth -> "$who reset the chat background for both sides"
+                    wpKind == "DEFAULT" -> "$who reset the chat background"
+                    wpForBoth -> "$who changed the chat background for both sides"
+                    else -> "$who changed the chat background"
+                }
+                val sysMsgId = "sys_wp_${now}_${(10..99).random()}"
+                val initCfg = ChatWallpaperConfig(wpKind, wpPreset, "", wpUrl, wpDim, isSyncedBoth = wpForBoth, blurred = wpBlurred, motion = wpMotion)
+                val metaJson = buildWallpaperEventMetaJson(initCfg, wpForBoth, who, changedByMe = false)
                 curList.add(
                     DirectChatMessage(
-                        id = "sys_wp_${now}_${(10..99).random()}",
+                        id = sysMsgId,
                         senderUid = "__system__",
                         text = sysTxt,
                         tsMs = now,
                         sentToCloud = true,
+                        mediaType = "WALLPAPER_EVENT",
+                        mediaUrl = wpUrl,
+                        mediaLocalPath = "",
+                        albumItemsJson = metaJson,
                         isSystemMsg = true
                     )
                 )
@@ -1538,17 +1553,26 @@ internal object NovaChatEngine {
                             try { conn?.disconnect() } catch (_: Throwable) {}
                         }
                         if (savedPath.isNotBlank()) {
-                            val cfg = ChatWallpaperConfig("PHOTO", "", savedPath, wpUrl, wpDim, isSyncedBoth = true)
-                            setChatWallpaperConfigLocal(app, myUid, fromUid, cfg)
-                            mainHandler.post {
-                                for (wl in chatWallpaperListeners) {
-                                    try { wl.invoke(fKey, cfg) } catch (_: Throwable) {}
+                            val listNow = getLocalMessagesWith(app, fKey).toMutableList()
+                            val idx = listNow.indexOfFirst { it.id == sysMsgId }
+                            if (idx >= 0) {
+                                listNow[idx] = listNow[idx].copy(mediaLocalPath = savedPath)
+                                saveLocalMessagesWith(app, fKey, listNow)
+                                notifyChatUpdated(fKey)
+                            }
+                            if (wpForBoth) {
+                                val cfg = ChatWallpaperConfig("PHOTO", "", savedPath, wpUrl, wpDim, isSyncedBoth = true, blurred = wpBlurred, motion = wpMotion)
+                                setChatWallpaperConfigLocal(app, myUid, fromUid, cfg)
+                                mainHandler.post {
+                                    for (wl in chatWallpaperListeners) {
+                                        try { wl.invoke(fKey, cfg) } catch (_: Throwable) {}
+                                    }
                                 }
                             }
                         }
                     }
-                } else {
-                    val cfg = ChatWallpaperConfig(wpKind, wpPreset, "", "", wpDim, isSyncedBoth = true)
+                } else if (wpForBoth) {
+                    val cfg = ChatWallpaperConfig(wpKind, wpPreset, "", "", wpDim, isSyncedBoth = true, blurred = wpBlurred, motion = wpMotion)
                     setChatWallpaperConfigLocal(app, myUid, fromUid, cfg)
                     mainHandler.post {
                         for (wl in chatWallpaperListeners) {
@@ -1796,6 +1820,8 @@ internal object NovaChatEngine {
         val msgId = "ai_${now}_${(100..999).random()}"
         val songsJson = NovaAiAssistant.serializeTracksToJson(reply.songs)
         val blocksJson = reply.richBlocksJson.ifBlank { "[]" }
+        val rCode = reply.roomInviteCode.trim().uppercase(Locale.ENGLISH)
+        val rName = reply.roomInviteName.trim()
         val msg = DirectChatMessage(
             id = msgId,
             senderUid = "__nova_ai__",
@@ -1806,7 +1832,9 @@ internal object NovaChatEngine {
             isAiReply = true,
             aiBlocksJson = blocksJson,
             aiSongsJson = songsJson,
-            sentToCloud = true
+            sentToCloud = true,
+            roomInviteCode = rCode,
+            roomInviteName = rName
         )
         val fKey = safeKey(friend.uid)
         val cur = getLocalMessagesWith(app, fKey).toMutableList()
@@ -1826,10 +1854,12 @@ internal object NovaChatEngine {
                 "tsMs" to now,
                 "isAiReply" to true,
                 "aiBlocksJson" to blocksJson,
-                "aiSongsJson" to songsJson
+                "aiSongsJson" to songsJson,
+                "roomInviteCode" to rCode,
+                "roomInviteName" to rName
             )
         ) { ok, _ ->
-            if (ok) triggerVercelChatPushAsync(app, friend, msgId, reply.replyText.take(180), null, now, isAiReply = true)
+            if (ok) triggerVercelChatPushAsync(app, friend, msgId, reply.replyText.take(180), null, now, isAiReply = true, roomInviteCode = rCode, roomInviteName = rName)
         }
         return msg
     }
@@ -4885,10 +4915,10 @@ internal object NovaChatEngine {
 
     internal fun extractPureShortEmojiTokens(raw: String): List<String> {
         val trimmed = raw.trim()
-        if (trimmed.isEmpty() || trimmed.length > 32 || !containsPossibleEmojiChar(trimmed)) return emptyList()
+        if (trimmed.isEmpty() || trimmed.length > 96 || !containsPossibleEmojiChar(trimmed)) return emptyList()
         val ranges = findEmojiRangesFast(trimmed)
         if (ranges.isEmpty()) return emptyList()
-        val out = ArrayList<String>(3)
+        val out = ArrayList<String>(9)
         var cursor = 0
         for ((rs, re) in ranges) {
             for (k in cursor until rs) {
@@ -4916,7 +4946,7 @@ internal object NovaChatEngine {
                     }
                 }
                 out.add(trimmed.substring(idx, endI))
-                if (out.size > 3) return emptyList()
+                if (out.size > 9) return emptyList()
                 idx = endI
             }
             cursor = re
@@ -4925,7 +4955,7 @@ internal object NovaChatEngine {
             val ch = trimmed[k]
             if (ch != ' ' && ch != '\uFE0F' && ch != '\u200A' && ch != '\u200B') return emptyList()
         }
-        return if (out.size in 1..3) out else emptyList()
+        return if (out.size in 1..9) out else emptyList()
     }
 
     internal fun countPureShortEmojiMessage(raw: String): Int = extractPureShortEmojiTokens(raw).size
@@ -5919,7 +5949,9 @@ internal object NovaChatEngine {
         val localPath: String = "",
         val cloudUrl: String = "",
         val dimPercent: Int = 32,
-        val isSyncedBoth: Boolean = false
+        val isSyncedBoth: Boolean = false,
+        val blurred: Boolean = false,
+        val motion: Boolean = false
     )
 
     internal data class ChatWallpaperPreset(
@@ -5965,7 +5997,9 @@ internal object NovaChatEngine {
                 localPath = lp,
                 cloudUrl = o.optString("cloudUrl", ""),
                 dimPercent = o.optInt("dimPercent", 32).coerceIn(0, 82),
-                isSyncedBoth = o.optBoolean("isSyncedBoth", false)
+                isSyncedBoth = o.optBoolean("isSyncedBoth", false),
+                blurred = o.optBoolean("blurred", false),
+                motion = o.optBoolean("motion", false)
             )
         } catch (_: Throwable) { ChatWallpaperConfig() }
     }
@@ -5983,6 +6017,8 @@ internal object NovaChatEngine {
                 put("cloudUrl", cfg.cloudUrl)
                 put("dimPercent", cfg.dimPercent.coerceIn(0, 82))
                 put("isSyncedBoth", cfg.isSyncedBoth)
+                put("blurred", cfg.blurred)
+                put("motion", cfg.motion)
             }
             ed.putString("chat_wp_v1_$ck", o.toString())
         }
@@ -6053,6 +6089,71 @@ internal object NovaChatEngine {
         } catch (_: Throwable) { null }
     }
 
+    internal fun buildWallpaperEventMetaJson(
+        cfg: ChatWallpaperConfig,
+        forBothSides: Boolean,
+        changedByName: String,
+        changedByMe: Boolean
+    ): String {
+        return JSONObject().apply {
+            put("kind", cfg.kind)
+            put("presetId", cfg.presetId)
+            put("cloudUrl", cfg.cloudUrl)
+            put("dimPercent", cfg.dimPercent.coerceIn(0, 82))
+            put("blurred", cfg.blurred)
+            put("motion", cfg.motion)
+            put("forBothSides", forBothSides)
+            put("changedByName", changedByName)
+            put("changedByMe", changedByMe)
+        }.toString()
+    }
+
+    internal fun applyChatWallpaperLocallyOnly(
+        ctx: Context,
+        friendUid: String,
+        cfg: ChatWallpaperConfig
+    ) {
+        val app = ctx.applicationContext
+        val myUid = resolveMyUid(app)
+        val fKey = safeKey(friendUid)
+        val finalCfg = cfg.copy(isSyncedBoth = false)
+        if (finalCfg.kind == "PHOTO" && (finalCfg.localPath.isBlank() || !java.io.File(finalCfg.localPath).exists()) && finalCfg.cloudUrl.startsWith("http")) {
+            mediaIoExec.execute {
+                var savedPath = ""
+                var conn: HttpURLConnection? = null
+                try {
+                    val dst = java.io.File(getChatWallpapersDir(app), "wp_${safeKey(canonicalChatKey(myUid, friendUid))}_${System.currentTimeMillis()}.jpg")
+                    conn = (URL(finalCfg.cloudUrl).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 14_000; readTimeout = 40_000; instanceFollowRedirects = true
+                    }
+                    if (conn.responseCode in 200..299) {
+                        conn.inputStream.use { ins -> java.io.FileOutputStream(dst).use { fos -> ins.copyTo(fos) } }
+                        if (dst.exists() && dst.length() > 400L) savedPath = dst.absolutePath
+                    }
+                } catch (_: Throwable) {
+                } finally {
+                    try { conn?.disconnect() } catch (_: Throwable) {}
+                }
+                if (savedPath.isNotBlank()) {
+                    val ready = finalCfg.copy(localPath = savedPath)
+                    setChatWallpaperConfigLocal(app, myUid, friendUid, ready)
+                    mainHandler.post {
+                        for (wl in chatWallpaperListeners) {
+                            try { wl.invoke(fKey, ready) } catch (_: Throwable) {}
+                        }
+                    }
+                }
+            }
+            return
+        }
+        setChatWallpaperConfigLocal(app, myUid, friendUid, finalCfg)
+        mainHandler.post {
+            for (wl in chatWallpaperListeners) {
+                try { wl.invoke(fKey, finalCfg) } catch (_: Throwable) {}
+            }
+        }
+    }
+
     internal fun applyChatWallpaper(
         ctx: Context,
         friendUid: String,
@@ -6070,17 +6171,28 @@ internal object NovaChatEngine {
                 try { wl.invoke(fKey, finalCfg) } catch (_: Throwable) {}
             }
         }
-        if (!forBothSides) return
 
         val now = System.currentTimeMillis()
+        val sysMsgId = "sys_wp_${now}_${(10..99).random()}"
+        val labelTxt = when {
+            finalCfg.kind == "DEFAULT" && forBothSides -> "You reset the chat background for both sides"
+            finalCfg.kind == "DEFAULT" -> "You reset the chat background"
+            forBothSides -> "You changed the chat background for both sides"
+            else -> "You changed the chat background"
+        }
+        val metaJson = buildWallpaperEventMetaJson(finalCfg, forBothSides, myName, changedByMe = true)
         val cur = getLocalMessagesWith(app, fKey).toMutableList()
         cur.add(
             DirectChatMessage(
-                id = "sys_wp_${now}_${(10..99).random()}",
+                id = sysMsgId,
                 senderUid = "__system__",
-                text = if (finalCfg.kind == "DEFAULT") "You reset the chat wallpaper for both sides" else "You changed the chat wallpaper for both sides",
+                text = labelTxt,
                 tsMs = now,
                 sentToCloud = true,
+                mediaType = "WALLPAPER_EVENT",
+                mediaUrl = finalCfg.cloudUrl,
+                mediaLocalPath = finalCfg.localPath,
+                albumItemsJson = metaJson,
                 isSystemMsg = true
             )
         )
@@ -6097,6 +6209,15 @@ internal object NovaChatEngine {
                         if (url.startsWith("http")) {
                             val synced = finalCfg.copy(cloudUrl = url)
                             setChatWallpaperConfigLocal(app, myUid, friendUid, synced)
+                            val listNow = getLocalMessagesWith(app, fKey).toMutableList()
+                            val idx = listNow.indexOfFirst { it.id == sysMsgId }
+                            if (idx >= 0) {
+                                listNow[idx] = listNow[idx].copy(
+                                    mediaUrl = url,
+                                    albumItemsJson = buildWallpaperEventMetaJson(synced, forBothSides, myName, changedByMe = true)
+                                )
+                                saveLocalMessagesWith(app, fKey, listNow)
+                            }
                             pushEphemeralBridgePacket(
                                 targetUid = friendUid,
                                 pktId = "wp_${myUid}_$now",
@@ -6108,6 +6229,9 @@ internal object NovaChatEngine {
                                     "presetId" to "",
                                     "cloudUrl" to url,
                                     "dimPercent" to finalCfg.dimPercent,
+                                    "blurred" to finalCfg.blurred,
+                                    "motion" to finalCfg.motion,
+                                    "forBothSides" to forBothSides,
                                     "tsMs" to now
                                 )
                             )
@@ -6127,6 +6251,9 @@ internal object NovaChatEngine {
                     "presetId" to finalCfg.presetId,
                     "cloudUrl" to "",
                     "dimPercent" to finalCfg.dimPercent,
+                    "blurred" to finalCfg.blurred,
+                    "motion" to finalCfg.motion,
+                    "forBothSides" to forBothSides,
                     "tsMs" to now
                 )
             )
@@ -6208,11 +6335,71 @@ internal object NovaChatEngine {
         @Volatile private var photoBitmap: Bitmap? = null
         private val dstRect = RectF()
         private val srcRect = android.graphics.Rect()
+        private var motionOffsetX = 0f
+        private var motionOffsetY = 0f
+        private var sensorMgr: android.hardware.SensorManager? = null
+        private var motionRegistered = false
+        private val motionSensorListener = object : android.hardware.SensorEventListener {
+            override fun onSensorChanged(ev: android.hardware.SensorEvent?) {
+                if (ev == null || !wallpaperConfig.motion) return
+                val maxShift = 14f * resources.displayMetrics.density
+                val tx = (-ev.values[0] * 2.2f * resources.displayMetrics.density).coerceIn(-maxShift, maxShift)
+                val ty = ((ev.values[1] - 4.5f) * 1.8f * resources.displayMetrics.density).coerceIn(-maxShift, maxShift)
+                val nx = motionOffsetX + (tx - motionOffsetX) * 0.14f
+                val ny = motionOffsetY + (ty - motionOffsetY) * 0.14f
+                if (kotlin.math.abs(nx - motionOffsetX) > 0.35f || kotlin.math.abs(ny - motionOffsetY) > 0.35f) {
+                    motionOffsetX = nx
+                    motionOffsetY = ny
+                    invalidate()
+                }
+            }
+            override fun onAccuracyChanged(sensor: android.hardware.Sensor?, accuracy: Int) {}
+        }
+
+        private fun syncMotionSensor() {
+            val want = wallpaperConfig.motion && isAttachedToWindow
+            if (want && !motionRegistered) {
+                try {
+                    val sm = sensorMgr ?: (context.getSystemService(Context.SENSOR_SERVICE) as? android.hardware.SensorManager).also { sensorMgr = it }
+                    val accel = sm?.getDefaultSensor(android.hardware.Sensor.TYPE_ACCELEROMETER)
+                    if (sm != null && accel != null) {
+                        sm.registerListener(motionSensorListener, accel, android.hardware.SensorManager.SENSOR_DELAY_UI)
+                        motionRegistered = true
+                    }
+                } catch (_: Throwable) {}
+            } else if (!want && motionRegistered) {
+                try { sensorMgr?.unregisterListener(motionSensorListener) } catch (_: Throwable) {}
+                motionRegistered = false
+                motionOffsetX = 0f
+                motionOffsetY = 0f
+            }
+        }
+
+        override fun onAttachedToWindow() {
+            super.onAttachedToWindow()
+            syncMotionSensor()
+        }
+
+        override fun onDetachedFromWindow() {
+            if (motionRegistered) {
+                try { sensorMgr?.unregisterListener(motionSensorListener) } catch (_: Throwable) {}
+                motionRegistered = false
+            }
+            super.onDetachedFromWindow()
+        }
 
         var wallpaperConfig: ChatWallpaperConfig = ChatWallpaperConfig()
             set(value) {
                 field = value
                 cachedPresetKey = ""
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    setRenderEffect(
+                        if (value.blurred && value.kind != "DEFAULT") {
+                            android.graphics.RenderEffect.createBlurEffect(24f, 24f, Shader.TileMode.CLAMP)
+                        } else null
+                    )
+                }
+                syncMotionSensor()
                 if (value.kind == "PHOTO" && value.localPath.isNotBlank()) {
                     val targetPath = value.localPath
                     val instantHit = getCachedWallpaperBitmapFast(targetPath)
@@ -6256,8 +6443,17 @@ internal object NovaChatEngine {
                     val sx = ((bmp.width - sw) / 2).coerceAtLeast(0)
                     val sy = ((bmp.height - sh) / 2).coerceAtLeast(0)
                     srcRect.set(sx, sy, (sx + sw).coerceAtMost(bmp.width), (sy + sh).coerceAtMost(bmp.height))
-                    dstRect.set(0f, 0f, w, h)
+                    if (cfg.motion) {
+                        val bleed = 18f * resources.displayMetrics.density
+                        dstRect.set(-bleed + motionOffsetX, -bleed + motionOffsetY, w + bleed + motionOffsetX, h + bleed + motionOffsetY)
+                    } else {
+                        dstRect.set(0f, 0f, w, h)
+                    }
                     canvas.drawBitmap(bmp, srcRect, dstRect, bmpPaint)
+                    if (cfg.blurred && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+                        dimPaint.color = Color.argb(66, 220, 232, 255)
+                        canvas.drawRect(0f, 0f, w, h, dimPaint)
+                    }
                     val dimA = ((cfg.dimPercent.coerceIn(0, 82) / 100f) * 255f).toInt().coerceIn(0, 220)
                     if (dimA > 0) {
                         dimPaint.color = Color.argb(dimA, 5, 8, 16)

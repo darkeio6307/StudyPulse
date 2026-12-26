@@ -320,7 +320,10 @@ object NovaSpotifyTasteEngine {
         "bgm", "theme music", "teaser", "trailer", "promo", "orchestra", "dhol mix",
         "ghazal", "gajal", "qawwali", "katha", "pravachan", "naat", "devotional", "mushaira",
         "nagpuri", "khortha", "santhali", "chhattisgarhi", "garba mixing", "bassboster",
-        "bassbooster", "vibration mix", "competition mix", "sound check", "arkestra", "kolhapur"
+        "bassbooster", "vibration mix", "competition mix", "sound check", "arkestra", "kolhapur",
+        "achyutam", "keshavam", "madhavas", "krishna", "radhe", "govind", "hanuman", "mahadev",
+        "shiv tandav", "kirtan", "stotra", "stotram", "iskcon", "hare rama", "hare krishna",
+        "shri ram", "jai shri", "mata rani", "suprabhatam", "gayatri", "bhakti", "namah shivaya"
     )
 
     // Regional Non-Hindi Detectors (CHECKED FIRST -> prevents Kannada/Malayalam/Tamil/Telugu bleed!)
@@ -503,7 +506,10 @@ object NovaSpotifyTasteEngine {
         ownerPlaylistCache = loadLocalOwnerPlaylist(app)
         NovaMusicEngine.addListener(engineListener)
         NovaMusicEngine.externalAutoNextHandler = { ctxNow, _ ->
-            if (NovaLiveHub.shouldSuppressLocalAutoNext(ctxNow)) {
+            if (NovaLiveHub.isAiDjRoomActive()) {
+                NovaLiveHub.advanceAiDjRoomTrack(ctxNow)
+                true
+            } else if (NovaLiveHub.shouldSuppressLocalAutoNext(ctxNow)) {
                 true
             } else {
                 val p = PrefsManager(ctxNow)
@@ -1194,6 +1200,9 @@ object NovaSpotifyTasteEngine {
         if (isTrackBlocked(track.id)) return false
         if (isArtistBlocked(track.artist)) return false
         if (!NovaMusicEngine.isAutoplayCleanTrack(ctx, track)) return false
+        if (!NovaMusicEngine.meetsSuggestPopularityThreshold(ctx, track)) return false
+        val lockedMood = cachedManualMood
+        if (lockedMood.isNotBlank() && detectMood(track.title, track.artist) != lockedMood) return false
         val lang = detectLanguage(track.title, track.artist)
         if (lang == "UNKNOWN") return false
         val lp = getLanguageProfile(ctx)
@@ -2246,8 +2255,9 @@ object NovaSpotifyTasteEngine {
                 .filter { allowedForQuery(it) }
                 .distinctBy { it.id }
 
+            val minPlaysLock = NovaMusicEngine.getMinSuggestPlays(ctx)
             val thresholdMatched = filtered.filter { NovaMusicEngine.meetsSuggestPopularityThreshold(ctx, it) }
-            val basePool = if (thresholdMatched.size >= 4) thresholdMatched else filtered
+            val basePool = if (minPlaysLock > 0L) thresholdMatched else if (thresholdMatched.size >= 4) thresholdMatched else filtered
             val mainstreamOnly = basePool.filter { isVerifiedMainstreamOrPreferred(it) }
             val candidatePool = if (mainstreamOnly.size >= 8) mainstreamOnly else basePool
 
@@ -3012,9 +3022,10 @@ object NovaSpotifyTasteEngine {
                     cand.id !in freqIds &&
                     !sessionDismissedIds.contains(cand.id) &&
                     isTrackAllowedByLanguageAndQuality(ctx, cand) &&
+                    NovaMusicEngine.meetsSuggestPopularityThreshold(ctx, cand) &&
                     canAutoplayTrackToday(cand, MAX_DAILY_AUTOPLAY_PLAYS) &&
                     existingTitles.none { isSameSongVariant(it, cand.title) }
-            }.shuffled().take(8)
+            }.sortedByDescending { scoreTrackForUser(ctx, it) + (Math.random() * 5.0) }.take(8)
 
             if (freshNew.isNotEmpty()) {
                 freshNew.forEach { resolvedTrackCache[it.id] = it }

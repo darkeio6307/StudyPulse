@@ -146,6 +146,12 @@ object NovaMotionEngine {
      */
     fun ensureGraphicsAutoConfigured(activity: Activity) {
         val sp = gfxPrefs(activity)
+        // Hydrate saved user preset FIRST before touching Display/ActivityManager APIs so Smooth mode ALWAYS wins on cold boot!
+        if (sp.getBoolean("gfx_auto_tuned_v1", false)) {
+            cachedGraphicsPreset = sp.getInt("gfx_preset_v1", GFX_HD).coerceIn(GFX_SMOOTH, GFX_ULTRA)
+            cachedTargetFps = sp.getInt("gfx_fps_v1", FPS_AUTO)
+            gfxInitialized = true
+        }
         val rates = getSupportedRefreshRates(activity)
         val maxHz = rates.lastOrNull() ?: 60
         val ramGb = getDeviceTotalRamGb(activity)
@@ -181,6 +187,8 @@ object NovaMotionEngine {
         }
         gfxInitialized = true
     }
+
+    fun isGraphicsInitialized(): Boolean = gfxInitialized
 
     fun ensureGraphicsLoaded(ctx: Context) {
         if (gfxInitialized) return
@@ -266,7 +274,10 @@ object NovaMotionEngine {
 
     // ---- Real-Time Subsystem Hooks (0ns reads across Blur, Particles, PDF, Widgets & Music!) ----
 
-    fun isLiveBlurEnabled(): Boolean = cachedGraphicsPreset >= GFX_BALANCED
+    fun isLiveBlurEnabled(ctx: Context? = null): Boolean {
+        if (!gfxInitialized && ctx != null) ensureGraphicsLoaded(ctx)
+        return cachedGraphicsPreset >= GFX_BALANCED
+    }
 
     fun getBlurScale(requested: Float): Float = when (cachedGraphicsPreset) {
         GFX_SMOOTH -> 0f

@@ -13450,6 +13450,8 @@ internal object NovaChatEngine {
         private var cachedTmp: IntArray = IntArray(0)
 
         private var lastRefreshMs = 0L
+        private var lastCaptureHostY = Int.MIN_VALUE
+        private var lastCaptureHostH = -1
         private var isCapturing = false
         private var released = false
         private var pendingSettleTask: Runnable? = null
@@ -13472,8 +13474,10 @@ internal object NovaChatEngine {
 
         fun scheduleRefresh(force: Boolean = false) {
             if (released || isCapturing) return
-            if (!NovaMotionEngine.isLiveBlurEnabled()) {
+            val hostCtx = hostProvider()?.context
+            if (!NovaMotionEngine.isLiveBlurEnabled(hostCtx)) {
                 if (cachedBmp != null || hwBlurNodeObj != null) pauseAndTrim()
+                else invalidateSelf()
                 return
             }
             val now = android.os.SystemClock.uptimeMillis()
@@ -13499,6 +13503,10 @@ internal object NovaChatEngine {
         private fun captureNow() {
             if (released || isCapturing) return
             val host = hostProvider() ?: return
+            if (!NovaMotionEngine.isLiveBlurEnabled(host.context)) {
+                pauseAndTrim()
+                return
+            }
             if (!host.isAttachedToWindow || !host.isShown || host.width < 20 || host.height < 12) return
             val sources = backdropSources()
             if (sources.isEmpty()) return
@@ -13537,7 +13545,7 @@ internal object NovaChatEngine {
                 var drewAny = false
                 for (src in sources) {
                     if (src === host || !src.isAttachedToWindow || !src.isShown || src.width <= 0 || src.height <= 0) continue
-                    if (isAncestorOrSelf(src, host)) continue
+                    if (isAncestorOrSelf(src, host) || isAncestorOrSelf(host, src)) continue
                     src.getLocationInWindow(srcLoc)
                     val dx = (srcLoc[0] - hostLoc[0]).toFloat()
                     val dy = (srcLoc[1] - hostLoc[1]).toFloat()
@@ -13567,7 +13575,10 @@ internal object NovaChatEngine {
 
         @androidx.annotation.RequiresApi(Build.VERSION_CODES.S)
         private fun captureGpuRenderNodeApi31(host: View, sources: List<View>, vw: Int, vh: Int) {
-            if (!NovaMotionEngine.isLiveBlurEnabled()) return
+            if (!NovaMotionEngine.isLiveBlurEnabled(host.context)) {
+                pauseAndTrim()
+                return
+            }
             val effScale = NovaMotionEngine.getBlurScale(downscale).coerceIn(0.14f, 0.25f)
             val bw = (vw * effScale).toInt().coerceIn(40, 220)
             val bh = (vh * effScale).toInt().coerceIn(18, 72)
@@ -13593,13 +13604,15 @@ internal object NovaChatEngine {
                 val sx = bw.toFloat() / vw.toFloat()
                 val sy = bh.toFloat() / vh.toFloat()
                 host.getLocationInWindow(hostLoc)
+                lastCaptureHostY = hostLoc[1]
+                lastCaptureHostH = vh
 
                 val rec = node.beginRecording(bw, bh)
                 var drewAny = false
                 try {
                     for (src in sources) {
                         if (src === host || !src.isAttachedToWindow || !src.isShown || src.width <= 0 || src.height <= 0) continue
-                        if (isAncestorOrSelf(src, host)) continue
+                        if (isAncestorOrSelf(src, host) || isAncestorOrSelf(host, src)) continue
                         src.getLocationInWindow(srcLoc)
                         val dx = (srcLoc[0] - hostLoc[0]).toFloat()
                         val dy = (srcLoc[1] - hostLoc[1]).toFloat()
@@ -13651,6 +13664,8 @@ internal object NovaChatEngine {
         fun pauseAndTrim() {
             pendingSettleTask?.let { mainHandler.removeCallbacks(it) }
             pendingSettleTask = null
+            lastCaptureHostY = Int.MIN_VALUE
+            lastCaptureHostH = -1
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 discardGpuNodeApi29()
             }
@@ -13662,6 +13677,8 @@ internal object NovaChatEngine {
             if (b != null && !b.isRecycled) {
                 try { b.recycle() } catch (_: Throwable) {}
             }
+            invalidateSelf()
+            hostProvider()?.postInvalidate()
         }
 
         fun release() {
@@ -13680,9 +13697,19 @@ internal object NovaChatEngine {
             clipPath.reset()
             clipPath.addRoundRect(dstF, cornerRadiusPx, cornerRadiusPx, Path.Direction.CW)
 
+            val hostRef = hostProvider()
+            val blurOn = NovaMotionEngine.isLiveBlurEnabled(hostRef?.context)
+            var geometryShifted = false
+            if (blurOn && hostRef != null && lastCaptureHostH > 0) {
+                hostRef.getLocationInWindow(hostLoc)
+                if (kotlin.math.abs(hostLoc[1] - lastCaptureHostY) > 6 || kotlin.math.abs(bhBounds - lastCaptureHostH) > 6) {
+                    geometryShifted = true
+                }
+            }
+
             val saveC = canvas.save()
             canvas.clipPath(clipPath)
-            if (NovaMotionEngine.isLiveBlurEnabled()) {
+            if (blurOn && !geometryShifted) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && canvas.isHardwareAccelerated) {
                     drawGpuRenderNodeApi31(canvas, bwBounds, bhBounds)
                 } else {
@@ -13692,7 +13719,18 @@ internal object NovaChatEngine {
                     }
                 }
             }
-            canvas.drawRect(dstF, tintPaint)
+            if (!blurOn) {
+                val baseAlpha = Color.alpha(tintColor)
+                val smoothAlpha = baseAlpha.coerceAtLeast(0xEA)
+                tintPaint.color = Color.argb(smoothAlpha, Color.red(tintColor), Color.green(tintColor), Color.blue(tintColor))
+                canvas.drawRect(dstF, tintPaint)
+                tintPaint.color = tintColor
+            } else {
+                canvas.drawRect(dstF, tintPaint)
+                if (geometryShifted) {
+                    scheduleRefresh(force = true)
+                }
+            }
 
             // Zero-allocation cached top-edge liquid glass specular sheen
             if (lastSheenTop != dstF.top || lastSheenH != dstF.height()) {

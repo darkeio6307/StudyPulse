@@ -149,6 +149,9 @@ object NovaSpotifyTasteEngine {
     private val ioExec = Executors.newSingleThreadExecutor()
     private val playBuildSeq = java.util.concurrent.atomic.AtomicLong(0L)
     private val resolveNextSeq = java.util.concurrent.atomic.AtomicLong(0L)
+    private val directPlayReqSeq = java.util.concurrent.atomic.AtomicLong(0L)
+    private val tasteQueueLock = Any()
+    @Volatile private var lastUserNextTapMs: Long = 0L
     private var pendingDiscoveryTask: Runnable? = null
     private val lyricsExec = Executors.newSingleThreadExecutor()
     private val artExec = Executors.newSingleThreadExecutor()
@@ -504,14 +507,21 @@ object NovaSpotifyTasteEngine {
                 true
             } else {
                 val p = PrefsManager(ctxNow)
-                if (manualQueue.isNotEmpty() || activeContextQueue.isNotEmpty() || p.musicAutoNextSimilar) {
+                val hasQueued = synchronized(tasteQueueLock) { manualQueue.isNotEmpty() || activeContextQueue.isNotEmpty() }
+                if (hasQueued || p.musicAutoNextSimilar) {
                     finalizeCurrentTrackSession(ctxNow)
-                    playNextSmartOrQueued(ctxNow)
+                    playNextSmartOrQueued(ctxNow, isAutoAdvance = true)
                     true
                 } else {
                     false
                 }
             }
+        }
+        NovaMusicEngine.externalPeekNextTrackProvider = { ctxNow, curTrack ->
+            peekNextTrackForPreload(ctxNow, curTrack)
+        }
+        NovaMusicEngine.externalConsumeStagedNextHandler = { ctxNow, nextTrack ->
+            consumePreloadedNextTrack(ctxNow, nextTrack)
         }
         syncOwnerPlaylistFromCloud(app)
         syncUserTasteFromCloud(app)
@@ -1477,11 +1487,13 @@ object NovaSpotifyTasteEngine {
             ?: PrefsManager(ctx).getLikedTracks().firstOrNull { it.id == picked.id }
             ?: PrefsManager(ctx).getRecentTracks().firstOrNull { it.id == picked.id }
 
+        val reqTok = directPlayReqSeq.incrementAndGet()
         if (cached != null) {
             playSearchTrackWithYtRadio(ctx, cached)
             return
         }
         NovaMusicEngine.searchOnlineJioSaavnPaged(ctx, "${picked.title} ${picked.artist}", 1) { res ->
+            if (reqTok != directPlayReqSeq.get()) return@searchOnlineJioSaavnPaged
             val match = res.firstOrNull { it.id == picked.id }
                 ?: res.firstOrNull { it.title.equals(picked.title, ignoreCase = true) }
                 ?: res.firstOrNull()
@@ -2396,6 +2408,7 @@ object NovaSpotifyTasteEngine {
             ?: PrefsManager(ctx).getRecentTracks().firstOrNull { it.id == entry.trackId || it.title.equals(entry.query, true) }
             ?: PrefsManager(ctx).getLikedTracks().firstOrNull { it.id == entry.trackId || it.title.equals(entry.query, true) }
 
+        val reqTok = directPlayReqSeq.incrementAndGet()
         if (cached != null) {
             playSearchTrackWithYtRadio(ctx, cached)
             return
@@ -2404,6 +2417,7 @@ object NovaSpotifyTasteEngine {
         // 2. Silent background exact-song lookup (ZERO noisy Loading/Playing Toast!)
         val lookupQ = "${entry.query} ${entry.artist}".trim()
         NovaMusicEngine.searchOnlineJioSaavnPaged(ctx, lookupQ, 1) { res ->
+            if (reqTok != directPlayReqSeq.get()) return@searchOnlineJioSaavnPaged
             val match = res.firstOrNull { it.id == entry.trackId }
                 ?: res.firstOrNull { it.title.equals(entry.query, ignoreCase = true) }
                 ?: res.firstOrNull { !isJunkOrPoetryTrack(it) }
@@ -2634,17 +2648,24 @@ object NovaSpotifyTasteEngine {
 
     fun playNextInQueue(track: NovaTrack) {
         resolvedTrackCache[track.id] = track
-        manualQueue.removeAll { it.id == track.id }
-        manualQueue.add(0, track)
+        synchronized(tasteQueueLock) {
+            manualQueue.removeAll { it.id == track.id }
+            manualQueue.add(0, track)
+        }
+        NovaMusicEngine.invalidateStagedNextTrackIfChanged(track.id)
         notifyUiChanged()
     }
 
     fun addToQueue(track: NovaTrack): Int {
         resolvedTrackCache[track.id] = track
-        manualQueue.removeAll { it.id == track.id }
-        manualQueue.add(track)
+        val sz = synchronized(tasteQueueLock) {
+            manualQueue.removeAll { it.id == track.id }
+            manualQueue.add(track)
+            manualQueue.size
+        }
+        if (sz == 1) NovaMusicEngine.invalidateStagedNextTrackIfChanged(track.id)
         notifyUiChanged()
-        return manualQueue.size
+        return sz
     }
 
     fun removeFromManualQueue(index: Int) {
@@ -2758,14 +2779,16 @@ object NovaSpotifyTasteEngine {
         // Build YT radio tail completely off-thread; cancel stale taps immediately!
         ioExec.execute {
             if (seq != playBuildSeq.get()) return@execute
-            activeContextQueue.clear()
-            ytAutoplayQueue.clear()
             val immediateUpNext = buildImmediateYtMixList(app, track)
             if (seq != playBuildSeq.get()) return@execute
-            ytAutoplayQueue.addAll(immediateUpNext)
             val tail = LinkedHashMap<String, NovaTrack>()
-            manualQueue.forEach { if (it.id != track.id && !isTrackBlocked(it.id) && !isArtistBlocked(it.artist)) tail[it.id] = it }
-            ytAutoplayQueue.take(12).forEach { if (it.id != track.id && !tail.containsKey(it.id)) tail[it.id] = it }
+            synchronized(tasteQueueLock) {
+                activeContextQueue.clear()
+                ytAutoplayQueue.clear()
+                ytAutoplayQueue.addAll(immediateUpNext)
+                manualQueue.forEach { if (it.id != track.id && !isTrackBlocked(it.id) && !isArtistBlocked(it.artist)) tail[it.id] = it }
+                ytAutoplayQueue.take(12).forEach { if (it.id != track.id && !tail.containsKey(it.id)) tail[it.id] = it }
+            }
             // Silently batch-hydrate any upcoming Cloud/Owner tracks lacking HTTP streamUrl so Next starts in 0ms!
             val blankUpIds = tail.values.filter { !it.isLocal && !it.streamUrl.startsWith("http") }.take(12).map { it.id }
             if (blankUpIds.isNotEmpty()) {
@@ -3028,42 +3051,46 @@ object NovaSpotifyTasteEngine {
 
         ioExec.execute {
             if (seq != playBuildSeq.get()) return@execute
-            activeContextQueue.clear()
+            val builtCtx = ArrayList<NovaTrack>()
             val isOrderedCollection = contextType == "ALBUM" || contextType == "PLAYLIST" || contextType == "OWNER"
             if (ctxSnap.isNotEmpty()) {
                 val startIdx = ctxSnap.indexOfFirst { it.id == track.id }
                 val orderedRest = if (startIdx >= 0) ctxSnap.drop(startIdx + 1) else ctxSnap.filter { it.id != track.id }
                 val seenCtxIds = hashSetOf(track.id)
                 for (c in orderedRest) {
-                    if (activeContextQueue.size >= 40) break
+                    if (builtCtx.size >= 40) break
                     if (!seenCtxIds.add(c.id)) continue
                     if (isTrackBlocked(c.id) || isArtistBlocked(c.artist)) continue
                     if (!isOrderedCollection && (!isTrackAllowedByLanguageAndQuality(app, c) || isPlayedInSession(c))) continue
-                    activeContextQueue.add(c)
+                    builtCtx.add(c)
                 }
             }
+            if (seq != playBuildSeq.get()) return@execute
+
+            val ytMix = buildImmediateYtMixList(app, track)
             if (seq != playBuildSeq.get()) return@execute
 
             val tail = LinkedHashMap<String, NovaTrack>()
             val seenTitles = mutableListOf(track.title)
-            manualQueue.forEach {
-                if (it.id != track.id && !isTrackBlocked(it.id) && !isArtistBlocked(it.artist)) {
-                    tail[it.id] = it
-                    seenTitles.add(it.title)
+            synchronized(tasteQueueLock) {
+                activeContextQueue.clear()
+                activeContextQueue.addAll(builtCtx)
+                ytAutoplayQueue.clear()
+                ytAutoplayQueue.addAll(ytMix)
+                manualQueue.forEach {
+                    if (it.id != track.id && !isTrackBlocked(it.id) && !isArtistBlocked(it.artist)) {
+                        tail[it.id] = it
+                        seenTitles.add(it.title)
+                    }
+                }
+                for (c in activeContextQueue) {
+                    if (tail.size >= 18) break
+                    if (c.id != track.id && !tail.containsKey(c.id)) {
+                        tail[c.id] = c
+                        seenTitles.add(c.title)
+                    }
                 }
             }
-            for (c in activeContextQueue) {
-                if (tail.size >= 18) break
-                if (c.id != track.id && !tail.containsKey(c.id)) {
-                    tail[c.id] = c
-                    seenTitles.add(c.title)
-                }
-            }
-
-            val ytMix = buildImmediateYtMixList(app, track)
-            if (seq != playBuildSeq.get()) return@execute
-            ytAutoplayQueue.clear()
-            ytAutoplayQueue.addAll(ytMix)
             for (c in ytMix) {
                 if (tail.size >= 22) break
                 if (c.id != track.id && !tail.containsKey(c.id) && seenTitles.none { isSameSongVariant(it, c.title) }) {
@@ -3154,78 +3181,132 @@ object NovaSpotifyTasteEngine {
         notifyUiChanged()
     }
 
+    fun peekNextTrackForPreload(ctx: Context, cur: NovaTrack): NovaTrack? {
+        val curId = cur.id
+        val curTitle = cur.title
+        val p = PrefsManager(ctx)
+        synchronized(tasteQueueLock) {
+            manualQueue.firstOrNull { it.id != curId && !isTrackBlocked(it.id) && !isArtistBlocked(it.artist) }?.let { return it }
+            activeContextQueue.firstOrNull { it.id != curId && !isTrackBlocked(it.id) && !isArtistBlocked(it.artist) }?.let { return it }
+            if (!p.musicAutoNextSimilar) return null
+            ytAutoplayQueue.firstOrNull { cand ->
+                cand.id != curId &&
+                    (cand.isLocal || cand.streamUrl.startsWith("http")) &&
+                    !isTrackBlocked(cand.id) &&
+                    !isArtistBlocked(cand.artist) &&
+                    canAutoplayTrackToday(cand, MAX_DAILY_AUTOPLAY_PLAYS) &&
+                    (curTitle.isBlank() || !isSameSongVariant(curTitle, cand.title))
+            }?.let { return it }
+            ytAutoplayQueue.firstOrNull { cand ->
+                cand.id != curId && !isTrackBlocked(cand.id) && !isArtistBlocked(cand.artist) &&
+                    canAutoplayTrackToday(cand, MAX_DAILY_AUTOPLAY_PLAYS)
+            }?.let { return it }
+            smartPool.firstOrNull { cand ->
+                cand.id != curId && isTrackAllowedByLanguageAndQuality(ctx, cand) &&
+                    canAutoplayTrackToday(cand, MAX_DAILY_AUTOPLAY_PLAYS) &&
+                    (curTitle.isBlank() || !isSameSongVariant(curTitle, cand.title))
+            }?.let { return it }
+        }
+        return null
+    }
+
+    fun consumePreloadedNextTrack(ctx: Context, next: NovaTrack) {
+        resolvedTrackCache[next.id] = next
+        markSessionTrackPlayed(next, recordDailyPlay = true, ctxForPersist = ctx)
+        val needEnrich: Boolean
+        val needWarm: Boolean
+        synchronized(tasteQueueLock) {
+            val removedManual = manualQueue.removeAll { it.id == next.id }
+            if (!removedManual) {
+                val removedCtx = activeContextQueue.removeAll { it.id == next.id }
+                if (removedCtx && activeContextQueue.isEmpty()) activeContextType = ""
+            }
+            ytAutoplayQueue.removeAll { it.id == next.id }
+            smartPool.removeAll { it.id == next.id }
+            needEnrich = ytAutoplayQueue.size < 4
+            needWarm = smartPool.size < 4
+        }
+        if (needEnrich) enrichYtAutoplayWithFreshDiscoveryAsync(ctx, next)
+        if (needWarm) ensureSmartPoolWarm(ctx)
+        notifyUiChanged()
+    }
+
     fun playNextSmartOrQueued(ctx: Context, retryDepth: Int = 0, isAutoAdvance: Boolean = false) {
+        if (!isAutoAdvance && retryDepth == 0) {
+            val nowMs = System.currentTimeMillis()
+            if (nowMs - lastUserNextTapMs < 180L) return
+            lastUserNextTapMs = nowMs
+            playBuildSeq.incrementAndGet()
+            directPlayReqSeq.incrementAndGet()
+        }
         val cur = NovaMusicEngine.currentTrack
         val curId = cur?.id
         val curTitle = cur?.title.orEmpty()
 
-        // 1. Priority: User's Manual Queue (Play Next / Add to Queue)
-        while (manualQueue.isNotEmpty()) {
-            val cand = manualQueue.removeAt(0)
-            if (cand.id == curId || isTrackBlocked(cand.id) || isArtistBlocked(cand.artist)) continue
-            playResolvedTrackCleanly(ctx, cand, curId, retryDepth, isAutoAdvance)
-            return
-        }
+        // Thread-safe atomic pick from priority queues (0% ConcurrentModificationException on rapid click!)
+        val pickedNext: NovaTrack? = synchronized(tasteQueueLock) {
+            // 1. Priority: User's Manual Queue (Play Next / Add to Queue)
+            while (manualQueue.isNotEmpty()) {
+                val cand = manualQueue.removeAt(0)
+                if (cand.id == curId || isTrackBlocked(cand.id) || isArtistBlocked(cand.artist)) continue
+                return@synchronized cand
+            }
+            // 2. Active Context Queue FIRST (Album / Playlist / Owner)
+            while (activeContextQueue.isNotEmpty()) {
+                val cand = activeContextQueue.removeAt(0)
+                if (cand.id == curId || isTrackBlocked(cand.id) || isArtistBlocked(cand.artist)) continue
+                return@synchronized cand
+            }
+            activeContextType = ""
 
-        // 2. Active Context Queue FIRST (Finishes full Album -> OR User Playlist -> OR Owner Playlist if enabled -> THEN moves to 60/40 mix!)
-        while (activeContextQueue.isNotEmpty()) {
-            val cand = activeContextQueue.removeAt(0)
-            if (cand.id == curId || isTrackBlocked(cand.id) || isArtistBlocked(cand.artist)) continue
-            playResolvedTrackCleanly(ctx, cand, curId, retryDepth, isAutoAdvance)
-            return
-        }
-        activeContextType = ""
+            // 3. Fresh-First Autoplay Mix
+            val ytZeroTodayIdx = ytAutoplayQueue.indexOfFirst { cand ->
+                cand.id != curId &&
+                    (cand.isLocal || cand.streamUrl.startsWith("http")) &&
+                    !isTrackBlocked(cand.id) &&
+                    !isArtistBlocked(cand.artist) &&
+                    getTodayPlayCountForTrack(cand) == 0 &&
+                    !isInRecentRepeatGap(cand, 10) &&
+                    (curTitle.isBlank() || !isSameSongVariant(curTitle, cand.title))
+            }
+            val ytReadyIdx = if (ytZeroTodayIdx >= 0) ytZeroTodayIdx else ytAutoplayQueue.indexOfFirst { cand ->
+                cand.id != curId &&
+                    (cand.isLocal || cand.streamUrl.startsWith("http")) &&
+                    !isTrackBlocked(cand.id) &&
+                    !isArtistBlocked(cand.artist) &&
+                    canAutoplayTrackToday(cand, MAX_DAILY_AUTOPLAY_PLAYS) &&
+                    (curTitle.isBlank() || !isSameSongVariant(curTitle, cand.title))
+            }
+            val ytIdx = if (ytReadyIdx >= 0) ytReadyIdx else ytAutoplayQueue.indexOfFirst { cand ->
+                cand.id != curId &&
+                    !isTrackBlocked(cand.id) &&
+                    !isArtistBlocked(cand.artist) &&
+                    canAutoplayTrackToday(cand, MAX_DAILY_AUTOPLAY_PLAYS) &&
+                    (curTitle.isBlank() || !isSameSongVariant(curTitle, cand.title))
+            }
+            if (ytIdx >= 0) return@synchronized ytAutoplayQueue.removeAt(ytIdx)
 
-        // 3. Fresh-First Autoplay Mix (STRICT Daily Max-2 Plays/Song + 10-track anti-repeat gap!)
-        val ytZeroTodayIdx = ytAutoplayQueue.indexOfFirst { cand ->
-            cand.id != curId &&
-                (cand.isLocal || cand.streamUrl.startsWith("http")) &&
-                !isTrackBlocked(cand.id) &&
-                !isArtistBlocked(cand.artist) &&
-                getTodayPlayCountForTrack(cand) == 0 &&
-                !isInRecentRepeatGap(cand, 10) &&
-                (curTitle.isBlank() || !isSameSongVariant(curTitle, cand.title))
+            // 4. Smart Pool fallback
+            val recentArtistSet = synchronized(sessionPlayedLock) { recentPlayedArtists.takeLast(2).toSet() }
+            val preferredIdx = smartPool.indexOfFirst { cand ->
+                cand.id != curId &&
+                    isTrackAllowedByLanguageAndQuality(ctx, cand) &&
+                    getTodayPlayCountForTrack(cand) == 0 &&
+                    !isInRecentRepeatGap(cand, 10) &&
+                    normalizeArtist(cand.artist) !in recentArtistSet &&
+                    (curTitle.isBlank() || !isSameSongVariant(curTitle, cand.title))
+            }
+            val fallbackIdx = if (preferredIdx >= 0) preferredIdx else smartPool.indexOfFirst { cand ->
+                cand.id != curId &&
+                    isTrackAllowedByLanguageAndQuality(ctx, cand) &&
+                    canAutoplayTrackToday(cand, MAX_DAILY_AUTOPLAY_PLAYS) &&
+                    (curTitle.isBlank() || !isSameSongVariant(curTitle, cand.title))
+            }
+            if (fallbackIdx >= 0) return@synchronized smartPool.removeAt(fallbackIdx)
+            null
         }
-        val ytReadyIdx = if (ytZeroTodayIdx >= 0) ytZeroTodayIdx else ytAutoplayQueue.indexOfFirst { cand ->
-            cand.id != curId &&
-                (cand.isLocal || cand.streamUrl.startsWith("http")) &&
-                !isTrackBlocked(cand.id) &&
-                !isArtistBlocked(cand.artist) &&
-                canAutoplayTrackToday(cand, MAX_DAILY_AUTOPLAY_PLAYS) &&
-                (curTitle.isBlank() || !isSameSongVariant(curTitle, cand.title))
-        }
-        val ytIdx = if (ytReadyIdx >= 0) ytReadyIdx else ytAutoplayQueue.indexOfFirst { cand ->
-            cand.id != curId &&
-                !isTrackBlocked(cand.id) &&
-                !isArtistBlocked(cand.artist) &&
-                canAutoplayTrackToday(cand, MAX_DAILY_AUTOPLAY_PLAYS) &&
-                (curTitle.isBlank() || !isSameSongVariant(curTitle, cand.title))
-        }
-        if (ytIdx >= 0) {
-            val next = ytAutoplayQueue.removeAt(ytIdx)
-            playResolvedTrackCleanly(ctx, next, curId, retryDepth, isAutoAdvance)
-            return
-        }
-
-        // 4. Smart Pool fallback (STRICT Daily Max-2 Cap + unplayed-today first + artist variety!)
-        val recentArtistSet = synchronized(sessionPlayedLock) { recentPlayedArtists.takeLast(2).toSet() }
-        val preferredIdx = smartPool.indexOfFirst { cand ->
-            cand.id != curId &&
-                isTrackAllowedByLanguageAndQuality(ctx, cand) &&
-                getTodayPlayCountForTrack(cand) == 0 &&
-                !isInRecentRepeatGap(cand, 10) &&
-                normalizeArtist(cand.artist) !in recentArtistSet &&
-                (curTitle.isBlank() || !isSameSongVariant(curTitle, cand.title))
-        }
-        val fallbackIdx = if (preferredIdx >= 0) preferredIdx else smartPool.indexOfFirst { cand ->
-            cand.id != curId &&
-                isTrackAllowedByLanguageAndQuality(ctx, cand) &&
-                canAutoplayTrackToday(cand, MAX_DAILY_AUTOPLAY_PLAYS) &&
-                (curTitle.isBlank() || !isSameSongVariant(curTitle, cand.title))
-        }
-        if (fallbackIdx >= 0) {
-            val next = smartPool.removeAt(fallbackIdx)
-            playResolvedTrackCleanly(ctx, next, curId, retryDepth, isAutoAdvance)
+        if (pickedNext != null) {
+            playResolvedTrackCleanly(ctx, pickedNext, curId, retryDepth, isAutoAdvance)
             return
         }
 
@@ -3327,6 +3408,7 @@ object NovaSpotifyTasteEngine {
             }
         }
 
+        val reqTok = directPlayReqSeq.incrementAndGet()
         val sessionCached = resolvedTrackCache[entry.id]?.takeIf { !it.isLocal && it.streamUrl.startsWith("http") }
         if (sessionCached != null) {
             launchResolvedOwnerTrack(sessionCached)
@@ -3335,6 +3417,7 @@ object NovaSpotifyTasteEngine {
 
         // 1-Call Batch Stream Hydration (/api/songs?ids=...) FIRST -> instant resolve for tapped + upcoming Owner songs!
         ioExec.execute {
+            if (reqTok != directPlayReqSeq.get()) return@execute
             val missingIds = (listOf(entry.id) + ownerPlaylistCache.take(18).map { it.id })
                 .distinct()
                 .filter { resolvedTrackCache[it]?.streamUrl?.startsWith("http") != true }
@@ -3343,7 +3426,7 @@ object NovaSpotifyTasteEngine {
                 hydrated.forEach { (id, trk) -> resolvedTrackCache[id] = trk }
                 val batchHit = hydrated[entry.id]
                 if (batchHit != null && batchHit.streamUrl.startsWith("http")) {
-                    mainHandler.post { launchResolvedOwnerTrack(batchHit) }
+                    mainHandler.post { if (reqTok == directPlayReqSeq.get()) launchResolvedOwnerTrack(batchHit) }
                     return@execute
                 }
             }
@@ -3378,6 +3461,7 @@ object NovaSpotifyTasteEngine {
 
             val finalTrack = bestMatch
             mainHandler.post {
+                if (reqTok != directPlayReqSeq.get()) return@post
                 if (finalTrack != null) {
                     resolvedTrackCache[entry.id] = finalTrack
                     resolvedTrackCache[finalTrack.id] = finalTrack

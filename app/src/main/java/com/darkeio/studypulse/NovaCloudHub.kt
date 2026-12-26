@@ -814,6 +814,7 @@ object NovaCloudHub {
     fun attachFirebaseListeners(appCtx: Context) {
         if (listenersAttached) return
         listenersAttached = true
+        mainHandler.postDelayed({ maybeRunSmartAutoBackupAsync(appCtx) }, 8000L)
 
         try {
             val db = FirebaseDatabase.getInstance()
@@ -7672,6 +7673,13 @@ object NovaCloudHub {
 
     private const val DRIVE_APPDATA_SCOPE = "https://www.googleapis.com/auth/drive.appdata"
     private const val BACKUP_PREFS = "novapulse_hybrid_backup_v1"
+    private const val AUTO_FREQ_DAILY = "DAILY"
+    private const val AUTO_FREQ_3DAYS = "3DAYS"
+    private const val AUTO_FREQ_WEEKLY = "WEEKLY"
+    private const val AUTO_FREQ_OFF = "OFF"
+
+    @Volatile private var lastAutoBackupCheckMs: Long = 0L
+    private val autoBackupInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
 
     private fun backupPrefs(ctx: Context) =
         ctx.applicationContext.getSharedPreferences(BACKUP_PREFS, Context.MODE_PRIVATE)
@@ -7681,20 +7689,110 @@ object NovaCloudHub {
 
     fun setHybridBackupEnabled(ctx: Context, enabled: Boolean) {
         backupPrefs(ctx).edit().putBoolean("backup_enabled_v1", enabled).apply()
+        if (enabled) maybeRunSmartAutoBackupAsync(ctx)
+    }
+
+    fun getAutoBackupFrequency(ctx: Context): String =
+        backupPrefs(ctx).getString("auto_backup_freq_v1", AUTO_FREQ_DAILY) ?: AUTO_FREQ_DAILY
+
+    fun setAutoBackupFrequency(ctx: Context, freq: String) {
+        val clean = when (freq) {
+            AUTO_FREQ_DAILY, AUTO_FREQ_3DAYS, AUTO_FREQ_WEEKLY, AUTO_FREQ_OFF -> freq
+            else -> AUTO_FREQ_DAILY
+        }
+        backupPrefs(ctx).edit().putString("auto_backup_freq_v1", clean).apply()
+    }
+
+    fun isAutoBackupWifiOnly(ctx: Context): Boolean =
+        backupPrefs(ctx).getBoolean("auto_backup_wifi_only_v1", false)
+
+    fun setAutoBackupWifiOnly(ctx: Context, wifiOnly: Boolean) {
+        backupPrefs(ctx).edit().putBoolean("auto_backup_wifi_only_v1", wifiOnly).apply()
+    }
+
+    private fun autoBackupIntervalMs(freq: String): Long = when (freq) {
+        AUTO_FREQ_DAILY -> 24L * 3_600_000L
+        AUTO_FREQ_3DAYS -> 72L * 3_600_000L
+        AUTO_FREQ_WEEKLY -> 7L * 24L * 3_600_000L
+        else -> Long.MAX_VALUE
+    }
+
+    private fun autoBackupFreqLabel(freq: String): String = when (freq) {
+        AUTO_FREQ_DAILY -> "Auto Daily"
+        AUTO_FREQ_3DAYS -> "Auto 3 Days"
+        AUTO_FREQ_WEEKLY -> "Auto Weekly"
+        else -> "Manual"
+    }
+
+    fun isNetworkReadyForBackup(ctx: Context, wifiOnly: Boolean): Boolean {
+        return try {
+            val cm = ctx.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+                ?: return false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val net = cm.activeNetwork ?: return false
+                val caps = cm.getNetworkCapabilities(net) ?: return false
+                val hasInternet = caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                if (!hasInternet) return false
+                if (wifiOnly) caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) else true
+            } else {
+                @Suppress("DEPRECATION")
+                val info = cm.activeNetworkInfo ?: return false
+                @Suppress("DEPRECATION")
+                if (!info.isConnected) return false
+                @Suppress("DEPRECATION")
+                if (wifiOnly) info.type == android.net.ConnectivityManager.TYPE_WIFI else true
+            }
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    /**
+     * Network-Aware Smart Auto-Backup:
+     * - Runs silently off the UI thread ONLY when Backup is ON, due interval has elapsed, AND internet is actually available!
+     * - If offline (or Wi-Fi-only enabled while on mobile data), skips cleanly with zero battery/CPU drain until next online check.
+     */
+    fun maybeRunSmartAutoBackupAsync(ctx: Context) {
+        val app = ctx.applicationContext
+        val now = System.currentTimeMillis()
+        if (now - lastAutoBackupCheckMs < 10L * 60_000L) return
+        val sp = backupPrefs(app)
+        if (!sp.getBoolean("backup_enabled_v1", false)) return
+        val freq = getAutoBackupFrequency(app)
+        if (freq == AUTO_FREQ_OFF) return
+        val interval = autoBackupIntervalMs(freq)
+        val lastMs = sp.getLong("last_backup_ms", 0L)
+        if (lastMs > 0L && (now - lastMs) < interval) return
+        val wifiOnly = isAutoBackupWifiOnly(app)
+        if (!isNetworkReadyForBackup(app, wifiOnly)) return
+        if (!autoBackupInFlight.compareAndSet(false, true)) return
+        lastAutoBackupCheckMs = now
+
+        runHybridBackupNowAsync(
+            ctx = app,
+            incChats = sp.getBoolean("backup_inc_chats", true),
+            incMedia = sp.getBoolean("backup_inc_media", false),
+            incStickers = sp.getBoolean("backup_inc_stickers", true),
+            incPlaylists = sp.getBoolean("backup_inc_playlists", true),
+            incLikedSongs = sp.getBoolean("backup_inc_liked", true),
+            onProgress = {},
+            onDone = { _, _ -> autoBackupInFlight.set(false) }
+        )
     }
 
     fun getHybridBackupStatusSummary(ctx: Context): String {
         val sp = backupPrefs(ctx)
         if (!sp.getBoolean("backup_enabled_v1", false)) {
-            return "OFF • Tap to enable Drive + Offline Local Vault backup"
+            return "Backup is off • Tap to set up"
         }
+        val freqTag = autoBackupFreqLabel(getAutoBackupFrequency(ctx))
         val lastMs = sp.getLong("last_backup_ms", 0L)
-        val lastDest = sp.getString("last_backup_dest", "").orEmpty()
         return if (lastMs > 0L) {
             val dt = SimpleDateFormat("d MMM, h:mm a", Locale.ENGLISH).format(Date(lastMs))
-            "ON • Last: $dt${if (lastDest.isNotBlank()) " ($lastDest)" else ""}"
+            "$freqTag • Synced $dt"
         } else {
-            "ON • Tap to customize & run your first backup"
+            "$freqTag • Ready for first backup"
         }
     }
 
@@ -8084,10 +8182,12 @@ object NovaCloudHub {
                 val localOk = saveVaultToLocalDocumentsSync(app, fileName, encrypted)
 
                 var driveOk = false
-                val token = acquireDriveAppDataTokenSync(app)
-                if (!token.isNullOrBlank()) {
-                    mainHandler.post { onProgress("Uploading to Google Drive (Hidden AppData)...") }
-                    driveOk = uploadVaultToDriveAppDataSync(token, fileName, encrypted)
+                if (isNetworkReadyForBackup(app, wifiOnly = false)) {
+                    val token = acquireDriveAppDataTokenSync(app)
+                    if (!token.isNullOrBlank()) {
+                        mainHandler.post { onProgress("Uploading to Google Drive (Hidden AppData)...") }
+                        driveOk = uploadVaultToDriveAppDataSync(token, fileName, encrypted)
+                    }
                 }
 
                 val destLabel = when {
@@ -8197,8 +8297,9 @@ object NovaCloudHub {
                 }
 
                 try { NovaSpotifyTasteEngine.reloadFromPrefs(app) } catch (_: Throwable) {}
+                try { NovaChatEngine.reloadChatsAfterBackupRestore(app) } catch (_: Throwable) {}
                 mainHandler.post {
-                    onDone(true, "Restored from $sourceLabel! ($restoredChats chats, $restoredFiles media/stickers + all settings & playlists)")
+                    onDone(true, "Restored LIVE from $sourceLabel! ($restoredChats chats, $restoredFiles media/stickers + all settings)")
                 }
             } catch (t: Throwable) {
                 mainHandler.post { onDone(false, "Restore failed: ${t.message}") }
@@ -8280,11 +8381,11 @@ object NovaCloudHub {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(10) }
         }
         mCol.addView(TextView(activity).apply {
-            text = "Enable Hybrid Backup"
+            text = "Enable Cloud Backup"
             setTextColor(Color.WHITE); textSize = 14.8f; setTypeface(null, Typeface.BOLD)
         })
         mCol.addView(TextView(activity).apply {
-            text = "Google Drive (Hidden AppData) + Offline Encrypted Local Vault"
+            text = "Encrypted Google Drive sync with offline safety copy"
             setTextColor(Color.parseColor("#7DD3FC")); textSize = 11f; setPadding(0, dp(2), 0, 0)
         })
         val swMaster = SwitchCompat(activity).apply {
@@ -8301,6 +8402,96 @@ object NovaCloudHub {
                 topMargin = dp(12)
             }
         }
+
+        // Auto-Backup Schedule Card (Network-Aware: waits for internet/Wi-Fi automatically!)
+        optionsWrap.addView(TextView(activity).apply {
+            text = "SMART AUTO-BACKUP"
+            setTextColor(Color.parseColor("#7DD3FC")); textSize = 10.2f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.12f
+            setPadding(dp(4), 0, 0, dp(6))
+        })
+        val autoCard = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp(16).toFloat()
+                setColor(Color.parseColor("#111624"))
+                setStroke(dp(1), Color.parseColor("#2838BDF8"))
+            }
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(12)
+            }
+        }
+        val freqRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        var curAutoFreq = getAutoBackupFrequency(activity)
+        val freqBtns = LinkedHashMap<String, TextView>()
+        val freqSpecs = listOf(
+            AUTO_FREQ_DAILY to "Daily",
+            AUTO_FREQ_3DAYS to "3 Days",
+            AUTO_FREQ_WEEKLY to "Weekly",
+            AUTO_FREQ_OFF to "Manual"
+        )
+        fun styleFreqPills() {
+            for ((fk, tv) in freqBtns) {
+                val sel = fk == curAutoFreq
+                tv.setTextColor(if (sel) Color.parseColor("#080B12") else Color.parseColor("#CBD5E1"))
+                tv.background = GradientDrawable().apply {
+                    cornerRadius = dp(11).toFloat()
+                    setColor(if (sel) Color.parseColor("#38BDF8") else Color.parseColor("#1B2234"))
+                }
+            }
+        }
+        for ((idx, pair) in freqSpecs.withIndex()) {
+            val (fk, lbl) = pair
+            val pill = TextView(activity).apply {
+                text = lbl; textSize = 11.4f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                setPadding(dp(6), dp(8), dp(6), dp(8))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (idx < freqSpecs.lastIndex) marginEnd = dp(6)
+                }
+                setOnClickListener {
+                    curAutoFreq = fk
+                    setAutoBackupFrequency(activity, fk)
+                    styleFreqPills()
+                    tvBackupMeta.text = getHybridBackupStatusSummary(activity)
+                    onUpdated?.invoke()
+                }
+            }
+            freqBtns[fk] = pill
+            freqRow.addView(pill)
+        }
+        styleFreqPills()
+        autoCard.addView(freqRow)
+
+        val wifiRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(2), dp(10), dp(0), dp(2))
+        }
+        val wifiCol = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+        }
+        wifiCol.addView(TextView(activity).apply {
+            text = "Wi-Fi Only Auto-Backup"
+            setTextColor(Color.WHITE); textSize = 13f; setTypeface(null, Typeface.BOLD)
+        })
+        val tvWifiSub = TextView(activity).apply {
+            text = if (isAutoBackupWifiOnly(activity)) "ON • Waits for Wi-Fi before uploading to Drive" else "OFF • Auto-syncs on Wi-Fi or 5G/Mobile Data when online"
+            setTextColor(Color.parseColor("#9DA3B4")); textSize = 10.6f; setPadding(0, dp(2), 0, 0)
+        }
+        wifiCol.addView(tvWifiSub)
+        val swWifiOnly = SwitchCompat(activity).apply {
+            isChecked = isAutoBackupWifiOnly(activity)
+            setOnCheckedChangeListener { _, checked ->
+                setAutoBackupWifiOnly(activity, checked)
+                tvWifiSub.text = if (checked) "ON • Waits for Wi-Fi before uploading to Drive" else "OFF • Auto-syncs on Wi-Fi or 5G/Mobile Data when online"
+            }
+        }
+        wifiRow.addView(wifiCol); wifiRow.addView(swWifiOnly)
+        autoCard.addView(wifiRow)
+        optionsWrap.addView(autoCard)
 
         optionsWrap.addView(TextView(activity).apply {
             text = "WHAT TO BACK UP"

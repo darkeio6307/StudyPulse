@@ -297,11 +297,12 @@ class NovaSpotifyMusicUi(
             return existing
         }
         recycleMoonAvatarBitmap()
-        val sz = 144
+        val sz = 192
         val bmp = try { Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888) } catch (_: Throwable) { return null }
         val cx = (sz - 1) * 0.5
         val cy = (sz - 1) * 0.5
-        val r = sz * 0.435
+        // Larger, floating telescope-grade lunar sphere with transparent soft moonlight halo (ZERO black box!)
+        val r = sz * 0.395
 
         // Sun direction in lunar plane: phase 0=new (behind), 0.25=right lit, 0.5=full (front), 0.75=left lit
         val theta = info.phase * Math.PI * 2.0
@@ -309,29 +310,28 @@ class NovaSpotifyMusicUi(
         val szDir = -kotlin.math.cos(theta)
         val pixels = IntArray(sz * sz)
 
-        // Realistic major lunar maria (dark basalt plains): (cx, cy, rx, ry, darkness)
+        // Authentic major lunar maria (dark basalt plains): (cx, cy, rx, ry, darkness)
         val maria = arrayOf(
-            doubleArrayOf(-0.34, -0.06, 0.34, 0.44, 0.30), // Oceanus Procellarum
-            doubleArrayOf(-0.18, -0.34, 0.28, 0.24, 0.28), // Mare Imbrium
-            doubleArrayOf(0.16, -0.26, 0.22, 0.20, 0.26),  // Mare Serenitatis
-            doubleArrayOf(0.28, 0.04, 0.24, 0.22, 0.27),   // Mare Tranquillitatis
-            doubleArrayOf(0.42, 0.24, 0.16, 0.18, 0.22),   // Mare Fecunditatis
-            doubleArrayOf(0.56, -0.18, 0.12, 0.11, 0.24),  // Mare Crisium
-            doubleArrayOf(-0.16, 0.24, 0.22, 0.18, 0.20),  // Mare Nubium
-            doubleArrayOf(-0.38, 0.30, 0.14, 0.14, 0.19)   // Mare Humorum
+            doubleArrayOf(-0.34, -0.06, 0.34, 0.44, 0.32), // Oceanus Procellarum
+            doubleArrayOf(-0.18, -0.34, 0.28, 0.24, 0.30), // Mare Imbrium
+            doubleArrayOf(0.16, -0.26, 0.22, 0.20, 0.28),  // Mare Serenitatis
+            doubleArrayOf(0.28, 0.04, 0.24, 0.22, 0.29),   // Mare Tranquillitatis
+            doubleArrayOf(0.42, 0.24, 0.16, 0.18, 0.23),   // Mare Fecunditatis
+            doubleArrayOf(0.56, -0.18, 0.12, 0.11, 0.26),  // Mare Crisium
+            doubleArrayOf(-0.16, 0.24, 0.22, 0.18, 0.22),  // Mare Nubium
+            doubleArrayOf(-0.38, 0.30, 0.14, 0.14, 0.20)   // Mare Humorum
         )
 
-        // Small crater rings: (cx, cy, rad, depth)
+        // Crisp crater basins & sunlit rims: (cx, cy, rad, depth)
         val craters = arrayOf(
-            doubleArrayOf(-0.10, 0.56, 0.095, 0.12), // Tycho (bright southern highland crater)
-            doubleArrayOf(-0.22, -0.08, 0.085, 0.10), // Copernicus
-            doubleArrayOf(-0.42, 0.04, 0.065, 0.08),  // Kepler
-            doubleArrayOf(0.06, -0.44, 0.075, 0.09),  // Plato
-            doubleArrayOf(0.32, -0.42, 0.070, 0.08),  // Aristoteles
-            doubleArrayOf(0.18, 0.34, 0.085, 0.09)    // Theophilus
+            doubleArrayOf(-0.10, 0.56, 0.098, 0.13), // Tycho
+            doubleArrayOf(-0.22, -0.08, 0.088, 0.11), // Copernicus
+            doubleArrayOf(-0.42, 0.04, 0.068, 0.09),  // Kepler
+            doubleArrayOf(0.06, -0.44, 0.078, 0.10),  // Plato
+            doubleArrayOf(0.32, -0.42, 0.072, 0.09),  // Aristoteles
+            doubleArrayOf(0.18, 0.34, 0.088, 0.10)    // Theophilus
         )
 
-        val spaceBg = Color.parseColor("#05070D")
         for (y in 0 until sz) {
             val dy = (y - cy) / r
             val dy2 = dy * dy
@@ -340,50 +340,47 @@ class NovaSpotifyMusicUi(
                 val dx = (x - cx) / r
                 val dist2 = dx * dx + dy2
 
-                if (dist2 > 1.04) {
-                    // Subtle soft moonlight outer halo on pitch-black space background
+                if (dist2 >= 1.0) {
+                    // Pure transparent moonlight aura that blends seamlessly onto the dark frosted glass header!
                     val dNorm = kotlin.math.sqrt(dist2)
-                    val glow = ((1.22 - dNorm) / 0.22).coerceIn(0.0, 1.0)
-                    val g2 = glow * glow * (0.14 + 0.24 * info.illumination)
-                    val br = (5.0 + 185.0 * g2).toInt().coerceIn(0, 255)
-                    val bg = (7.0 + 200.0 * g2).toInt().coerceIn(0, 255)
-                    val bb = (13.0 + 225.0 * g2).toInt().coerceIn(0, 255)
-                    pixels[row + x] = (0xFF shl 24) or (br shl 16) or (bg shl 8) or bb
+                    if (dNorm < 1.26) {
+                        val glow = ((1.26 - dNorm) / 0.26).coerceIn(0.0, 1.0)
+                        val dirBias = (0.45 + 0.55 * ((dx / dNorm) * sx + 0.55).coerceIn(0.0, 1.0))
+                        val auraStrength = glow * glow * glow * (0.20 + 0.42 * info.illumination) * dirBias
+                        val aOut = (auraStrength * 255.0).toInt().coerceIn(0, 190)
+                        if (aOut > 1) {
+                            pixels[row + x] = (aOut shl 24) or (214 shl 16) or (228 shl 8) or 255
+                        }
+                    }
                     continue
                 }
 
                 val edgeDist = kotlin.math.sqrt(dist2)
-                val edgeAlpha = ((1.02 - edgeDist) / 0.055).coerceIn(0.0, 1.0)
-                if (edgeAlpha <= 0.001) {
-                    pixels[row + x] = spaceBg
-                    continue
-                }
-
+                val edgeAlpha = ((1.0 - edgeDist) / 0.042).coerceIn(0.0, 1.0)
                 val nz = kotlin.math.sqrt((1.0 - dist2).coerceAtLeast(0.0))
 
-                // Spherical lunar illumination (realistic crisp terminator + Lommel-Seeliger limb look)
+                // Spherical lunar illumination (crisp terminator + Lommel-Seeliger limb brightness)
                 val dot = dx * sx + nz * szDir
-                val rawLit = ((dot + 0.045) / 0.14).coerceIn(0.0, 1.0)
+                val rawLit = ((dot + 0.05) / 0.145).coerceIn(0.0, 1.0)
                 val smoothLit = rawLit * rawLit * (3.0 - 2.0 * rawLit)
-                val lambert = (dot.coerceAtLeast(0.0))
+                val lambert = dot.coerceAtLeast(0.0)
                 val lommel = if (lambert > 0.0001) {
-                    (lambert / (lambert + nz * 0.45 + 0.15)).coerceIn(0.0, 1.0)
+                    (lambert / (lambert + nz * 0.42 + 0.14)).coerceIn(0.0, 1.0)
                 } else 0.0
-                val lightFactor = (smoothLit * (0.34 + 0.66 * lommel)).coerceIn(0.0, 1.0)
+                val lightFactor = (smoothLit * (0.36 + 0.64 * lommel)).coerceIn(0.0, 1.0)
 
-                // Realistic lunar albedo: highlands + dark maria + fine procedural regolith grain + craters
+                // Realistic lunar albedo: bright highlands + dark basalt maria + micro-regolith grain + craters
                 var mariaDark = 0.0
                 for (m in maria) {
                     val mx = (dx - m[0]) / m[2]
                     val my = (dy - m[1]) / m[3]
-                    mariaDark += kotlin.math.exp(-(mx * mx + my * my) * 1.45) * m[4]
+                    mariaDark += kotlin.math.exp(-(mx * mx + my * my) * 1.48) * m[4]
                 }
 
-                // Multi-frequency deterministic surface grain (looks like real lunar photography)
                 val n1 = kotlin.math.sin(dx * 11.3 + dy * 7.9) * kotlin.math.cos(dy * 13.1 - dx * 5.7)
                 val n2 = kotlin.math.sin(dx * 25.7 - dy * 21.3 + n1 * 1.6) * kotlin.math.cos(dx * 19.4 + dy * 29.1)
-                val n3 = kotlin.math.sin(dx * 53.0 + dy * 47.0) * 0.5
-                val grain = (n1 * 0.045 + n2 * 0.030 + n3 * 0.015)
+                val n3 = kotlin.math.sin(dx * 54.0 + dy * 48.0) * 0.5
+                val grain = (n1 * 0.045 + n2 * 0.032 + n3 * 0.016)
 
                 var craterMod = 0.0
                 for (cr in craters) {
@@ -392,40 +389,32 @@ class NovaSpotifyMusicUi(
                     val cd = kotlin.math.sqrt(cdx * cdx + cdy * cdy) / cr[2]
                     if (cd < 1.35) {
                         if (cd < 0.78) {
-                            // Subtle shaded crater basin floor
-                            craterMod -= (1.0 - cd / 0.78) * cr[3] * 0.55
+                            craterMod -= (1.0 - cd / 0.78) * cr[3] * 0.58
                         } else {
-                            // Bright sunlit crater rim / ejecta halo
                             val rim = 1.0 - kotlin.math.abs(cd - 0.96) / 0.39
-                            craterMod += rim.coerceAtLeast(0.0) * cr[3] * 0.85
+                            craterMod += rim.coerceAtLeast(0.0) * cr[3] * 0.88
                         }
                     }
                 }
-                // Bright Tycho highland rays
                 val tyDist = kotlin.math.sqrt((dx + 0.10) * (dx + 0.10) + (dy - 0.56) * (dy - 0.56))
-                val tyGlow = kotlin.math.exp(-tyDist * tyDist * 16.0) * 0.11
+                val tyGlow = kotlin.math.exp(-tyDist * tyDist * 15.0) * 0.13
 
-                val albedo = (0.94 - mariaDark.coerceAtMost(0.42) + grain + craterMod + tyGlow).coerceIn(0.46, 1.08)
-
-                // Subtle limb darkening + tiny earthshine on night side (and fine silver rim on Amavasya)
-                val limb = 0.80 + 0.20 * nz
+                val albedo = (0.98 - mariaDark.coerceAtMost(0.44) + grain + craterMod + tyGlow).coerceIn(0.46, 1.12)
+                val limb = 0.82 + 0.18 * nz
                 val earthshine = if (info.isAmavasya) {
-                    val rimSilver = ((edgeDist - 0.86) / 0.14).coerceIn(0.0, 1.0) * 0.22
-                    0.075 + rimSilver
+                    val rimSilver = ((edgeDist - 0.84) / 0.16).coerceIn(0.0, 1.0) * 0.28
+                    0.095 + rimSilver
                 } else {
-                    0.065
+                    0.09
                 }
                 val finalLuma = (earthshine + (1.0 - earthshine) * lightFactor) * albedo * limb
 
-                // Natural warm-silver lunar white palette (real moon photography tone!)
-                val mr = (242.0 * finalLuma).coerceIn(0.0, 255.0)
-                val mg = (239.0 * finalLuma).coerceIn(0.0, 255.0)
-                val mb = (231.0 * finalLuma + 10.0 * (1.0 - lightFactor)).coerceIn(0.0, 255.0)
-
-                val outR = (5.0 * (1.0 - edgeAlpha) + mr * edgeAlpha).toInt().coerceIn(0, 255)
-                val outG = (7.0 * (1.0 - edgeAlpha) + mg * edgeAlpha).toInt().coerceIn(0, 255)
-                val outB = (13.0 * (1.0 - edgeAlpha) + mb * edgeAlpha).toInt().coerceIn(0, 255)
-                pixels[row + x] = (0xFF shl 24) or (outR shl 16) or (outG shl 8) or outB
+                // Luminous pearl-silver real lunar photography palette
+                val outR = (250.0 * finalLuma).toInt().coerceIn(0, 255)
+                val outG = (247.0 * finalLuma).toInt().coerceIn(0, 255)
+                val outB = (238.0 * finalLuma + 16.0 * (1.0 - lightFactor)).toInt().coerceIn(0, 255)
+                val outA = (edgeAlpha * 255.0).toInt().coerceIn(0, 255)
+                pixels[row + x] = (outA shl 24) or (outR shl 16) or (outG shl 8) or outB
             }
         }
         bmp.setPixels(pixels, 0, sz, 0, 0, sz, sz)
@@ -436,20 +425,51 @@ class NovaSpotifyMusicUi(
 
     private fun bindHeaderAvatarVisual() {
         if (!::ivHeaderAvatar.isInitialized) return
-        if (isNightHeaderActiveNow()) {
+        val nightNow = isNightHeaderActiveNow()
+        if (::headerAvatarRing.isInitialized) {
+            headerAvatarRing.setNightMoonMode(nightNow)
+            val targetPx = dp(if (nightNow) 46 else 38)
+            val lp = headerAvatarRing.layoutParams as? LinearLayout.LayoutParams
+            if (lp != null && (lp.width != targetPx || lp.height != targetPx)) {
+                lp.width = targetPx
+                lp.height = targetPx
+                lp.marginEnd = dp(if (nightNow) 8 else 10)
+                headerAvatarRing.layoutParams = lp
+            }
+            val padPx = if (nightNow) 0 else dp(3)
+            if (headerAvatarRing.paddingLeft != padPx) {
+                headerAvatarRing.setPadding(padPx, padPx, padPx, padPx)
+            }
+        }
+        if (nightNow) {
             val moonBmp = getOrBuildRealMoonAvatarBitmap(computeRealMoonInfo())
             if (moonBmp != null && !moonBmp.isRecycled) {
                 try { Glide.with(activity).clear(ivHeaderAvatar) } catch (_: Throwable) {}
-                ivHeaderAvatar.scaleType = ImageView.ScaleType.CENTER_CROP
+                ivHeaderAvatar.clipToOutline = false
+                ivHeaderAvatar.scaleType = ImageView.ScaleType.FIT_CENTER
                 ivHeaderAvatar.setImageBitmap(moonBmp)
                 return
             }
         }
+        clipCircle(ivHeaderAvatar)
+        ivHeaderAvatar.scaleType = ImageView.ScaleType.CENTER_CROP
         loadThumb(ivHeaderAvatar, prefs.devPhotoUri?.takeIf { it.isNotBlank() }, 96)
     }
 
     private fun syncNightHeaderThemeNow() {
+        val nightNow = isNightHeaderActiveNow()
         bindHeaderAvatarVisual()
+        if (::tvHomeBrandTitle.isInitialized && currentBrandTitleMode == "BRAND") {
+            tvHomeBrandTitle.text = buildBrandTitleSpan()
+            tvHomeBrandTitle.letterSpacing = if (nightNow) 0.025f else 0f
+        }
+        homeHeaderFrostedGlass?.updateStyle(
+            newCornerRadiusPx = dp(27).toFloat(),
+            newTintColor = if (nightNow) Color.parseColor("#84081024") else Color.parseColor("#78121622"),
+            newStrokeColor = if (nightNow) Color.parseColor("#4DBFDBFE") else Color.parseColor("#3DFFFFFF"),
+            newStrokeWidthPx = dp(1).toFloat()
+        )
+        homeHeaderFrostedGlass?.scheduleRefresh(true)
     }
 
     private fun startNightHeaderClockWatcher() {
@@ -2699,6 +2719,13 @@ class NovaSpotifyMusicUi(
     }
 
     private fun buildBrandTitleSpan(): SpannableString {
+        if (isNightHeaderActiveNow()) {
+            return SpannableString("Night Vibes").apply {
+                setSpan(ForegroundColorSpan(Color.parseColor("#F8FAFC")), 0, 6, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                setSpan(ForegroundColorSpan(Color.parseColor("#93C5FD")), 6, 11, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                setSpan(android.text.style.StyleSpan(Typeface.BOLD_ITALIC), 6, 11, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+        }
         return SpannableString("NovaMusic").apply {
             setSpan(ForegroundColorSpan(Color.WHITE), 0, 4, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             setSpan(ForegroundColorSpan(SP_GREEN), 4, 9, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -7903,15 +7930,15 @@ class NovaSpotifyMusicUi(
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(10) }
         }
         nhCol.addView(TextView(activity).apply {
-            text = "Real Moon Avatar (9 PM – 5 AM)"
+            text = "Night Vibes & Moon (9 PM – 5 AM)"
             setTextColor(Color.WHITE); textSize = 14.6f; setTypeface(null, Typeface.BOLD)
         })
         val nightActiveNow = isNightHeaderActiveNow()
         val moonStatusSub = when {
-            !nightFeatOn -> "OFF • Always shows your normal Profile Photo"
-            !nightActiveNow -> "Daytime • Your normal PFP is active (Moon starts at 9 PM)"
-            moonToday.isAmavasya -> "Active: Amavasya • Dark Moon silhouette in PFP"
-            else -> "Active: ${moonToday.phaseName} ($moonPct% lit) in PFP"
+            !nightFeatOn -> "OFF • Shows normal PFP & NovaMusic title"
+            !nightActiveNow -> "Daytime • Switches to Night Vibes + Moon at 9 PM"
+            moonToday.isAmavasya -> "Active: Night Vibes • Amavasya (New Moon)"
+            else -> "Active: Night Vibes • ${moonToday.phaseName} ($moonPct% lit)"
         }
         nhCol.addView(TextView(activity).apply {
             text = moonStatusSub
@@ -12203,8 +12230,16 @@ class NovaSpotifyMusicUi(
         private var pullReady = false
         private var isPulling = false
         private var refreshing = false
+        private var nightMoonMode = false
         private var spinAngle = 0f
         private var spinAnim: ValueAnimator? = null
+
+        fun setNightMoonMode(enabled: Boolean) {
+            if (nightMoonMode != enabled) {
+                nightMoonMode = enabled
+                invalidate()
+            }
+        }
 
         private val ringRect = RectF()
         private val sweepMatrix = Matrix()
@@ -12258,7 +12293,7 @@ class NovaSpotifyMusicUi(
             isPulling = true
             pullProgress = progress.coerceIn(0f, 1.35f)
             pullReady = ready
-            pullArcPaint.color = if (pullProgress > 0.65f) Color.parseColor("#BAE6FD") else SP_GREEN
+            pullArcPaint.color = if (nightMoonMode || pullProgress > 0.65f) Color.parseColor("#BAE6FD") else SP_GREEN
             if (ready) {
                 startSpin()
                 if (!wasReady) {
@@ -12342,7 +12377,7 @@ class NovaSpotifyMusicUi(
 
         override fun onDraw(canvas: Canvas) {
             val s = minOf(width, height).toFloat()
-            if (s > 4f) {
+            if (s > 4f && !nightMoonMode) {
                 canvas.drawCircle(width * 0.5f, height * 0.5f, s * 0.5f - idleRingPaint.strokeWidth * 0.5f, fillPaint)
             }
             super.onDraw(canvas)
@@ -12380,7 +12415,9 @@ class NovaSpotifyMusicUi(
                     }
                 }
                 else -> {
-                    canvas.drawCircle(cx, cy, r, idleRingPaint)
+                    if (!nightMoonMode) {
+                        canvas.drawCircle(cx, cy, r, idleRingPaint)
+                    }
                 }
             }
         }

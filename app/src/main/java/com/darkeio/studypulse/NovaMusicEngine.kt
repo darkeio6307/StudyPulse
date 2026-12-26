@@ -65,6 +65,43 @@ data class NovaOnlinePlaylist(
     val isAiCurated: Boolean = false
 )
 
+data class NovaTrackRichMeta(
+    val playCount: Long = 0L,
+    val label: String = "",
+    val language: String = "",
+    val year: String = "",
+    val albumId: String = "",
+    val albumName: String = "",
+    val isExplicit: Boolean = false,
+    val hasLyrics: Boolean = false,
+    val musicDirectors: String = "",
+    val lyricists: String = ""
+)
+
+data class NovaArtistSummary(
+    val id: String,
+    val name: String,
+    val role: String,
+    val artworkUrl: String?
+)
+
+data class NovaGlobalSearchResult(
+    val topSongs: List<NovaTrack>,
+    val playlists: List<NovaOnlinePlaylist>,
+    val albums: List<NovaAlbum>,
+    val artists: List<NovaArtistSummary>
+)
+
+data class NovaJioSaavnLinkResolved(
+    val type: String, // "SONG", "ALBUM", "PLAYLIST"
+    val title: String,
+    val subtitle: String,
+    val artworkUrl: String?,
+    val tracks: List<NovaTrack>,
+    val albumId: String = "",
+    val playlistId: String = ""
+)
+
 data class NovaArtistInfo(
     val id: String,
     val name: String,
@@ -185,7 +222,7 @@ data class NovaAiEndpointHealth(
 }
 
 /**
- * NovaMusicEngine v5.1 — Spotify & YouTube Music Style Smart Autoplay Engine:
+ * NovaMusicEngine v5.2 — Zero-Kachra Autoplay + Global Search + Native Lyrics + Batch Hydration:
  * - Zero repeats: tracks both IDs AND normalized song titles (prevents remix/re-upload loops)
  * - Background Prefetched Up-Next Radio Queue: blends song-similarity API + related artists + mood/vibe seeds
  * - Automatic AudioFocus handling + Sleep Timer + Safe auto-skip on dead streams
@@ -290,13 +327,17 @@ object NovaMusicEngine {
     const val SEARCH_FILTER_BALANCED = "BALANCED"
     const val SEARCH_FILTER_STRICT = "STRICT"
 
-    private data class TrackQualityMeta(
-        val playCount: Long,
-        val label: String,
-        val language: String,
-        val year: String
-    )
-    private val trackQualityMetaMap = ConcurrentHashMap<String, TrackQualityMeta>()
+    private val trackQualityMetaMap = ConcurrentHashMap<String, NovaTrackRichMeta>()
+
+    fun getTrackRichMeta(trackId: String): NovaTrackRichMeta? = trackQualityMetaMap[trackId]
+
+    fun formatPlayCountShort(plays: Long): String = when {
+        plays >= 1_000_000_000L -> String.format(Locale.ENGLISH, "%.1fB Plays", plays / 1_000_000_000.0)
+        plays >= 1_000_000L -> String.format(Locale.ENGLISH, "%.1fM Plays", plays / 1_000_000.0)
+        plays >= 1_000L -> String.format(Locale.ENGLISH, "%.1fK Plays", plays / 1_000.0)
+        plays > 0L -> "$plays Plays"
+        else -> ""
+    }
 
     private data class LiveInternetEvidenceBundle(
         val exactLyricsHit: Pair<String, String>?,
@@ -2950,6 +2991,62 @@ object NovaMusicEngine {
         return OFFICIAL_MUSIC_LABELS.any { low.contains(it) }
     }
 
+    private val AUTOPLAY_HARD_KACHRA_WORDS = listOf(
+        "dj ", " dj", "dj remix", "dj mix", "bassboster", "bassbooster", "bass boosted",
+        "vibration mix", "competition mix", "sound check", "dhol mix", "garba mixing", "kolhapur",
+        "ghazal", "gajal", "qawwali", "bhajan", "aarti", "chalisa", "mantra", "katha", "pravachan",
+        "naat", "devotional", "shayari", "shayri", "poetry", "poet", "kavita", "nazm", "mushaira",
+        "karaoke", "instrumental", "8d audio", "8d song", "ringtone", "whatsapp status", "status video",
+        "slowed", "reverb", "sped up", "speed up", "nightcore", "chipmunk", "lofi flip", "lofi mix",
+        "lo-fi remix", "mashup", "non stop", "non-stop", "jukebox", "medley", "mixtape", "club mix",
+        "cover version", "acoustic cover", "tribute", "parody", "funny", "comedy", "standup",
+        "dialogue", "monologue", "podcast", "episode", "interview", "speech", "audiobook", "news",
+        "bgm", "theme music", "teaser", "trailer", "promo", "orchestra", "recitation",
+        "nagpuri", "khortha", "santhali", "chhattisgarhi", "haryanvi dj", "bhojpuri dj",
+        "marwadi", "rajasthani dj", "garhwali", "kumaoni", "maithili", "odia dj", "bhojpuri arkestra",
+        "arkestra", "gaon dikhadu", "dikhadu", "farukha", "kiklikalerdi", "sultan khurana",
+        "tiktok", "viral songs 202", "trending songs 202", "top hits 202", "female version",
+        "male version", "sad version", "punjabi version", "hindi version", "reprise", "unplugged"
+    )
+
+    /**
+     * IRONCLAD ZERO-KACHRA AUTOPLAY GATE:
+     * Ensures Auto-Next / Smart Radio / Endless Feed NEVER slip in DJ remixes, ghazals, covers,
+     * regional spam, short clips, jukeboxes, or obscure zero-budget uploads between real songs!
+     */
+    fun isAutoplayCleanTrack(context: Context, track: NovaTrack): Boolean {
+        if (track.isLocal) return true
+        val titleTrim = track.title.trim()
+        if (titleTrim.isBlank() || titleTrim.length > 68) return false
+
+        // Reject ultra-short status/ringtone clips (<60s) and long jukeboxes/podcasts (>11 min)
+        if (track.durationMs in 1L..59_999L || track.durationMs > 660_000L) return false
+
+        val meta = trackQualityMetaMap[track.id]
+        val combined = "${track.title} ${track.artist} ${meta?.label.orEmpty()} ${meta?.albumName.orEmpty()}".lowercase(Locale.ENGLISH)
+        if (AUTOPLAY_HARD_KACHRA_WORDS.any { combined.contains(it) }) return false
+        if (NovaSpotifyTasteEngine.isJunkOrPoetryTrack(track)) return false
+        if (NovaSpotifyTasteEngine.isArtistBlocked(track.artist)) return false
+
+        if (meta != null) {
+            val officialLbl = isOfficialLabel(meta.label)
+            // Block obscure non-official spam uploads (<25,000 plays without a recognized studio label)
+            if (meta.playCount in 1L..24_999L && !officialLbl) return false
+
+            // Enforce language fence using official API language tag when present
+            val apiLang = meta.language.trim()
+            if (apiLang.isNotBlank() && !apiLang.equals("unknown", true)) {
+                val lp = NovaSpotifyTasteEngine.getLanguageProfile(context)
+                val secLangs = NovaSpotifyTasteEngine.getSecondaryLanguages(context)
+                val allowedLang = apiLang.equals(lp.primaryLanguage, true) ||
+                    secLangs.any { it.equals(apiLang, true) } ||
+                    (lp.primaryLanguage.equals("Hindi", true) && (apiLang.equals("Urdu", true) || apiLang.equals("Hindustani", true)))
+                if (!allowedLang) return false
+            }
+        }
+        return true
+    }
+
     fun rankAndFilterTracksForQuality(
         context: Context,
         tracks: List<NovaTrack>,
@@ -5103,6 +5200,366 @@ Rules:
         }
     }
 
+    /**
+     * Spotify-Style Unified Global Search (/api/search?query=...):
+     * Fetches Top Songs + Curated Playlists + Artists + Albums in a single fast request,
+     * with automatic typo correction, anti-DJ/kachra filtering, and clean fallback enrichment!
+     */
+    fun searchGlobalAll(
+        context: Context,
+        rawQuery: String,
+        onResult: (NovaGlobalSearchResult) -> Unit
+    ) {
+        val cleanQ = normalizeGlobalMusicQuery(rawQuery.trim()).ifBlank { rawQuery.trim() }
+        if (cleanQ.isBlank()) {
+            onResult(NovaGlobalSearchResult(emptyList(), emptyList(), emptyList(), emptyList()))
+            return
+        }
+        val appCtx = context.applicationContext
+        val qLow = cleanQ.lowercase(Locale.ENGLISH)
+        val mirrors = getBaseApiMirrors(appCtx)
+        val encoded = URLEncoder.encode(cleanQ, "UTF-8")
+
+        executor.execute {
+            val songsOut = LinkedHashMap<String, NovaTrack>()
+            val playlistsOut = LinkedHashMap<String, NovaOnlinePlaylist>()
+            val albumsOut = LinkedHashMap<String, NovaAlbum>()
+            val artistsOut = LinkedHashMap<String, NovaArtistSummary>()
+
+            for (base in mirrors) {
+                val cleanBase = base.trimEnd('/')
+                val urls = listOf(
+                    "$cleanBase/api/search?query=$encoded",
+                    "$cleanBase/search?query=$encoded"
+                )
+                var gotAny = false
+                for (u in urls) {
+                    val body = httpGet(u) ?: continue
+                    try {
+                        val root = JSONObject(body)
+                        val data = root.optJSONObject("data") ?: root
+
+                        // 1. Playlists
+                        val pRes = data.optJSONObject("playlists")?.optJSONArray("results")
+                        if (pRes != null) {
+                            val parsedP = parseSaavnPlaylistsResponse(JSONObject().put("results", pRes).toString())
+                            for (p in parsedP) playlistsOut[p.id] = p
+                        }
+                        // 2. Albums
+                        val aRes = data.optJSONObject("albums")?.optJSONArray("results")
+                        if (aRes != null) {
+                            val parsedA = parseSaavnAlbumsResponse(JSONObject().put("results", aRes).toString())
+                            for (a in parsedA) albumsOut[a.id] = a
+                        }
+                        // 3. Artists
+                        val arRes = data.optJSONObject("artists")?.optJSONArray("results")
+                        if (arRes != null) {
+                            for (i in 0 until arRes.length()) {
+                                val o = arRes.optJSONObject(i) ?: continue
+                                val id = o.optString("id", "").trim()
+                                val name = decodeHtml(o.optString("title", o.optString("name", ""))).trim()
+                                if (id.isBlank() || name.isBlank()) continue
+                                val img = extractBestMediaUrl(o.optJSONArray("image"))
+                                val role = decodeHtml(o.optString("description", o.optString("role", "Artist"))).ifBlank { "Artist" }
+                                artistsOut[id] = NovaArtistSummary(id, name, role, img)
+                            }
+                        }
+                        // 4. Songs (NOTE: /api/search songs often omit downloadUrl -> hydrate playable songs via searchWithGlobalSmartResolveSync!)
+                        val sRes = data.optJSONObject("songs")?.optJSONArray("results")
+                        if (sRes != null) {
+                            val parsedS = parseSaavnResponse(JSONObject().put("results", sRes).toString())
+                            for (s in parsedS) songsOut[s.id] = s
+                        }
+                        if (playlistsOut.isNotEmpty() || albumsOut.isNotEmpty() || artistsOut.isNotEmpty() || songsOut.isNotEmpty()) {
+                            fastestWorkingMirror = cleanBase
+                            gotAny = true
+                            break
+                        }
+                    } catch (_: Throwable) {}
+                }
+                if (gotAny) break
+            }
+
+            // Always fetch playable, quality-ranked HD songs so Songs section in "All" is 100% playable & kachra-free!
+            val rankedSongs = searchWithGlobalSmartResolveSync(appCtx, mirrors, cleanQ, 12, forceStrictOfficial = false)
+            for (t in rankedSongs) {
+                if (!songsOut.containsKey(t.id)) songsOut[t.id] = t
+            }
+
+            // If user searched Reels/Instagram/Trending and playlists are sparse, enrich with editorial playlists!
+            if (playlistsOut.size < 4 && (qLow.contains("instagram") || qLow.contains("reel") || qLow.contains("trending") || qLow.contains("viral"))) {
+                val encExtra = URLEncoder.encode("viral reels hindi", "UTF-8")
+                for (base in mirrors) {
+                    val b = httpGet("${base.trimEnd('/')}/api/search/playlists?query=$encExtra&limit=6&page=1") ?: continue
+                    val extraP = parseSaavnPlaylistsResponse(b)
+                    if (extraP.isNotEmpty()) {
+                        for (p in extraP) if (!playlistsOut.containsKey(p.id)) playlistsOut[p.id] = p
+                        break
+                    }
+                }
+            }
+
+            val cleanPlaylists = playlistsOut.values.sortedWith(
+                compareBy<NovaOnlinePlaylist>(
+                    { if (isSpammyCollectionTitle(it.title, it.subtitle, qLow)) 1 else 0 },
+                    { -it.songCount }
+                )
+            ).take(6)
+
+            val cleanAlbums = albumsOut.values.sortedBy {
+                if (isSpammyCollectionTitle(it.title, it.artist, qLow)) 1 else 0
+            }.take(5)
+
+            val cleanArtists = artistsOut.values
+                .filterNot { NovaSpotifyTasteEngine.isArtistBlocked(it.name) }
+                .take(5)
+
+            val finalSongs = rankAndFilterTracksForQuality(appCtx, songsOut.values.toList(), cleanQ).take(8)
+            mainHandler.post {
+                onResult(NovaGlobalSearchResult(finalSongs, cleanPlaylists, cleanAlbums, cleanArtists))
+            }
+        }
+    }
+
+    /**
+     * Dedicated Artists Search Tab (/api/search/artists?query=...&limit=16&page=...)
+     */
+    fun searchOnlineArtists(
+        context: Context,
+        query: String,
+        page: Int = 1,
+        onResult: (List<NovaArtistSummary>) -> Unit
+    ) {
+        val cleanQ = normalizeGlobalMusicQuery(query.trim()).ifBlank { query.trim() }
+        if (cleanQ.isBlank()) {
+            onResult(emptyList())
+            return
+        }
+        val mirrors = getBaseApiMirrors(context)
+        val encoded = URLEncoder.encode(cleanQ, "UTF-8")
+        val pg = page.coerceAtLeast(1)
+        executor.execute {
+            val out = LinkedHashMap<String, NovaArtistSummary>()
+            for (base in mirrors) {
+                val cleanBase = base.trimEnd('/')
+                val urls = listOf(
+                    "$cleanBase/api/search/artists?query=$encoded&limit=16&page=$pg",
+                    "$cleanBase/search/artists?query=$encoded&limit=16&page=$pg"
+                )
+                for (u in urls) {
+                    val body = httpGet(u) ?: continue
+                    try {
+                        val root = JSONObject(body)
+                        val arr = root.optJSONObject("data")?.optJSONArray("results")
+                            ?: root.optJSONArray("data")
+                            ?: root.optJSONArray("results")
+                            ?: continue
+                        for (i in 0 until arr.length()) {
+                            val o = arr.optJSONObject(i) ?: continue
+                            val id = o.optString("id", "").trim()
+                            val name = decodeHtml(o.optString("name", o.optString("title", ""))).trim()
+                            if (id.isBlank() || name.isBlank() || out.containsKey(id)) continue
+                            val role = decodeHtml(o.optString("role", o.optString("type", "Artist"))).replaceFirstChar { it.uppercaseChar() }.ifBlank { "Artist" }
+                            val img = extractBestMediaUrl(o.optJSONArray("image"))
+                            out[id] = NovaArtistSummary(id, name, role, img)
+                        }
+                        if (out.isNotEmpty()) {
+                            fastestWorkingMirror = cleanBase
+                            break
+                        }
+                    } catch (_: Throwable) {}
+                }
+                if (out.isNotEmpty()) break
+            }
+            mainHandler.post { onResult(out.values.toList()) }
+        }
+    }
+
+    /**
+     * Paginated Artist Discography (/api/artists/{id}/songs?page=...&sortBy=popularity)
+     */
+    fun fetchArtistMoreSongs(
+        context: Context,
+        artistId: String,
+        page: Int,
+        onResult: (List<NovaTrack>) -> Unit
+    ) {
+        val cleanId = artistId.trim()
+        if (cleanId.isBlank()) {
+            onResult(emptyList())
+            return
+        }
+        val mirrors = getBaseApiMirrors(context)
+        val encId = URLEncoder.encode(cleanId, "UTF-8")
+        val pg = page.coerceAtLeast(0)
+        executor.execute {
+            var found: List<NovaTrack> = emptyList()
+            for (base in mirrors) {
+                val cleanBase = base.trimEnd('/')
+                val urls = listOf(
+                    "$cleanBase/api/artists/$encId/songs?page=$pg&sortBy=popularity",
+                    "$cleanBase/artists/$encId/songs?page=$pg&sortBy=popularity"
+                )
+                for (u in urls) {
+                    val body = httpGet(u) ?: continue
+                    val parsed = parseSaavnAlbumDetailSongs(body).ifEmpty { parseSaavnResponse(body) }
+                    if (parsed.isNotEmpty()) {
+                        fastestWorkingMirror = cleanBase
+                        found = parsed
+                        break
+                    }
+                }
+                if (found.isNotEmpty()) break
+            }
+            mainHandler.post { onResult(found) }
+        }
+    }
+
+    /**
+     * 1-Call Batch Stream URL Hydration (/api/songs?ids=id1,id2,...) — up to 30 songs per call!
+     */
+    fun fetchTracksByIdsSync(context: Context, ids: List<String>): Map<String, NovaTrack> {
+        val cleanIds = ids.map { it.trim() }.filter { it.isNotBlank() && !it.startsWith("local_") && !it.startsWith("s_") }.distinct().take(30)
+        if (cleanIds.isEmpty()) return emptyMap()
+        val mirrors = getBaseApiMirrors(context)
+        val joined = URLEncoder.encode(cleanIds.joinToString(","), "UTF-8")
+        for (base in mirrors) {
+            val cleanBase = base.trimEnd('/')
+            val urls = listOf(
+                "$cleanBase/api/songs?ids=$joined",
+                "$cleanBase/songs?ids=$joined"
+            )
+            for (u in urls) {
+                val body = httpGet(u) ?: continue
+                val parsed = parseSaavnResponse(body)
+                if (parsed.isNotEmpty()) {
+                    fastestWorkingMirror = cleanBase
+                    return parsed.associateBy { it.id }
+                }
+            }
+        }
+        return emptyMap()
+    }
+
+    /**
+     * Native JioSaavn Lyrics Backup (when LRCLIB has no lyrics for Hindi / Punjabi / Bhojpuri tracks!):
+     * Checks /api/songs/{id}/lyrics first, then JioSaavn's official lyrics.getLyrics web API.
+     */
+    fun fetchNativeJioSaavnLyricsSync(context: Context, trackId: String): String? {
+        val cleanId = trackId.trim()
+        if (cleanId.isBlank() || cleanId.startsWith("local_") || cleanId.startsWith("s_")) return null
+        val mirrors = getBaseApiMirrors(context)
+        val encId = URLEncoder.encode(cleanId, "UTF-8")
+
+        fun cleanLyricsHtml(raw: String): String? {
+            val cleaned = decodeHtml(
+                raw.replace(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE), "\n")
+                    .replace(Regex("<[^>]+>"), "")
+            ).trim()
+            return cleaned.takeIf { it.length >= 28 }
+        }
+
+        for (base in mirrors.take(2)) {
+            val cleanBase = base.trimEnd('/')
+            val body = httpGetWithTimeout("$cleanBase/api/songs/$encId/lyrics", 2600, 3200) ?: continue
+            try {
+                val root = JSONObject(body)
+                val data = root.optJSONObject("data") ?: root
+                val raw = data.optString("lyrics", "").trim()
+                val cleaned = cleanLyricsHtml(raw)
+                if (cleaned != null) return cleaned
+            } catch (_: Throwable) {}
+        }
+
+        val officialUrl = "https://www.jiosaavn.com/api.php?__call=lyrics.getLyrics&ctx=web6dot0&api_version=4&_format=json&_marker=0&lyrics_id=$encId"
+        val webBody = httpGetWithTimeout(officialUrl, 2800, 3400)
+        if (!webBody.isNullOrBlank()) {
+            try {
+                val raw = JSONObject(webBody).optString("lyrics", "").trim()
+                val cleaned = cleanLyricsHtml(raw)
+                if (cleaned != null) return cleaned
+            } catch (_: Throwable) {}
+        }
+        return null
+    }
+
+    /**
+     * JioSaavn Share Link Detector & Resolver (paste any jiosaavn.com song/album/playlist link into Search!):
+     */
+    fun isJioSaavnShareLink(raw: String): Boolean {
+        val t = raw.trim().lowercase(Locale.ENGLISH)
+        return (t.startsWith("http://") || t.startsWith("https://")) &&
+            (t.contains("jiosaavn.com/") || t.contains("saavn.com/"))
+    }
+
+    fun resolveJioSaavnLink(
+        context: Context,
+        rawUrl: String,
+        onResult: (NovaJioSaavnLinkResolved?) -> Unit
+    ) {
+        val cleanUrl = rawUrl.trim()
+        if (!isJioSaavnShareLink(cleanUrl)) {
+            onResult(null)
+            return
+        }
+        val low = cleanUrl.lowercase(Locale.ENGLISH)
+        val mirrors = getBaseApiMirrors(context)
+        val encLink = URLEncoder.encode(cleanUrl, "UTF-8")
+
+        executor.execute {
+            var resolved: NovaJioSaavnLinkResolved? = null
+            val kind = when {
+                low.contains("/song/") -> "SONG"
+                low.contains("/album/") -> "ALBUM"
+                else -> "PLAYLIST"
+            }
+
+            for (base in mirrors) {
+                val cleanBase = base.trimEnd('/')
+                val endpoint = when (kind) {
+                    "SONG" -> "$cleanBase/api/songs?link=$encLink"
+                    "ALBUM" -> "$cleanBase/api/albums?link=$encLink"
+                    else -> "$cleanBase/api/playlists?link=$encLink&limit=50"
+                }
+                val body = httpGet(endpoint) ?: continue
+                try {
+                    val root = JSONObject(body)
+                    if (kind == "SONG") {
+                        val tracks = parseSaavnResponse(body)
+                        if (tracks.isNotEmpty()) {
+                            val t = tracks.first()
+                            resolved = NovaJioSaavnLinkResolved("SONG", t.title, t.artist, t.artworkUrl, tracks)
+                            fastestWorkingMirror = cleanBase
+                            break
+                        }
+                    } else {
+                        val data = root.optJSONObject("data") ?: root
+                        val tracks = parseSaavnAlbumDetailSongs(body)
+                        if (tracks.isNotEmpty()) {
+                            val title = decodeHtml(data.optString("name", data.optString("title", if (kind == "ALBUM") "Album" else "Playlist")))
+                            val sub = decodeHtml(data.optString("description", "")).ifBlank { "${tracks.size} songs" }
+                            val art = extractBestMediaUrl(data.optJSONArray("image")) ?: tracks.firstOrNull()?.artworkUrl
+                            val id = data.optString("id", "").trim()
+                            resolved = NovaJioSaavnLinkResolved(
+                                type = kind,
+                                title = title,
+                                subtitle = sub,
+                                artworkUrl = art,
+                                tracks = tracks,
+                                albumId = if (kind == "ALBUM") id else "",
+                                playlistId = if (kind == "PLAYLIST") id else ""
+                            )
+                            fastestWorkingMirror = cleanBase
+                            break
+                        }
+                    }
+                } catch (_: Throwable) {}
+            }
+            val finalRes = resolved
+            mainHandler.post { onResult(finalRes) }
+        }
+    }
+
     fun fetchAlbumSongs(
         context: Context,
         albumId: String,
@@ -5178,6 +5635,7 @@ Rules:
                 val streamUrl = extractFastAudioStreamUrl(obj.optJSONArray("downloadUrl")) ?: continue
                 val artUrl = extractBestMediaUrl(obj.optJSONArray("image"))
                 val durSec = obj.optLong("duration", 0L)
+                recordRichMetaFromSongJson(id, obj)
                 list.add(NovaTrack(id, title, artist, streamUrl, artUrl, isLocal = false, durationMs = durSec * 1000L))
             }
         } catch (_: Exception) {}
@@ -5504,6 +5962,7 @@ Rules:
             val out = mutableListOf<NovaTrack>()
             for (t in rankedPool) {
                 if (t.streamUrl.isBlank()) continue
+                if (!isAutoplayCleanTrack(appCtx, t)) continue
                 val norm = normalizeTitleKey(t.title)
                 if (seenIds.contains(t.id)) continue
                 if (norm.length >= 3 && seenTitles.contains(norm)) continue
@@ -5582,6 +6041,7 @@ Rules:
             val out = mutableListOf<NovaTrack>()
             for (t in pool.shuffled()) {
                 if (t.streamUrl.isBlank()) continue
+                if (!isAutoplayCleanTrack(appCtx, t)) continue
                 val norm = normalizeTitleKey(t.title)
                 if (seenIds.contains(t.id)) continue
                 if (norm.length >= 3 && seenTitles.contains(norm)) continue
@@ -5729,6 +6189,7 @@ Rules:
         val fresh = mutableListOf<NovaTrack>()
         for (item in rawPool) {
             if (item.streamUrl.isBlank()) continue
+            if (!isAutoplayCleanTrack(context, item)) continue
             if (isTrackAlreadyPlayedOrDuplicate(item, existingIds, existingTitles, existingRawTitles)) continue
             if (!NovaSpotifyTasteEngine.canAutoplayTrackToday(item)) continue
             existingIds.add(item.id)
@@ -5846,13 +6307,7 @@ Rules:
                 val streamUrl = extractFastAudioStreamUrl(obj.optJSONArray("downloadUrl")) ?: continue
                 val artUrl = extractBestMediaUrl(obj.optJSONArray("image"))
                 val durSec = obj.optLong("duration", 0L)
-                val playCnt = obj.optString("playCount", "").replace(Regex("[^0-9]"), "").toLongOrNull()
-                    ?: obj.optLong("playCount", 0L)
-                val lblStr = decodeHtml(obj.optString("label", obj.optString("copyright", "")))
-                val langStr = obj.optString("language", "").trim()
-                val yearStr = obj.optString("year", "").trim()
-                if (trackQualityMetaMap.size > 400) trackQualityMetaMap.clear()
-                trackQualityMetaMap[id] = TrackQualityMeta(playCnt, lblStr, langStr, yearStr)
+                recordRichMetaFromSongJson(id, obj)
 
                 // Deduplicate identical (song + primary artist), NEVER delete a different artist's song with the same title (e.g. "Mood" by 24kGoldn)!
                 val normTitle = normalizeTitleKey(title)
@@ -5876,6 +6331,52 @@ Rules:
         } catch (_: Exception) {
         }
         return list
+    }
+
+    private fun recordRichMetaFromSongJson(id: String, obj: JSONObject) {
+        try {
+            val playCnt = obj.optString("playCount", "").replace(Regex("[^0-9]"), "").toLongOrNull()
+                ?: obj.optLong("playCount", 0L)
+            val lblStr = decodeHtml(obj.optString("label", obj.optString("copyright", "")))
+            val langStr = obj.optString("language", "").trim()
+            val yearStr = obj.optString("year", "").trim()
+            val albObj = obj.optJSONObject("album")
+            val albId = albObj?.optString("id", "")?.trim().orEmpty()
+            val albName = decodeHtml(albObj?.optString("name", albObj.optString("title", "")).orEmpty())
+            val explicit = obj.optBoolean("explicitContent", false) ||
+                obj.optString("explicitContent", "").equals("true", true) ||
+                obj.optString("explicitContent", "") == "1"
+            val hasLyr = obj.optBoolean("hasLyrics", false) ||
+                obj.optString("hasLyrics", "").equals("true", true)
+
+            val musicDirs = LinkedHashSet<String>()
+            val lyricistSet = LinkedHashSet<String>()
+            val allArts = obj.optJSONObject("artists")?.optJSONArray("all")
+            if (allArts != null) {
+                for (j in 0 until minOf(allArts.length(), 14)) {
+                    val ao = allArts.optJSONObject(j) ?: continue
+                    val nm = decodeHtml(ao.optString("name", "").trim())
+                    val rl = ao.optString("role", "").lowercase(Locale.ENGLISH)
+                    if (nm.isBlank()) continue
+                    if (rl.contains("music") || rl.contains("composer")) musicDirs.add(nm)
+                    else if (rl.contains("lyric")) lyricistSet.add(nm)
+                }
+            }
+            if (trackQualityMetaMap.size > 500) trackQualityMetaMap.clear()
+            val prev = trackQualityMetaMap[id]
+            trackQualityMetaMap[id] = NovaTrackRichMeta(
+                playCount = maxOf(playCnt, prev?.playCount ?: 0L),
+                label = lblStr.ifBlank { prev?.label.orEmpty() },
+                language = langStr.ifBlank { prev?.language.orEmpty() },
+                year = yearStr.ifBlank { prev?.year.orEmpty() },
+                albumId = albId.ifBlank { prev?.albumId.orEmpty() },
+                albumName = albName.ifBlank { prev?.albumName.orEmpty() },
+                isExplicit = explicit || (prev?.isExplicit == true),
+                hasLyrics = hasLyr || (prev?.hasLyrics == true),
+                musicDirectors = musicDirs.take(3).joinToString(", ").ifBlank { prev?.musicDirectors.orEmpty() },
+                lyricists = lyricistSet.take(3).joinToString(", ").ifBlank { prev?.lyricists.orEmpty() }
+            )
+        } catch (_: Throwable) {}
     }
 
     private fun extractArtistNamesFromAny(raw: Any?): String {
@@ -6644,6 +7145,7 @@ Rules:
                         val cand = queue[scan]
                         if (cand.id != finishedTrack.id &&
                             !isSameSongVariant(finishedTrack.title, cand.title) &&
+                            isAutoplayCleanTrack(appContext, cand) &&
                             NovaSpotifyTasteEngine.canAutoplayTrackToday(cand)
                         ) {
                             currentIndex = scan
@@ -6716,11 +7218,11 @@ Rules:
             if (nextPick == null && token == playbackToken.get()) {
                 val mirrors = getBaseApiMirrors(appContext)
                 val backupSeed = fallbackVibeSeeds[(vibeSeedCursor++) % fallbackVibeSeeds.size]
-                val backup = searchOnlineSync(mirrors, backupSeed, 14)
+                val backup = searchOnlineSync(mirrors, backupSeed, 14).filter { isAutoplayCleanTrack(appContext, it) }
                 if (backup.isNotEmpty()) {
                     smartMix = backup
                     nextPick = backup.firstOrNull {
-                        it.id != finishedTrack.id && normalizeTitleKey(it.title) != finNorm
+                        it.id != finishedTrack.id && normalizeTitleKey(it.title) != finNorm && NovaSpotifyTasteEngine.canAutoplayTrackToday(it)
                     } ?: backup.first()
                 }
             }

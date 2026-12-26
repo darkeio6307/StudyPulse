@@ -136,10 +136,10 @@ object NovaSpotifyTasteEngine {
     )
 
     data class ListeningStatsSummary(
-        val dailyCount: Int,
-        val weeklyCount: Int,
-        val monthlyCount: Int,
-        val lifetimeCount: Long
+        val dailySeconds: Long,
+        val weeklySeconds: Long,
+        val monthlySeconds: Long,
+        val lifetimeSeconds: Long
     )
 
     // Hard Daily Anti-Repeat Cap: a song plays once + at most 1 repeat (MAX 2 plays/day in autoplay!)
@@ -186,9 +186,12 @@ object NovaSpotifyTasteEngine {
     private val recentRepeatGapIds = ArrayDeque<String>()
     private val recentRepeatGapTitles = ArrayDeque<String>()
 
-    // Persistent Daily / Weekly / Monthly / Lifetime Listening Counter (Cloud Synced!)
-    private val dailyListenCountsMem = ConcurrentHashMap<String, Int>()
-    @Volatile private var lifetimeSongsListened: Long = 0L
+    // Persistent Daily / Weekly / Monthly / Lifetime Active Listening Time in Seconds (Cloud Synced!)
+    private val dailyListenSecMem = ConcurrentHashMap<String, Long>()
+    @Volatile private var lifetimeListenSec: Long = 0L
+    private var lastListenTickUptimeMs: Long = 0L
+    private var listenTickRemainderMs: Long = 0L
+    private var unsavedListenSec: Int = 0
     private val variantNoiseRegex = Regex(
         """\b(remix|lofi|lo\s*fi|slowed|reverb|unplugged|acoustic|instrumental|karaoke|cover|mashup|reprise|version|female|male|sad|dance|club|dj|8d|ringtone|sped\s*up|status|lyrics|lyric|live|official|audio|video|from|mix|edit|extended|radio|flip|bootleg|trap|bass|boosted|chill)\b""",
         RegexOption.IGNORE_CASE
@@ -216,11 +219,39 @@ object NovaSpotifyTasteEngine {
     private val syncedLyricsCache = ConcurrentHashMap<String, LyricsPayload>()
     private val lyricsMissSet = ConcurrentHashMap.newKeySet<String>()
 
-    // Live Official Trending Titles & Artists (background refreshed, cached 6 hours)
+    // Live Official Trending Titles, Artists, Top Charts & Editorial Playlists (cached 6 hours)
     private val liveTrendingTitles = ConcurrentHashMap.newKeySet<String>()
     private val liveTrendingArtistsByLang = ConcurrentHashMap<String, CopyOnWriteArrayList<String>>()
+    @Volatile private var liveTopChartsCache: List<NovaOnlinePlaylist> = emptyList()
+    @Volatile private var liveEditorialPlaylistsCache: List<NovaOnlinePlaylist> = emptyList()
     @Volatile private var lastChartFetchMs = 0L
     @Volatile private var isFetchingCharts = false
+
+    fun getOfficialHomeCharts(ctx: Context): List<NovaOnlinePlaylist> {
+        val lp = getLanguageProfile(ctx)
+        val sec = getSecondaryLanguages(ctx)
+        val all = liveTopChartsCache
+        if (all.isEmpty()) return emptyList()
+        val matched = all.filter { pl ->
+            pl.language.isBlank() ||
+                pl.language.equals(lp.primaryLanguage, true) ||
+                sec.any { it.equals(pl.language, true) }
+        }
+        return (matched.ifEmpty { all }).take(10)
+    }
+
+    fun getOfficialEditorialPlaylists(ctx: Context): List<NovaOnlinePlaylist> {
+        val lp = getLanguageProfile(ctx)
+        val sec = getSecondaryLanguages(ctx)
+        val all = liveEditorialPlaylistsCache
+        if (all.isEmpty()) return emptyList()
+        val matched = all.filter { pl ->
+            pl.language.isBlank() ||
+                pl.language.equals(lp.primaryLanguage, true) ||
+                sec.any { it.equals(pl.language, true) }
+        }
+        return (matched.ifEmpty { all }).take(12)
+    }
 
     @Volatile private var cachedPrimaryLang = "Hindi"
     @Volatile private var cachedSecondaryLang = ""
@@ -245,7 +276,6 @@ object NovaSpotifyTasteEngine {
     private var trackedTrack: NovaTrack? = null
     private var trackedMaxRatio: Float = 0f
     private var trackedMaxPosMs: Long = 0L
-    private var trackedListenCounted = false
     private var trackedPositiveDone = false
     private var trackedDeepDone = false
     private var trackedOwnerDone = false
@@ -284,7 +314,10 @@ object NovaSpotifyTasteEngine {
         "punjabi version", "hindi version", "female version", "male version", "sad version",
         "club mix", "medley", "jukebox", "mtv unplugged", "mixtape", "parody", "funny",
         "gaon dikhadu", "dikhadu", "farukha", "kiklikalerdi", "sultan khurana",
-        "bgm", "theme music", "teaser", "trailer", "promo", "orchestra", "dhol mix"
+        "bgm", "theme music", "teaser", "trailer", "promo", "orchestra", "dhol mix",
+        "ghazal", "gajal", "qawwali", "katha", "pravachan", "naat", "devotional", "mushaira",
+        "nagpuri", "khortha", "santhali", "chhattisgarhi", "garba mixing", "bassboster",
+        "bassbooster", "vibration mix", "competition mix", "sound check", "arkestra", "kolhapur"
     )
 
     // Regional Non-Hindi Detectors (CHECKED FIRST -> prevents Kannada/Malayalam/Tamil/Telugu bleed!)
@@ -393,6 +426,7 @@ object NovaSpotifyTasteEngine {
             val ctx = appCtx ?: return
             val cur = NovaMusicEngine.currentTrack
             if (cur != null && NovaMusicEngine.isPlaying) {
+                accumulateActiveListeningTime(ctx, forceFlush = false)
                 val pos = NovaMusicEngine.getCurrentPositionMs().toLong().coerceAtLeast(0L)
                 val dur = NovaMusicEngine.getDurationMs().toLong()
                 if (dur > 5_000L) {
@@ -401,10 +435,6 @@ object NovaSpotifyTasteEngine {
                         if (ratio > trackedMaxRatio) trackedMaxRatio = ratio
                         if (pos > trackedMaxPosMs) trackedMaxPosMs = pos
 
-                        if (!trackedListenCounted && (trackedMaxRatio >= 0.30f || trackedMaxPosMs >= 20_000L)) {
-                            trackedListenCounted = true
-                            recordSongListenedStat(ctx, cur)
-                        }
                         if (!trackedPositiveDone && trackedMaxRatio >= 0.40f && (trackedMaxPosMs >= 15_000L || dur <= 40_000L)) {
                             trackedPositiveDone = true
                             recordPositiveListen(ctx, cur, isDeep = false)
@@ -431,11 +461,14 @@ object NovaSpotifyTasteEngine {
             if (track != null) resolvedTrackCache[track.id] = track
             val prev = trackedTrack
             if (track?.id != prev?.id) {
+                if (lastListenTickUptimeMs > 0L) {
+                    accumulateActiveListeningTime(ctx, forceFlush = true)
+                    lastListenTickUptimeMs = 0L
+                }
                 if (prev != null) finalizeCurrentTrackSession(ctx)
                 trackedTrack = track
                 trackedMaxRatio = 0f
                 trackedMaxPosMs = 0L
-                trackedListenCounted = false
                 trackedPositiveDone = false
                 trackedDeepDone = false
                 trackedOwnerDone = false
@@ -445,7 +478,15 @@ object NovaSpotifyTasteEngine {
                 }
             }
             mainHandler.removeCallbacks(progressWatcher)
-            if (playing && track != null) mainHandler.postDelayed(progressWatcher, 1000L)
+            if (playing && track != null) {
+                if (lastListenTickUptimeMs == 0L) {
+                    lastListenTickUptimeMs = android.os.SystemClock.uptimeMillis()
+                }
+                mainHandler.postDelayed(progressWatcher, 1000L)
+            } else if (lastListenTickUptimeMs > 0L) {
+                accumulateActiveListeningTime(ctx, forceFlush = true)
+                lastListenTickUptimeMs = 0L
+            }
         }
     }
 
@@ -508,24 +549,62 @@ object NovaSpotifyTasteEngine {
                 setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 15) Chrome/126.0 Mobile")
             }
             if (conn.responseCode !in 200..299) return
-            val arr = JSONObject(conn.inputStream.bufferedReader().use { it.readText() }).optJSONArray("new_trending") ?: return
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                if (!o.optString("type", "").equals("song", true)) continue
-                val title = cleanHtmlEntities(o.optString("title", "").trim())
-                val lang = normalizeApiLang(o.optString("language", ""))
-                val artist = cleanHtmlEntities(
-                    o.optJSONObject("more_info")?.optJSONObject("artistMap")?.optJSONArray("primary_artists")
-                        ?.optJSONObject(0)?.optString("name", "").orEmpty()
-                )
-                if (title.length >= 2 && !isJunkText("$title $artist")) {
-                    liveTrendingTitles.add(title.lowercase(Locale.ENGLISH))
-                    if (lang.isNotBlank() && artist.length >= 3) {
-                        val list = liveTrendingArtistsByLang.getOrPut(lang) { CopyOnWriteArrayList() }
-                        if (!list.contains(artist) && list.size < 12) list.add(artist)
+            val root = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+
+            val arr = root.optJSONArray("new_trending")
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    if (!o.optString("type", "").equals("song", true)) continue
+                    val title = cleanHtmlEntities(o.optString("title", "").trim())
+                    val lang = normalizeApiLang(o.optString("language", ""))
+                    val artist = cleanHtmlEntities(
+                        o.optJSONObject("more_info")?.optJSONObject("artistMap")?.optJSONArray("primary_artists")
+                            ?.optJSONObject(0)?.optString("name", "").orEmpty()
+                    )
+                    if (title.length >= 2 && !isJunkText("$title $artist")) {
+                        liveTrendingTitles.add(title.lowercase(Locale.ENGLISH))
+                        if (lang.isNotBlank() && artist.length >= 3) {
+                            val list = liveTrendingArtistsByLang.getOrPut(lang) { CopyOnWriteArrayList() }
+                            if (!list.contains(artist) && list.size < 12) list.add(artist)
+                        }
                     }
                 }
             }
+
+            fun parseLaunchPlaylists(jsonArr: JSONArray?, fallbackSub: String): List<NovaOnlinePlaylist> {
+                if (jsonArr == null) return emptyList()
+                val out = ArrayList<NovaOnlinePlaylist>()
+                val seen = HashSet<String>()
+                for (i in 0 until jsonArr.length()) {
+                    val o = jsonArr.optJSONObject(i) ?: continue
+                    val id = o.optString("id", "").trim()
+                    val title = cleanHtmlEntities(o.optString("title", "").trim())
+                    if (id.isBlank() || title.isBlank() || !seen.add(id)) continue
+                    if (isJunkText(title)) continue
+                    val rawImg = o.optString("image", "").trim().replace("150x150", "500x500").replace("http://", "https://")
+                    val lang = normalizeApiLang(o.optString("language", ""))
+                    val cnt = o.optString("count", "").toIntOrNull()
+                        ?: o.optJSONObject("more_info")?.optString("song_count", "")?.toIntOrNull()
+                        ?: 0
+                    val rawSub = cleanHtmlEntities(o.optString("subtitle", "").trim())
+                    val sub = when {
+                        rawSub.isNotBlank() && !rawSub.equals("playlist", true) -> rawSub
+                        cnt > 0 && lang.isNotBlank() -> "$cnt songs • $lang"
+                        cnt > 0 -> "$cnt songs"
+                        lang.isNotBlank() -> "$lang $fallbackSub"
+                        else -> fallbackSub
+                    }
+                    out.add(NovaOnlinePlaylist(id, title, sub, rawImg.takeIf { it.startsWith("http") }, cnt, lang))
+                }
+                return out
+            }
+
+            val parsedCharts = parseLaunchPlaylists(root.optJSONArray("charts"), "Top Chart")
+            val parsedEditorial = parseLaunchPlaylists(root.optJSONArray("top_playlists"), "Editorial Playlist")
+            if (parsedCharts.isNotEmpty()) liveTopChartsCache = parsedCharts
+            if (parsedEditorial.isNotEmpty()) liveEditorialPlaylistsCache = parsedEditorial
+            if (parsedCharts.isNotEmpty() || parsedEditorial.isNotEmpty()) notifyUiChanged()
         } catch (_: Throwable) {
         } finally {
             try { conn?.disconnect() } catch (_: Throwable) {}
@@ -714,21 +793,20 @@ object NovaSpotifyTasteEngine {
             }
         } catch (_: Throwable) {}
 
-        // Hydrate Daily / Weekly / Monthly / Lifetime Listening Stats
-        dailyListenCountsMem.clear()
+        // Hydrate Daily / Weekly / Monthly / Lifetime Active Listening Time (seconds)
+        dailyListenSecMem.clear()
         try {
-            val dlObj = JSONObject(p.getString("daily_listen_counts_json", "{}") ?: "{}")
+            val dlObj = JSONObject(p.getString("daily_listen_sec_json", "{}") ?: "{}")
             val ks = dlObj.keys()
             while (ks.hasNext()) {
                 val dk = ks.next()
-                val cnt = dlObj.optInt(dk, 0)
-                if (dk.length == 10 && cnt > 0) dailyListenCountsMem[dk] = cnt
+                val sec = dlObj.optLong(dk, 0L)
+                if (dk.length == 10 && sec > 0L) dailyListenSecMem[dk] = sec
             }
         } catch (_: Throwable) {}
-        val savedLife = p.getLong("lifetime_songs_listened", 0L)
-        val freqSum = frequentSongsMem.values.sumOf { it.playCount }.toLong()
-        val dailySum = dailyListenCountsMem.values.sum().toLong()
-        lifetimeSongsListened = maxOf(savedLife, cachedQualifiedListens.toLong(), freqSum, dailySum)
+        val savedLifeSec = p.getLong("lifetime_listen_sec", 0L)
+        val dailySecSum = dailyListenSecMem.values.sum()
+        lifetimeListenSec = maxOf(savedLifeSec, dailySecSum)
 
         // Hydrate Today's Anti-Repeat Per-Song Play Counts (auto-clears cleanly on a new day!)
         val todayKey = currentDateKey()
@@ -774,8 +852,8 @@ object NovaSpotifyTasteEngine {
         val fqSnap = ArrayList(frequentSongsMem.values)
         val exReplaySnap = ArrayList(excludedReplayIdsMem)
         val lcSnap = HashMap(langCountsMem)
-        val dlSnap = HashMap(dailyListenCountsMem)
-        val lifeSnap = lifetimeSongsListened
+        val dlSnap = HashMap(dailyListenSecMem)
+        val lifeSnap = lifetimeListenSec
         val dpDateSnap = todayPlayDateKey.ifBlank { currentDateKey() }
         val dpIdSnap = HashMap(todayTrackIdPlaysMem)
         val dpTitleSnap = HashMap(todayTitleKeyPlaysMem)
@@ -820,13 +898,13 @@ object NovaSpotifyTasteEngine {
                 }
                 val lcJson = JSONObject(); lcSnap.forEach { (k, v) -> lcJson.put(k, v) }
                 val dlJson = JSONObject()
-                dlSnap.entries.sortedByDescending { it.key }.take(95).forEach { (k, v) -> if (v > 0) dlJson.put(k, v) }
+                dlSnap.entries.sortedByDescending { it.key }.take(95).forEach { (k, v) -> if (v > 0L) dlJson.put(k, v) }
                 val dpIdJson = JSONObject(); dpIdSnap.forEach { (k, v) -> if (v > 0) dpIdJson.put(k, v) }
                 val dpTitleJson = JSONObject(); dpTitleSnap.forEach { (k, v) -> if (v > 0) dpTitleJson.put(k, v) }
 
                 prefs(ctx).edit()
-                    .putString("daily_listen_counts_json", dlJson.toString())
-                    .putLong("lifetime_songs_listened", lifeSnap)
+                    .putString("daily_listen_sec_json", dlJson.toString())
+                    .putLong("lifetime_listen_sec", lifeSnap)
                     .putString("daily_track_plays_date", dpDateSnap)
                     .putString("daily_track_id_plays_json", dpIdJson.toString())
                     .putString("daily_title_plays_json", dpTitleJson.toString())
@@ -1105,6 +1183,7 @@ object NovaSpotifyTasteEngine {
         if (isJunkOrPoetryTrack(track)) return false
         if (isTrackBlocked(track.id)) return false
         if (isArtistBlocked(track.artist)) return false
+        if (!NovaMusicEngine.isAutoplayCleanTrack(ctx, track)) return false
         val lang = detectLanguage(track.title, track.artist)
         if (lang == "UNKNOWN") return false
         val lp = getLanguageProfile(ctx)
@@ -1439,11 +1518,11 @@ object NovaSpotifyTasteEngine {
         val primLang = cachedPrimaryLang
         val secLangs = cachedSecondaryLangs.joinToString(",")
         val qListens = cachedQualifiedListens
-        val dailyStatsSnap = dailyListenCountsMem.entries
+        val dailyStatsSnap = dailyListenSecMem.entries
             .sortedByDescending { it.key }
             .take(35)
             .associate { it.key to it.value }
-        val lifeListensSnap = lifetimeSongsListened
+        val lifeListensSnap = lifetimeListenSec
 
         ioExec.execute {
             try {
@@ -1480,8 +1559,8 @@ object NovaSpotifyTasteEngine {
                     put("primary_lang", primLang)
                     put("secondary_langs", secLangs)
                     put("qualified_listens", qListens)
-                    put("daily_listen_counts", dailyStatsSnap)
-                    put("lifetime_songs_listened", lifeListensSnap)
+                    put("daily_listen_sec", dailyStatsSnap)
+                    put("lifetime_listen_sec", lifeListensSnap)
                     put("updatedAt", System.currentTimeMillis())
                 }
                 val db = Class.forName("com.google.firebase.database.FirebaseDatabase").getMethod("getInstance").invoke(null)
@@ -1609,18 +1688,18 @@ object NovaSpotifyTasteEngine {
                                     changed = true
                                 }
 
-                                val rawDaily = map["daily_listen_counts"] as? Map<*, *>
+                                val rawDaily = map["daily_listen_sec"] as? Map<*, *>
                                 rawDaily?.forEach { (k, v) ->
                                     val dk = k?.toString()?.trim().orEmpty()
-                                    val dv = (v as? Number)?.toInt() ?: return@forEach
-                                    if (dk.length == 10 && dv > (dailyListenCountsMem[dk] ?: 0)) {
-                                        dailyListenCountsMem[dk] = dv
+                                    val dv = (v as? Number)?.toLong() ?: return@forEach
+                                    if (dk.length == 10 && dv > (dailyListenSecMem[dk] ?: 0L)) {
+                                        dailyListenSecMem[dk] = dv
                                         changed = true
                                     }
                                 }
-                                val cloudLife = (map["lifetime_songs_listened"] as? Number)?.toLong() ?: 0L
-                                if (cloudLife > lifetimeSongsListened) {
-                                    lifetimeSongsListened = cloudLife
+                                val cloudLife = (map["lifetime_listen_sec"] as? Number)?.toLong() ?: 0L
+                                if (cloudLife > lifetimeListenSec) {
+                                    lifetimeListenSec = cloudLife
                                     changed = true
                                 }
 
@@ -1731,37 +1810,67 @@ object NovaSpotifyTasteEngine {
         return true
     }
 
-    private fun recordSongListenedStat(ctx: Context, track: NovaTrack) {
-        val today = currentDateKey()
-        dailyListenCountsMem[today] = (dailyListenCountsMem[today] ?: 0) + 1
-        lifetimeSongsListened += 1L
-        // Keep only last 95 calendar days in map
-        if (dailyListenCountsMem.size > 95) {
-            val oldest = dailyListenCountsMem.keys.sorted().take(dailyListenCountsMem.size - 90)
-            for (ok in oldest) dailyListenCountsMem.remove(ok)
+    private fun accumulateActiveListeningTime(ctx: Context, forceFlush: Boolean) {
+        val nowUp = android.os.SystemClock.uptimeMillis()
+        if (lastListenTickUptimeMs <= 0L) {
+            lastListenTickUptimeMs = nowUp
+            return
         }
-        persistTasteAsync(ctx, syncCloud = true)
-        notifyUiChanged()
+        val deltaMs = (nowUp - lastListenTickUptimeMs).coerceIn(0L, 2500L)
+        lastListenTickUptimeMs = nowUp
+        listenTickRemainderMs += deltaMs
+        val wholeSec = listenTickRemainderMs / 1000L
+        if (wholeSec > 0L) {
+            listenTickRemainderMs %= 1000L
+            val today = currentDateKey()
+            dailyListenSecMem[today] = (dailyListenSecMem[today] ?: 0L) + wholeSec
+            lifetimeListenSec += wholeSec
+            unsavedListenSec += wholeSec.toInt()
+            if (dailyListenSecMem.size > 95) {
+                val oldest = dailyListenSecMem.keys.sorted().take(dailyListenSecMem.size - 90)
+                for (ok in oldest) dailyListenSecMem.remove(ok)
+            }
+        }
+        if ((forceFlush && unsavedListenSec > 0) || unsavedListenSec >= 15) {
+            val shouldSyncCloud = forceFlush || unsavedListenSec >= 45
+            unsavedListenSec = 0
+            persistTasteAsync(ctx, syncCloud = shouldSyncCloud)
+            notifyUiChanged()
+        }
+    }
+
+    fun formatListeningTimeCompact(totalSeconds: Long): String {
+        val sec = totalSeconds.coerceAtLeast(0L)
+        if (sec < 60L) return "${sec}s"
+        val totalMin = sec / 60L
+        if (totalMin < 60L) return "${totalMin}m"
+        val hrs = totalMin / 60L
+        val remMin = totalMin % 60L
+        return when {
+            hrs >= 100L -> "${hrs}h"
+            remMin == 0L -> "${hrs}h"
+            else -> "${hrs}h ${remMin}m"
+        }
     }
 
     fun getListeningStats(ctx: Context): ListeningStatsSummary {
         if (!initialized) init(ctx)
         val today = currentDateKey(0)
-        val daily = dailyListenCountsMem[today] ?: 0
-        var weekly = 0
+        val daily = dailyListenSecMem[today] ?: 0L
+        var weekly = 0L
         for (d in 0 until 7) {
-            weekly += dailyListenCountsMem[currentDateKey(-d)] ?: 0
+            weekly += dailyListenSecMem[currentDateKey(-d)] ?: 0L
         }
-        var monthly = 0
+        var monthly = 0L
         for (d in 0 until 30) {
-            monthly += dailyListenCountsMem[currentDateKey(-d)] ?: 0
+            monthly += dailyListenSecMem[currentDateKey(-d)] ?: 0L
         }
-        val life = maxOf(lifetimeSongsListened, monthly.toLong(), daily.toLong())
+        val life = maxOf(lifetimeListenSec, monthly, daily)
         return ListeningStatsSummary(
-            dailyCount = daily,
-            weeklyCount = weekly,
-            monthlyCount = monthly,
-            lifetimeCount = life
+            dailySeconds = daily,
+            weeklySeconds = weekly,
+            monthlySeconds = monthly,
+            lifetimeSeconds = life
         )
     }
 
@@ -1957,11 +2066,13 @@ object NovaSpotifyTasteEngine {
             sessionPlayedRawTitles.clear(); recentPlayedArtists.clear()
             recentRepeatGapIds.clear(); recentRepeatGapTitles.clear()
         }
-        dailyListenCountsMem.clear()
-        lifetimeSongsListened = 0L
+        dailyListenSecMem.clear()
+        lifetimeListenSec = 0L
+        lastListenTickUptimeMs = 0L
+        listenTickRemainderMs = 0L
+        unsavedListenSec = 0
         todayTrackIdPlaysMem.clear()
         todayTitleKeyPlaysMem.clear()
-        trackedListenCounted = false
         manualQueue.clear()
         activeContextQueue.clear()
         activeContextType = ""
@@ -2388,6 +2499,7 @@ object NovaSpotifyTasteEngine {
         title: String,
         artist: String,
         durationSec: Int,
+        trackId: String = "",
         onResult: (LyricsPayload?) -> Unit
     ) {
         val cleanTitle = title
@@ -2419,6 +2531,16 @@ object NovaSpotifyTasteEngine {
                     val searchPay = requestLyricsPayload("https://lrclib.net/api/search?q=$searchQ", isArray = true)
                     if (searchPay != null && (payload == null || searchPay.synced.isNotEmpty())) {
                         payload = searchPay
+                    }
+                }
+                // Automatic Native JioSaavn Lyrics Backup when LRCLIB misses Hindi/Punjabi/Regional songs!
+                if (payload == null && trackId.isNotBlank()) {
+                    val ctxNow = appCtx
+                    if (ctxNow != null) {
+                        val nativePlain = NovaMusicEngine.fetchNativeJioSaavnLyricsSync(ctxNow, trackId)
+                        if (!nativePlain.isNullOrBlank()) {
+                            payload = LyricsPayload(synced = emptyList(), plain = nativePlain)
+                        }
                     }
                 }
             } catch (_: Throwable) {}
@@ -2839,15 +2961,16 @@ object NovaSpotifyTasteEngine {
         val query = pickVerifiedStudioQuery(ctx, seedLang, ((System.currentTimeMillis() / 10_000L).toInt() and 0x0F) + 2)
         NovaMusicEngine.searchOnlineJioSaavnPaged(ctx, query, 1) { raw ->
             isBuildingYtRadio = false
+            val officialClean = NovaMusicEngine.rankAndFilterTracksForQuality(ctx, raw, query, forceStrictOfficial = true)
             val freqIds = frequentSongsMem.keys
             val existingIds = (ytAutoplayQueue.map { it.id } + manualQueue.map { it.id } + listOf(seedTrack.id)).toHashSet()
             val existingTitles = (ytAutoplayQueue.map { it.title } + listOf(seedTrack.title)).toMutableList()
-            val freshNew = raw.filter { cand ->
+            val freshNew = officialClean.filter { cand ->
                 cand.id !in existingIds &&
                     cand.id !in freqIds &&
                     !sessionDismissedIds.contains(cand.id) &&
                     isTrackAllowedByLanguageAndQuality(ctx, cand) &&
-                    !isPlayedInSession(cand) &&
+                    canAutoplayTrackToday(cand, MAX_DAILY_AUTOPLAY_PLAYS) &&
                     existingTitles.none { isSameSongVariant(it, cand.title) }
             }.shuffled().take(8)
 
@@ -3173,8 +3296,20 @@ object NovaSpotifyTasteEngine {
             return
         }
 
-        // Resolve fresh playable streamUrl using multi-step clean queries so multi-artist / "(From ...)" titles NEVER fail!
+        // 1-Call Batch Stream Hydration (/api/songs?ids=...) FIRST -> instant resolve for tapped + upcoming Owner songs!
         ioExec.execute {
+            val missingIds = (listOf(entry.id) + ownerPlaylistCache.take(18).map { it.id })
+                .distinct()
+                .filter { resolvedTrackCache[it]?.streamUrl?.startsWith("http") != true }
+            if (missingIds.isNotEmpty()) {
+                val hydrated = NovaMusicEngine.fetchTracksByIdsSync(app, missingIds)
+                hydrated.forEach { (id, trk) -> resolvedTrackCache[id] = trk }
+                val batchHit = hydrated[entry.id]
+                if (batchHit != null && batchHit.streamUrl.startsWith("http")) {
+                    mainHandler.post { launchResolvedOwnerTrack(batchHit) }
+                    return@execute
+                }
+            }
             val cleanTitle = entry.title
                 .replace(Regex("""\s*\(From\s+["“']?.*?["”']?\)""", RegexOption.IGNORE_CASE), "")
                 .replace(Regex("""\s*\[[^\]]*\]"""), "")

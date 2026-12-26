@@ -1292,6 +1292,7 @@ object NovaSpotifyTasteEngine {
 
     fun recordExplicitLike(ctx: Context, track: NovaTrack, liked: Boolean) {
         NovaMusicEngine.recordLikeSignal(ctx, track, liked)
+        NovaMusicEngine.syncSongLikeToCloud(ctx, track.id, liked)
         if (liked) {
             recordPositiveListen(ctx, track, isDeep = false)
             recordPositiveListen(ctx, track, isDeep = true)
@@ -2018,6 +2019,12 @@ object NovaSpotifyTasteEngine {
         if (mood == getActiveMoodCode(ctx)) score += 7.0
         if (lang.equals(lp.primaryLanguage, ignoreCase = true)) score += (lp.primaryPct / 10.0)
         else if (lp.secondaryLanguage.isNotBlank() && lang.equals(lp.secondaryLanguage, ignoreCase = true)) score += (lp.secondaryPct / 12.0)
+        val rMeta = NovaMusicEngine.getTrackRichMeta(track.id)
+        val plays = rMeta?.playCount ?: 0L
+        if (plays >= 10_000_000L) score += 10.0
+        else if (plays >= 1_000_000L) score += 6.0
+        else if (plays >= 100_000L) score += 2.5
+        if (!NovaMusicEngine.meetsSuggestPopularityThreshold(ctx, track)) score -= 32.0
         return score
     }
 
@@ -2227,8 +2234,10 @@ object NovaSpotifyTasteEngine {
                 .filter { allowedForQuery(it) }
                 .distinctBy { it.id }
 
-            val mainstreamOnly = filtered.filter { isVerifiedMainstreamOrPreferred(it) }
-            val candidatePool = if (mainstreamOnly.size >= 8) mainstreamOnly else filtered
+            val thresholdMatched = filtered.filter { NovaMusicEngine.meetsSuggestPopularityThreshold(ctx, it) }
+            val basePool = if (thresholdMatched.size >= 4) thresholdMatched else filtered
+            val mainstreamOnly = basePool.filter { isVerifiedMainstreamOrPreferred(it) }
+            val candidatePool = if (mainstreamOnly.size >= 8) mainstreamOnly else basePool
 
             val ranked = candidatePool
                 .sortedByDescending { t ->
@@ -2757,6 +2766,16 @@ object NovaSpotifyTasteEngine {
             val tail = LinkedHashMap<String, NovaTrack>()
             manualQueue.forEach { if (it.id != track.id && !isTrackBlocked(it.id) && !isArtistBlocked(it.artist)) tail[it.id] = it }
             ytAutoplayQueue.take(12).forEach { if (it.id != track.id && !tail.containsKey(it.id)) tail[it.id] = it }
+            // Silently batch-hydrate any upcoming Cloud/Owner tracks lacking HTTP streamUrl so Next starts in 0ms!
+            val blankUpIds = tail.values.filter { !it.isLocal && !it.streamUrl.startsWith("http") }.take(12).map { it.id }
+            if (blankUpIds.isNotEmpty()) {
+                val hydrated = NovaMusicEngine.fetchTracksByIdsSync(app, blankUpIds)
+                hydrated.forEach { (id, trk) ->
+                    resolvedTrackCache[id] = trk
+                    if (tail.containsKey(id)) tail[id] = trk
+                }
+            }
+            if (seq != playBuildSeq.get()) return@execute
             NovaMusicEngine.replaceUpcomingQueueKeepingCurrent(track.id, tail.values.toList())
             notifyUiChanged()
         }
@@ -3052,6 +3071,15 @@ object NovaSpotifyTasteEngine {
                     seenTitles.add(c.title)
                 }
             }
+            val blankUpIds = tail.values.filter { !it.isLocal && !it.streamUrl.startsWith("http") }.take(12).map { it.id }
+            if (blankUpIds.isNotEmpty()) {
+                val hydrated = NovaMusicEngine.fetchTracksByIdsSync(app, blankUpIds)
+                hydrated.forEach { (id, trk) ->
+                    resolvedTrackCache[id] = trk
+                    if (tail.containsKey(id)) tail[id] = trk
+                }
+            }
+            if (seq != playBuildSeq.get()) return@execute
             NovaMusicEngine.replaceUpcomingQueueKeepingCurrent(track.id, tail.values.toList())
             notifyUiChanged()
         }
@@ -3077,26 +3105,35 @@ object NovaSpotifyTasteEngine {
     ) {
         val reqSeq = resolveNextSeq.incrementAndGet()
         if (!next.isLocal && !next.streamUrl.startsWith("http")) {
-            // Silently resolve fresh streamUrl for Cloud-synced / Owner tracks (stale-seq guarded -> ZERO double skip!)
-            val cleanQ = "${next.title.replace(Regex("""\s*\(From .*?\)""", RegexOption.IGNORE_CASE), "").trim()} ${getPrimaryDisplayArtist(next.artist)}".trim()
-            NovaMusicEngine.searchOnlineJioSaavnPaged(ctx, cleanQ.ifBlank { next.title }, 1) { res ->
-                if (reqSeq != resolveNextSeq.get()) return@searchOnlineJioSaavnPaged
-                val valid = res.filter { !it.isLocal && it.streamUrl.startsWith("http") }
-                val fresh = valid.firstOrNull { it.id == next.id }
-                    ?: valid.firstOrNull { isSameSongVariant(it.title, next.title) }
-                    ?: valid.firstOrNull()
-                if (fresh != null) {
-                    resolvedTrackCache[next.id] = fresh
-                    resolvedTrackCache[fresh.id] = fresh
-                    frequentSongsMem[next.id]?.let { old ->
-                        frequentSongsMem[next.id] = old.copy(streamUrl = fresh.streamUrl)
+            // Fast 1-call exact ID lookup FIRST (3x faster than search -> eliminates auto-next stalls!)
+            val app = ctx.applicationContext
+            ioExec.execute {
+                if (reqSeq != resolveNextSeq.get()) return@execute
+                var fresh: NovaTrack? = NovaMusicEngine.fetchTracksByIdsSync(app, listOf(next.id))[next.id]
+                    ?.takeIf { it.streamUrl.startsWith("http") }
+                if (fresh == null) {
+                    val cleanQ = "${next.title.replace(Regex("""\s*\(From .*?\)""", RegexOption.IGNORE_CASE), "").trim()} ${getPrimaryDisplayArtist(next.artist)}".trim()
+                    val hits = NovaMusicEngine.searchCatalogTracksListSync(app, cleanQ.ifBlank { next.title }, 6)
+                    val valid = hits.filter { !it.isLocal && it.streamUrl.startsWith("http") }
+                    fresh = valid.firstOrNull { it.id == next.id }
+                        ?: valid.firstOrNull { isSameSongVariant(it.title, next.title) }
+                        ?: valid.firstOrNull()
+                }
+                val finalFresh = fresh
+                mainHandler.post {
+                    if (reqSeq != resolveNextSeq.get()) return@post
+                    if (finalFresh != null) {
+                        resolvedTrackCache[next.id] = finalFresh
+                        resolvedTrackCache[finalFresh.id] = finalFresh
+                        frequentSongsMem[next.id]?.let { old ->
+                            frequentSongsMem[next.id] = old.copy(streamUrl = finalFresh.streamUrl)
+                        }
+                        playResolvedTrackCleanly(app, finalFresh, curId, retryDepth = 0, isAutoAdvance = isAutoAdvance)
+                    } else if (retryDepth < 2) {
+                        playNextSmartOrQueued(app, retryDepth + 1, isAutoAdvance = true)
+                    } else {
+                        notifyUiChanged()
                     }
-                    playResolvedTrackCleanly(ctx, fresh, curId, retryDepth = 0, isAutoAdvance = isAutoAdvance)
-                } else if (retryDepth < 2) {
-                    playNextSmartOrQueued(ctx, retryDepth + 1, isAutoAdvance = true)
-                } else {
-                    // Hard stop instead of recursive infinite fallback!
-                    notifyUiChanged()
                 }
             }
             return

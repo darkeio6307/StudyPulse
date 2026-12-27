@@ -6551,6 +6551,9 @@ internal object NovaChatUi {
             return rowViewCache.get(msgId)?.second ?: renderedRowWraps[msgId]
         }
 
+        lateinit var rebuildDisplayRowsCb: (List<DirectChatMessage>) -> Int
+        lateinit var notifyChatAdapterCb: () -> Unit
+
         fun jumpToAndHighlightQuotedMessage(targetMsgId: String, quotedSnippet: String, isPartialQuote: Boolean) {
             if (targetMsgId.isBlank()) return
             fun flashAtPos(pos: Int) {
@@ -6627,10 +6630,10 @@ internal object NovaChatUi {
                 }
                 visibleMsgLimit = maxOf(visibleMsgLimit, allNow.size - idxInAll + 14).coerceAtMost(allNow.size)
                 val nextVisible = if (allNow.size > visibleMsgLimit) allNow.takeLast(visibleMsgLimit) else allNow
-                lastRenderedDayBucket = rebuildDisplayRowsFromVisible(nextVisible)
+                lastRenderedDayBucket = rebuildDisplayRowsCb(nextVisible)
                 lastRenderedMsgIds = ArrayList(nextVisible.map { it.id })
                 for (vm in nextVisible) seenRenderedIds.add(vm.id)
-                chatAdapter.notifyDataSetChanged()
+                notifyChatAdapterCb()
                 didExpandHistory = true
                 pos = findDisplayPosForMsgId(targetMsgId)
                 if (pos < 0) return
@@ -11041,6 +11044,7 @@ internal object NovaChatUi {
             }
         }
         chatList.adapter = chatAdapter
+        notifyChatAdapterCb = { chatAdapter.notifyDataSetChanged() }
 
         fun rebuildDisplayRowsFromVisible(visibleMsgs: List<DirectChatMessage>): Int {
             displayRows.clear()
@@ -11075,6 +11079,7 @@ internal object NovaChatUi {
             }
             return lastDayB
         }
+        rebuildDisplayRowsCb = { vis -> rebuildDisplayRowsFromVisible(vis) }
 
         expandVisibleHistoryPreservingScroll = { minLimit ->
             val allNow = getLocalMessagesWith(activity, fKey)

@@ -849,9 +849,14 @@ object NovaFriendZone {
     private fun snapChildren(snap: DataSnapshot?): Iterable<DataSnapshot>? = snap?.children
     private fun snapKey(snap: DataSnapshot?): String = snap?.key.orEmpty()
 
+    private fun isSignedInCloudAccount(): Boolean =
+        try { !NovaCloudHub.getCurrentUser()?.email.isNullOrBlank() } catch (_: Throwable) { false }
+
     private fun ensureMyCodeRegistered(ctx: Context) {
+        if (!isSignedInCloudAccount()) return
         val root = getRootRef() ?: return
         val uid = resolveMyUid(ctx)
+        if (uid.isBlank() || uid.startsWith("u_")) return
         val initialCode = getMyFriendCode(ctx)
         val codeRef = root.child("codes").child(initialCode)
         singleListen(codeRef) { snap ->
@@ -874,10 +879,12 @@ object NovaFriendZone {
     }
 
     fun pushMyProfileAndPresence(ctx: Context, force: Boolean = false) {
+        if (!isSignedInCloudAccount()) return
         val app = ctx.applicationContext
         ioExec.execute {
             val root = getRootRef() ?: return@execute
             val uid = resolveMyUid(app)
+            if (uid.isBlank() || uid.startsWith("u_")) return@execute
             val code = getMyFriendCode(app)
             val name = resolveMyName(app)
             val photo = resolveMyPhotoUrl(app)
@@ -1283,9 +1290,10 @@ object NovaFriendZone {
             val fresh = ArrayList<FriendProfile>()
             for (userNode in snap.children) {
                 val uid = userNode.key.orEmpty()
+                if (uid.isBlank() || uid.startsWith("u_")) continue
                 val uMap = userNode.value as? Map<*, *> ?: continue
                 val pMap = uMap["profile"] as? Map<*, *> ?: continue
-                if (uid.isNotBlank()) fresh.add(parseProfile(uid, pMap))
+                fresh.add(parseProfile(uid, pMap))
             }
             directoryCache = fresh
             directoryCacheTs = System.currentTimeMillis()

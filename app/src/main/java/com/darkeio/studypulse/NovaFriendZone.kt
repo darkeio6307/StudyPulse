@@ -577,6 +577,7 @@ object NovaFriendZone {
         NovaMusicEngine.addListener(musicListener)
         ioExec.execute {
             ensureMyCodeRegistered(app)
+            syncMusicProfilePhotoToCloudAsync(app, force = false)
             pushMyProfileAndPresence(app)
             NovaChatEngine.prewarmTopVipEmojisAsync(app)
             attachRealtimeListeners(app)
@@ -590,6 +591,7 @@ object NovaFriendZone {
         appCtx = app
         ioExec.execute {
             ensureMyCodeRegistered(app)
+            syncMusicProfilePhotoToCloudAsync(app, force = false)
             pushMyProfileAndPresence(app, force = true)
             val uid = resolveMyUid(app)
             if (!listenersAttached || listenersUid != uid) {
@@ -656,7 +658,126 @@ object NovaFriendZone {
             ?: "Listener"
     }
 
+    private val pfpUploadInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    private fun buildMusicPfpSourceSig(raw: String): String {
+        if (raw.isBlank()) return ""
+        return try {
+            if (!raw.startsWith("http", ignoreCase = true) && !raw.startsWith("content://", ignoreCase = true)) {
+                val path = if (raw.startsWith("file://", ignoreCase = true)) Uri.parse(raw).path.orEmpty() else raw
+                val f = java.io.File(path)
+                if (f.exists()) "$raw|${f.length()}|${f.lastModified()}" else raw
+            } else raw
+        } catch (_: Throwable) { raw }
+    }
+
+    fun syncMusicProfilePhotoToCloudAsync(ctx: Context, force: Boolean = false) {
+        val app = ctx.applicationContext
+        val raw = try { PrefsManager(app).devPhotoUri?.trim().orEmpty() } catch (_: Throwable) { "" }
+        val sp = fPrefs(app)
+        if (raw.isBlank()) {
+            if (sp.getString("music_pfp_cloud_url", "").orEmpty().isNotBlank()) {
+                sp.edit().remove("music_pfp_cloud_src").remove("music_pfp_cloud_url").apply()
+                pushMyProfileAndPresence(app, force = true)
+            }
+            return
+        }
+        val sig = buildMusicPfpSourceSig(raw)
+        if (raw.startsWith("http", ignoreCase = true)) {
+            if (sp.getString("music_pfp_cloud_url", "") != raw) {
+                sp.edit().putString("music_pfp_cloud_src", sig).putString("music_pfp_cloud_url", raw).apply()
+                pushMyProfileAndPresence(app, force = true)
+            }
+            return
+        }
+        val savedSrc = sp.getString("music_pfp_cloud_src", "").orEmpty()
+        val savedUrl = sp.getString("music_pfp_cloud_url", "").orEmpty()
+        if (!force && savedSrc == sig && savedUrl.startsWith("http")) return
+        if (!pfpUploadInFlight.compareAndSet(false, true)) return
+
+        NovaChatEngine.mediaUploadExec.execute {
+            var tmpFile: java.io.File? = null
+            try {
+                val decoded: Bitmap? = when {
+                    raw.startsWith("content://", ignoreCase = true) || raw.startsWith("file://", ignoreCase = true) -> {
+                        NovaChatEngine.decodeBitmapWithExifSafe(app, Uri.parse(raw), 512)
+                    }
+                    else -> {
+                        val f = java.io.File(raw)
+                        if (f.exists()) NovaChatEngine.decodeBitmapWithExifSafe(app, Uri.fromFile(f), 512)
+                            ?: BitmapFactory.decodeFile(f.absolutePath)
+                        else null
+                    }
+                }
+                if (decoded != null && !decoded.isRecycled) {
+                    val side = minOf(decoded.width, decoded.height).coerceAtLeast(1)
+                    val sx = ((decoded.width - side) / 2).coerceAtLeast(0)
+                    val sy = ((decoded.height - side) / 2).coerceAtLeast(0)
+                    val sq = Bitmap.createBitmap(decoded, sx, sy, side, side)
+                    val targetPx = side.coerceAtMost(360)
+                    val scaled = if (side > targetPx) Bitmap.createScaledBitmap(sq, targetPx, targetPx, true) else sq
+                    val outF = java.io.File(app.cacheDir, "nova_music_pfp_${System.currentTimeMillis()}.jpg")
+                    tmpFile = outF
+                    java.io.FileOutputStream(outF).use { fos ->
+                        scaled.compress(Bitmap.CompressFormat.JPEG, 86, fos)
+                    }
+                    if (scaled !== sq) try { scaled.recycle() } catch (_: Throwable) {}
+                    if (sq !== decoded) try { sq.recycle() } catch (_: Throwable) {}
+                    try { decoded.recycle() } catch (_: Throwable) {}
+
+                    if (outF.exists() && outF.length() > 300L) {
+                        val up = NovaChatEngine.uploadFileToCloudinaryStreaming(outF, "image", "image/jpeg") {}
+                        val secureUrl = up?.first.orEmpty()
+                        if (secureUrl.startsWith("http")) {
+                            sp.edit()
+                                .putString("music_pfp_cloud_src", sig)
+                                .putString("music_pfp_cloud_url", secureUrl)
+                                .apply()
+                            pushMyProfileAndPresence(app, force = true)
+                            try {
+                                val authUid = NovaCloudHub.getCurrentUser()?.uid.orEmpty()
+                                if (authUid.isNotBlank()) {
+                                    FirebaseDatabase.getInstance().getReference("users")
+                                        .child(authUid).child("photoUrl").setValue(secureUrl)
+                                }
+                            } catch (_: Throwable) {}
+                            scheduleUiNotify()
+                        }
+                    }
+                }
+            } catch (_: Throwable) {
+            } finally {
+                try { tmpFile?.delete() } catch (_: Throwable) {}
+                pfpUploadInFlight.set(false)
+            }
+        }
+    }
+
+    internal fun resolveMyDisplayPhotoLocalOrCloud(ctx: Context): String {
+        val localRaw = try { PrefsManager(ctx).devPhotoUri?.trim().orEmpty() } catch (_: Throwable) { "" }
+        if (localRaw.isNotBlank()) {
+            val cloud = fPrefs(ctx).getString("music_pfp_cloud_url", "").orEmpty()
+            val sig = buildMusicPfpSourceSig(localRaw)
+            if (fPrefs(ctx).getString("music_pfp_cloud_src", "") != sig || !cloud.startsWith("http")) {
+                syncMusicProfilePhotoToCloudAsync(ctx, force = false)
+            }
+            return localRaw
+        }
+        return resolveMyPhotoUrl(ctx)
+    }
+
     internal fun resolveMyPhotoUrl(ctx: Context): String {
+        val localRaw = try { PrefsManager(ctx).devPhotoUri?.trim().orEmpty() } catch (_: Throwable) { "" }
+        if (localRaw.isNotBlank()) {
+            if (localRaw.startsWith("http", ignoreCase = true)) return localRaw
+            val sp = fPrefs(ctx)
+            val savedSrc = sp.getString("music_pfp_cloud_src", "").orEmpty()
+            val savedUrl = sp.getString("music_pfp_cloud_url", "").orEmpty()
+            val sig = buildMusicPfpSourceSig(localRaw)
+            if (savedSrc == sig && savedUrl.startsWith("http")) return savedUrl
+            syncMusicProfilePhotoToCloudAsync(ctx, force = false)
+            if (savedUrl.startsWith("http")) return savedUrl
+        }
         try {
             val u = NovaCloudHub.getCurrentUser()
             val photoObj = u?.javaClass?.methods?.firstOrNull { it.name == "getPhotoUrl" }?.invoke(u)
@@ -1751,12 +1872,18 @@ object NovaFriendZone {
         fun loadAvatar(iv: ImageView, url: String, fallbackSeed: String) {
             iv.outlineProvider = circleOut
             iv.clipToOutline = true
-            if (url.startsWith("http")) {
+            val model: Any? = when {
+                url.startsWith("http", ignoreCase = true) -> url
+                url.startsWith("content://", ignoreCase = true) || url.startsWith("file://", ignoreCase = true) -> Uri.parse(url)
+                url.isNotBlank() && java.io.File(url).exists() -> java.io.File(url)
+                else -> null
+            }
+            if (model != null) {
                 iv.background = null
                 iv.setPadding(0, 0, 0, 0)
                 try {
                     Glide.with(activity)
-                        .load(url)
+                        .load(model)
                         .override(140, 140)
                         .format(DecodeFormat.PREFER_RGB_565)
                         .diskCacheStrategy(DiskCacheStrategy.RESOURCE)
@@ -3534,7 +3661,7 @@ object NovaFriendZone {
             storiesRow.removeAllViews()
             val myUidNow = resolveMyUid(activity)
             val myStories = NovaLiveHub.getActiveStoriesForUid(myUidNow)
-            val myPhoto = resolveMyPhotoUrl(activity)
+            val myPhoto = resolveMyDisplayPhotoLocalOrCloud(activity)
 
             fun addStoryBubble(
                 label: String,

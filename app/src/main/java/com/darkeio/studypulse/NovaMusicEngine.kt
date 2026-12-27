@@ -1071,21 +1071,44 @@ object NovaMusicEngine {
         }
     }
 
-    private fun startSmoothVolumeFadeIn(mp: MediaPlayer, token: Long) {
+    private var volumeFadeInRunnable: Runnable? = null
+
+    private fun cancelActiveVolumeFadeIn() {
+        volumeFadeInRunnable?.let { mainHandler.removeCallbacks(it) }
+        volumeFadeInRunnable = null
+    }
+
+    private fun startSmoothVolumeFadeIn(mp: MediaPlayer, token: Long, ctx: Context? = focusAppContext, overrideDurMs: Int = -1) {
+        cancelActiveVolumeFadeIn()
+        val cfSec = if (ctx != null) getCrossfadeSeconds(ctx) else 5
+        val fadeDurMs = when {
+            overrideDurMs > 0 -> overrideDurMs
+            cfSec > 0 -> (cfSec * 450).coerceIn(1400, 2800)
+            else -> 260
+        }
         try {
-            mp.setVolume(0.14f, 0.14f)
-            val steps = 5
-            for (s in 1..steps) {
-                val vol = (0.14f + (0.86f * s / steps)).coerceAtMost(1.0f)
-                mainHandler.postDelayed({
-                    if (token == playbackToken.get() && player === mp && isPlaying && !userExplicitlyPaused && !isPeeking) {
-                        try {
-                            mp.setVolume(vol, vol)
-                        } catch (_: Throwable) {
-                        }
+            mp.setVolume(0.0f, 0.0f)
+            val startMs = android.os.SystemClock.uptimeMillis()
+            val durF = fadeDurMs.toFloat().coerceAtLeast(180f)
+            val task = object : Runnable {
+                override fun run() {
+                    if (token != playbackToken.get() || player !== mp || !isPlaying || userExplicitlyPaused || isPeeking || isCrossfading) {
+                        volumeFadeInRunnable = null
+                        return
                     }
-                }, s * 36L)
+                    val p = ((android.os.SystemClock.uptimeMillis() - startMs).toFloat() / durF).coerceIn(0f, 1f)
+                    val vol = Math.pow(p.toDouble(), 1.85).toFloat().coerceIn(0f, 1f)
+                    try { mp.setVolume(vol, vol) } catch (_: Throwable) {}
+                    if (p >= 1f) {
+                        volumeFadeInRunnable = null
+                        try { mp.setVolume(1.0f, 1.0f) } catch (_: Throwable) {}
+                    } else {
+                        mainHandler.postDelayed(this, 36L)
+                    }
+                }
             }
+            volumeFadeInRunnable = task
+            mainHandler.postDelayed(task, 36L)
         } catch (_: Throwable) {
             try { mp.setVolume(1.0f, 1.0f) } catch (_: Throwable) {}
         }
@@ -7320,7 +7343,7 @@ Rules:
         val doFade = fadeDurationMs >= 1000 && oldMp != null
         try {
             attachActivePlayerListeners(appContext, nextMp, nextTrack, newToken)
-            nextMp.setVolume(if (doFade) 0.02f else 1.0f, if (doFade) 0.02f else 1.0f)
+            nextMp.setVolume(if (doFade) 0.0f else 1.0f, if (doFade) 0.0f else 1.0f)
             nextMp.start()
         } catch (_: Throwable) {
             releasePlayerInstanceAsync(nextMp)
@@ -7392,10 +7415,9 @@ Rules:
                     }
                     val elapsed = (android.os.SystemClock.uptimeMillis() - startMs).toFloat()
                     val p = (elapsed / fadeDurF).coerceIn(0f, 1f)
-                    // Equal-power cosine/sine curve -> constant perceived loudness with zero volume dip!
-                    val angle = p * (Math.PI.toFloat() * 0.5f)
-                    val outVol = kotlin.math.cos(angle.toDouble()).toFloat().coerceIn(0f, 1f)
-                    val inVol = kotlin.math.sin(angle.toDouble()).toFloat().coerceIn(0f, 1f)
+                    // Smooth perceptual studio crossfade: outgoing fades gently, incoming rises dhime-dhime -> full!
+                    val outVol = Math.pow((1.0 - p).coerceIn(0.0, 1.0), 1.35).toFloat().coerceIn(0f, 1f)
+                    val inVol = Math.pow(p.toDouble(), 1.75).toFloat().coerceIn(0f, 1f)
                     try { oldMp.setVolume(outVol, outVol) } catch (_: Throwable) {}
                     try { if (!isPeeking && player === nextMp) nextMp.setVolume(inVol, inVol) } catch (_: Throwable) {}
                     if (p >= 1f) {
@@ -7740,8 +7762,9 @@ Rules:
                         } catch (_: Throwable) {
                         }
                     }
+                    try { readyPlayer.setVolume(0.0f, 0.0f) } catch (_: Throwable) {}
                     readyPlayer.start()
-                    startSmoothVolumeFadeIn(readyPlayer, token)
+                    startSmoothVolumeFadeIn(readyPlayer, token, appContext)
                     if (activeSoundPreset != FX_NORMAL) {
                         playbackExecutor.execute {
                             if (token == playbackToken.get() && player === readyPlayer) {
@@ -8293,8 +8316,10 @@ Rules:
                     userExplicitlyPaused = false
                     pausedByTransientFocus = false
                     requestAudioFocus(appCtx)
+                    try { mp.setVolume(0.04f, 0.04f) } catch (_: Throwable) {}
                     mp.start()
                     isPlaying = true
+                    startSmoothVolumeFadeIn(mp, playbackToken.get(), appCtx, overrideDurMs = 360)
                     startStateSyncWatchdog(appCtx)
                     notifyState(appCtx)
                     return

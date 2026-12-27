@@ -2099,13 +2099,19 @@ internal object NovaChatEngine {
                 val forBoth = (map["forBothSides"] as? Boolean) ?: true
                 val cMine = (map["customMineColor"] as? Number)?.toInt() ?: 0
                 val cPeer = (map["customPeerColor"] as? Number)?.toInt() ?: 0
+                val cQuote = (map["customQuoteColor"] as? Number)?.toInt() ?: 0
+                val qThemeId = map["quoteThemeId"]?.toString()?.trim().orEmpty()
+                val qIconId = map["quoteIconId"]?.toString()?.trim().orEmpty()
                 val who = fromName.ifBlank { friendProfiles[fromUid]?.name ?: "Friend" }
                 if (forBoth) {
                     val cfg = ChatBubbleConfig(
                         styleId = styleId,
                         isSyncedBoth = true,
                         customMineColor = cMine,
-                        customPeerColor = cPeer
+                        customPeerColor = cPeer,
+                        customQuoteColor = cQuote,
+                        quoteThemeId = qThemeId,
+                        quoteIconId = qIconId
                     )
                     setChatBubbleConfigLocal(app, myUid, fromUid, cfg)
                     val sysTxt = if (styleId == "DEFAULT") {
@@ -6979,8 +6985,166 @@ internal object NovaChatEngine {
         val styleId: String = "DEFAULT", // DEFAULT | LOVE_SILK | FROST_GLASS | NEON_RIM | NOTE_CARD | CLOUD_PILL | VELVET_GRAD
         val isSyncedBoth: Boolean = false,
         val customMineColor: Int = 0, // 0 = style default, non-zero ARGB = custom sender color
-        val customPeerColor: Int = 0  // 0 = style default, non-zero ARGB = custom receiver color
+        val customPeerColor: Int = 0, // 0 = style default, non-zero ARGB = custom receiver color
+        val customQuoteColor: Int = 0, // 0 = adaptive frosted glass, non-zero ARGB = custom glassy quote tint
+        val quoteThemeId: String = "", // "" = custom/auto, or TG_S1..TG_S7, TG_D1..TG_D7, TG_T1..TG_T7
+        val quoteIconId: String = ""   // "" = none, or one of 25 TG_QUOTE_ICONS ids
     )
+
+    internal data class TgQuoteThemeDef(
+        val id: String,
+        val label: String,
+        val primary: Int,
+        val secondary: Int = 0,
+        val tertiary: Int = 0
+    )
+
+    internal data class TgQuoteIconDef(
+        val id: String,
+        val label: String
+    )
+
+    // 21 Telegram-Style Quote Color Themes: Row 1 (7 Solid), Row 2 (7 Dual-Stripe), Row 3 (7 Triple-Stripe)
+    internal val TG_QUOTE_THEMES: List<TgQuoteThemeDef> = listOf(
+        // Row 1: 7 Solid
+        TgQuoteThemeDef("TG_S1", "Sky", Color.parseColor("#5EB5F7")),
+        TgQuoteThemeDef("TG_S2", "Emerald", Color.parseColor("#73C96E")),
+        TgQuoteThemeDef("TG_S3", "Amber", Color.parseColor("#E5A952")),
+        TgQuoteThemeDef("TG_S4", "Coral", Color.parseColor("#E68A6E")),
+        TgQuoteThemeDef("TG_S5", "Periwinkle", Color.parseColor("#9B95F5")),
+        TgQuoteThemeDef("TG_S6", "Aqua", Color.parseColor("#4ECDC4")),
+        TgQuoteThemeDef("TG_S7", "Rose", Color.parseColor("#EC7FA8")),
+        // Row 2: 7 Dual-Tone Diagonal
+        TgQuoteThemeDef("TG_D1", "Ocean Duo", Color.parseColor("#1E6FB8"), Color.parseColor("#6BCBFF")),
+        TgQuoteThemeDef("TG_D2", "Forest Duo", Color.parseColor("#2A8C3C"), Color.parseColor("#8BE07B")),
+        TgQuoteThemeDef("TG_D3", "Sunset Duo", Color.parseColor("#C25A1A"), Color.parseColor("#F7B955")),
+        TgQuoteThemeDef("TG_D4", "Crimson Duo", Color.parseColor("#B53838"), Color.parseColor("#FF9380")),
+        TgQuoteThemeDef("TG_D5", "Royal Duo", Color.parseColor("#6E3FD4"), Color.parseColor("#C699FF")),
+        TgQuoteThemeDef("TG_D6", "Lagoon Duo", Color.parseColor("#197D85"), Color.parseColor("#6BE6DB")),
+        TgQuoteThemeDef("TG_D7", "Berry Duo", Color.parseColor("#A3366A"), Color.parseColor("#FF99C8")),
+        // Row 3: 7 Triple-Tone Barber-Pole
+        TgQuoteThemeDef("TG_T1", "Pulse Tri", Color.parseColor("#3B82F6"), Color.parseColor("#EF4444"), Color.parseColor("#FFFFFF")),
+        TgQuoteThemeDef("TG_T2", "Citrus Tri", Color.parseColor("#F97316"), Color.parseColor("#22C55E"), Color.parseColor("#FFFFFF")),
+        TgQuoteThemeDef("TG_T3", "Melon Tri", Color.parseColor("#4ADE80"), Color.parseColor("#F43F5E"), Color.parseColor("#FFFFFF")),
+        TgQuoteThemeDef("TG_T4", "Mint Tri", Color.parseColor("#06B6D4"), Color.parseColor("#22C55E"), Color.parseColor("#FFFFFF")),
+        TgQuoteThemeDef("TG_T5", "Peach Tri", Color.parseColor("#38BDF8"), Color.parseColor("#FB923C"), Color.parseColor("#FFFFFF")),
+        TgQuoteThemeDef("TG_T6", "Prism Tri", Color.parseColor("#8B5CF6"), Color.parseColor("#F97316"), Color.parseColor("#FACC15")),
+        TgQuoteThemeDef("TG_T7", "Gold Tri", Color.parseColor("#3B82F6"), Color.parseColor("#F59E0B"), Color.parseColor("#FFFFFF"))
+    )
+
+    // 25 Crisp Pure-Canvas Vector Background Icons for Replies & Quotes
+    internal val TG_QUOTE_ICONS: List<TgQuoteIconDef> = listOf(
+        TgQuoteIconDef("heart", "Heart"),
+        TgQuoteIconDef("hearts", "Twin Hearts"),
+        TgQuoteIconDef("star", "Star"),
+        TgQuoteIconDef("sparkle", "Sparkle"),
+        TgQuoteIconDef("crown", "Crown"),
+        TgQuoteIconDef("flame", "Flame"),
+        TgQuoteIconDef("moon", "Moon"),
+        TgQuoteIconDef("music", "Music"),
+        TgQuoteIconDef("bolt", "Bolt"),
+        TgQuoteIconDef("butterfly", "Butterfly"),
+        TgQuoteIconDef("diamond", "Diamond"),
+        TgQuoteIconDef("rocket", "Rocket"),
+        TgQuoteIconDef("flower", "Flower"),
+        TgQuoteIconDef("smile", "Smile"),
+        TgQuoteIconDef("ghost", "Ghost"),
+        TgQuoteIconDef("snowflake", "Snow"),
+        TgQuoteIconDef("leaf", "Leaf"),
+        TgQuoteIconDef("infinity", "Infinity"),
+        TgQuoteIconDef("planet", "Planet"),
+        TgQuoteIconDef("paw", "Paw"),
+        TgQuoteIconDef("ribbon", "Ribbon"),
+        TgQuoteIconDef("sun", "Sun"),
+        TgQuoteIconDef("headphones", "Audio"),
+        TgQuoteIconDef("cat", "Kitty"),
+        TgQuoteIconDef("code", "Code")
+    )
+
+    internal data class QuoteGlassPalette(
+        val bgColor: Int,
+        val borderColor: Int,
+        val barColor: Int,
+        val senderColor: Int,
+        val bodyColor: Int,
+        val barSecondaryColor: Int = 0,
+        val barTertiaryColor: Int = 0,
+        val iconColor: Int = 0
+    )
+
+    internal fun resolveQuoteGlassPalette(
+        customQuoteColor: Int,
+        onDarkBubble: Boolean,
+        isQuote: Boolean,
+        quoteThemeId: String = ""
+    ): QuoteGlassPalette {
+        val tgTheme = if (quoteThemeId.isNotBlank()) TG_QUOTE_THEMES.firstOrNull { it.id == quoteThemeId } else null
+        if (tgTheme != null) {
+            val baseCol = tgTheme.primary
+            val r = Color.red(baseCol)
+            val g = Color.green(baseCol)
+            val b = Color.blue(baseCol)
+            val isColDark = isColorPerceptuallyDark(baseCol)
+            val glassFill = Color.argb(if (onDarkBubble) 56 else 44, r, g, b)
+            val glassRim = Color.argb(if (onDarkBubble) 115 else 96, r, g, b)
+            val barCol = if (onDarkBubble) shiftColorLightness(baseCol, 0.08f) else shiftColorLightness(baseCol, -0.06f)
+            val senderCol = if (onDarkBubble) {
+                if (isColDark) shiftColorLightness(baseCol, 0.36f) else shiftColorLightness(baseCol, 0.14f)
+            } else {
+                shiftColorLightness(baseCol, -0.26f)
+            }
+            val bodyCol = if (onDarkBubble) Color.parseColor("#F8FAFC") else Color.parseColor("#1E293B")
+            val icCol = Color.argb(if (onDarkBubble) 68 else 56, Color.red(senderCol), Color.green(senderCol), Color.blue(senderCol))
+            return QuoteGlassPalette(
+                bgColor = glassFill,
+                borderColor = glassRim,
+                barColor = barCol,
+                senderColor = senderCol,
+                bodyColor = bodyCol,
+                barSecondaryColor = tgTheme.secondary,
+                barTertiaryColor = tgTheme.tertiary,
+                iconColor = icCol
+            )
+        }
+        if (customQuoteColor != 0) {
+            val r = Color.red(customQuoteColor)
+            val g = Color.green(customQuoteColor)
+            val b = Color.blue(customQuoteColor)
+            val isColDark = isColorPerceptuallyDark(customQuoteColor)
+            val glassFill = Color.argb(if (onDarkBubble) 88 else 74, r, g, b)
+            val glassRim = Color.argb(if (onDarkBubble) 150 else 135, r, g, b)
+            val barCol = if (onDarkBubble) shiftColorLightness(Color.rgb(r, g, b), 0.14f) else shiftColorLightness(Color.rgb(r, g, b), -0.18f)
+            val senderCol = if (onDarkBubble) {
+                if (isColDark) shiftColorLightness(Color.rgb(r, g, b), 0.34f) else Color.rgb(r, g, b)
+            } else {
+                shiftColorLightness(Color.rgb(r, g, b), -0.34f)
+            }
+            val bodyCol = if (onDarkBubble) Color.parseColor("#F8FAFC") else Color.parseColor("#1E293B")
+            val icCol = Color.argb(if (onDarkBubble) 72 else 58, Color.red(senderCol), Color.green(senderCol), Color.blue(senderCol))
+            return QuoteGlassPalette(glassFill, glassRim, barCol, senderCol, bodyCol, 0, 0, icCol)
+        }
+        return if (onDarkBubble) {
+            val barC = if (isQuote) Color.parseColor("#FDE047") else Color.parseColor("#BAE6FD")
+            QuoteGlassPalette(
+                bgColor = Color.parseColor("#2BFFFFFF"),
+                borderColor = Color.parseColor("#3DFFFFFF"),
+                barColor = barC,
+                senderColor = if (isQuote) Color.parseColor("#FEF08A") else Color.parseColor("#E0F2FE"),
+                bodyColor = Color.parseColor("#F1F5F9"),
+                iconColor = Color.argb(66, Color.red(barC), Color.green(barC), Color.blue(barC))
+            )
+        } else {
+            val barC = if (isQuote) Color.parseColor("#8B5CF6") else Color.parseColor("#EC4899")
+            QuoteGlassPalette(
+                bgColor = Color.parseColor("#140F172A"),
+                borderColor = Color.parseColor("#260F172A"),
+                barColor = barC,
+                senderColor = if (isQuote) Color.parseColor("#7C3AED") else Color.parseColor("#BE185D"),
+                bodyColor = Color.parseColor("#334155"),
+                iconColor = Color.argb(54, Color.red(barC), Color.green(barC), Color.blue(barC))
+            )
+        }
+    }
 
     internal data class ChatBubbleStyleDef(
         val id: String,
@@ -7042,7 +7206,10 @@ internal object NovaChatEngine {
                 styleId = valid,
                 isSyncedBoth = o.optBoolean("isSyncedBoth", false),
                 customMineColor = o.optInt("customMineColor", 0),
-                customPeerColor = o.optInt("customPeerColor", 0)
+                customPeerColor = o.optInt("customPeerColor", 0),
+                customQuoteColor = o.optInt("customQuoteColor", 0),
+                quoteThemeId = o.optString("quoteThemeId", "").trim(),
+                quoteIconId = o.optString("quoteIconId", "").trim()
             )
         } catch (_: Throwable) { ChatBubbleConfig() }
     }
@@ -7051,7 +7218,7 @@ internal object NovaChatEngine {
         val ck = canonicalChatKey(myUid, friendUid)
         val ed = fPrefs(ctx).edit()
         val normId = normalizeBubbleStyleId(cfg.styleId)
-        if (normId == "DEFAULT" && !cfg.isSyncedBoth && cfg.customMineColor == 0 && cfg.customPeerColor == 0) {
+        if (normId == "DEFAULT" && !cfg.isSyncedBoth && cfg.customMineColor == 0 && cfg.customPeerColor == 0 && cfg.customQuoteColor == 0 && cfg.quoteThemeId.isBlank() && cfg.quoteIconId.isBlank()) {
             ed.remove("chat_bubble_v1_$ck")
         } else {
             val o = JSONObject().apply {
@@ -7059,6 +7226,9 @@ internal object NovaChatEngine {
                 put("isSyncedBoth", cfg.isSyncedBoth)
                 if (cfg.customMineColor != 0) put("customMineColor", cfg.customMineColor)
                 if (cfg.customPeerColor != 0) put("customPeerColor", cfg.customPeerColor)
+                if (cfg.customQuoteColor != 0) put("customQuoteColor", cfg.customQuoteColor)
+                if (cfg.quoteThemeId.isNotBlank()) put("quoteThemeId", cfg.quoteThemeId)
+                if (cfg.quoteIconId.isNotBlank()) put("quoteIconId", cfg.quoteIconId)
             }
             ed.putString("chat_bubble_v1_$ck", o.toString())
         }
@@ -7068,7 +7238,7 @@ internal object NovaChatEngine {
     internal fun formatChatBubbleStyleLabel(cfg: ChatBubbleConfig): String {
         val norm = normalizeBubbleStyleId(cfg.styleId)
         val nm = CHAT_BUBBLE_STYLES.firstOrNull { it.id == norm }?.name ?: "Classic Glass"
-        val hasCustom = cfg.customMineColor != 0 || cfg.customPeerColor != 0
+        val hasCustom = cfg.customMineColor != 0 || cfg.customPeerColor != 0 || cfg.customQuoteColor != 0 || cfg.quoteThemeId.isNotBlank() || cfg.quoteIconId.isNotBlank()
         if (norm == "DEFAULT" && !hasCustom) return nm
         val scope = if (cfg.isSyncedBoth) "Both Sides" else "Only You"
         return if (hasCustom) "$nm (Custom) • $scope" else "$nm • $scope"
@@ -7080,7 +7250,10 @@ internal object NovaChatEngine {
         styleIdRaw: String,
         forBothSides: Boolean,
         customMineColor: Int = 0,
-        customPeerColor: Int = 0
+        customPeerColor: Int = 0,
+        customQuoteColor: Int = 0,
+        quoteThemeId: String = "",
+        quoteIconId: String = ""
     ) {
         val app = ctx.applicationContext
         val myUid = resolveMyUid(app)
@@ -7092,7 +7265,10 @@ internal object NovaChatEngine {
             styleId = styleId,
             isSyncedBoth = forBothSides,
             customMineColor = customMineColor,
-            customPeerColor = customPeerColor
+            customPeerColor = customPeerColor,
+            customQuoteColor = customQuoteColor,
+            quoteThemeId = quoteThemeId.trim(),
+            quoteIconId = quoteIconId.trim()
         )
         setChatBubbleConfigLocal(app, myUid, friendUid, cfg)
         mainHandler.post {
@@ -7103,11 +7279,11 @@ internal object NovaChatEngine {
 
         if (forBothSides) {
             val now = System.currentTimeMillis()
-            val hasCustom = customMineColor != 0 || customPeerColor != 0
+            val hasCustom = customMineColor != 0 || customPeerColor != 0 || customQuoteColor != 0 || quoteThemeId.isNotBlank() || quoteIconId.isNotBlank()
             val sysTxt = if (styleId == "DEFAULT" && !hasCustom) {
                 "You reset the chat bubbles to Classic for both sides"
             } else if (hasCustom) {
-                "You customized the chat bubbles ($styleName) for both sides"
+                "You customized the chat bubbles & quote style ($styleName) for both sides"
             } else {
                 "You changed the chat bubbles to $styleName for both sides"
             }
@@ -7136,6 +7312,9 @@ internal object NovaChatEngine {
                         "styleName" to styleName,
                         "customMineColor" to customMineColor,
                         "customPeerColor" to customPeerColor,
+                        "customQuoteColor" to customQuoteColor,
+                        "quoteThemeId" to quoteThemeId.trim(),
+                        "quoteIconId" to quoteIconId.trim(),
                         "forBothSides" to true,
                         "tsMs" to now
                     )
@@ -7802,6 +7981,441 @@ internal object NovaChatEngine {
      * - Single cached SweepGradient + RadialGradient (created once in onSizeChanged)
      * - Smooth touch dragging with ScrollView disallow-intercept + dual-ring color cursor
      */
+    // ================= TELEGRAM-GRADE QUOTE CARD, BARBER-POLE STRIPE & 25 VECTOR ICONS (144Hz ZERO-ALLOC) =================
+
+    internal fun drawTgQuoteVectorIcon(
+        canvas: Canvas,
+        path: Path,
+        iconId: String,
+        cx: Float,
+        cy: Float,
+        r: Float,
+        fillPaint: Paint,
+        strokePaint: Paint
+    ) {
+        path.reset()
+        when (iconId) {
+            "heart" -> {
+                path.moveTo(cx, cy + r * 0.85f)
+                path.cubicTo(cx - r * 1.35f, cy - r * 0.05f, cx - r * 0.90f, cy - r * 1.15f, cx, cy - r * 0.35f)
+                path.cubicTo(cx + r * 0.90f, cy - r * 1.15f, cx + r * 1.35f, cy - r * 0.05f, cx, cy + r * 0.85f)
+                path.close()
+                canvas.drawPath(path, fillPaint)
+            }
+            "hearts" -> {
+                val r1 = r * 0.66f
+                val x1 = cx - r * 0.28f; val y1 = cy - r * 0.12f
+                path.moveTo(x1, y1 + r1 * 0.82f)
+                path.cubicTo(x1 - r1 * 1.3f, y1, x1 - r1 * 0.85f, y1 - r1 * 1.1f, x1, y1 - r1 * 0.32f)
+                path.cubicTo(x1 + r1 * 0.85f, y1 - r1 * 1.1f, x1 + r1 * 1.3f, y1, x1, y1 + r1 * 0.82f)
+                path.close()
+                canvas.drawPath(path, fillPaint)
+                path.reset()
+                val r2 = r * 0.50f
+                val x2 = cx + r * 0.42f; val y2 = cy + r * 0.30f
+                path.moveTo(x2, y2 + r2 * 0.82f)
+                path.cubicTo(x2 - r2 * 1.3f, y2, x2 - r2 * 0.85f, y2 - r2 * 1.1f, x2, y2 - r2 * 0.32f)
+                path.cubicTo(x2 + r2 * 0.85f, y2 - r2 * 1.1f, x2 + r2 * 1.3f, y2, x2, y2 + r2 * 0.82f)
+                path.close()
+                canvas.drawPath(path, fillPaint)
+            }
+            "star" -> {
+                for (i in 0 until 10) {
+                    val ang = Math.toRadians((i * 36.0) - 90.0)
+                    val rad = if (i % 2 == 0) r else r * 0.45f
+                    val px = cx + (kotlin.math.cos(ang) * rad).toFloat()
+                    val py = cy + (kotlin.math.sin(ang) * rad).toFloat()
+                    if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
+                }
+                path.close()
+                canvas.drawPath(path, fillPaint)
+            }
+            "sparkle" -> {
+                path.moveTo(cx, cy - r)
+                path.quadTo(cx, cy, cx + r, cy)
+                path.quadTo(cx, cy, cx, cy + r)
+                path.quadTo(cx, cy, cx - r, cy)
+                path.quadTo(cx, cy, cx, cy - r)
+                path.close()
+                canvas.drawPath(path, fillPaint)
+            }
+            "crown" -> {
+                path.moveTo(cx - r * 0.85f, cy + r * 0.55f)
+                path.lineTo(cx - r * 0.95f, cy - r * 0.40f)
+                path.lineTo(cx - r * 0.38f, cy + r * 0.05f)
+                path.lineTo(cx, cy - r * 0.72f)
+                path.lineTo(cx + r * 0.38f, cy + r * 0.05f)
+                path.lineTo(cx + r * 0.95f, cy - r * 0.40f)
+                path.lineTo(cx + r * 0.85f, cy + r * 0.55f)
+                path.close()
+                canvas.drawPath(path, fillPaint)
+            }
+            "flame" -> {
+                path.moveTo(cx, cy - r * 0.98f)
+                path.cubicTo(cx + r * 0.95f, cy - r * 0.10f, cx + r * 0.85f, cy + r * 0.88f, cx, cy + r * 0.88f)
+                path.cubicTo(cx - r * 0.85f, cy + r * 0.88f, cx - r * 0.95f, cy - r * 0.10f, cx, cy - r * 0.98f)
+                path.close()
+                canvas.drawPath(path, fillPaint)
+            }
+            "moon" -> {
+                path.moveTo(cx + r * 0.25f, cy - r * 0.85f)
+                path.cubicTo(cx - r * 0.95f, cy - r * 0.65f, cx - r * 0.95f, cy + r * 0.75f, cx + r * 0.35f, cy + r * 0.85f)
+                path.cubicTo(cx - r * 0.30f, cy + r * 0.45f, cx - r * 0.30f, cy - r * 0.45f, cx + r * 0.25f, cy - r * 0.85f)
+                path.close()
+                canvas.drawPath(path, fillPaint)
+            }
+            "music" -> {
+                canvas.drawCircle(cx - r * 0.32f, cy + r * 0.48f, r * 0.30f, fillPaint)
+                canvas.drawCircle(cx + r * 0.42f, cy + r * 0.32f, r * 0.28f, fillPaint)
+                strokePaint.strokeWidth = r * 0.22f
+                canvas.drawLine(cx - r * 0.08f, cy + r * 0.45f, cx - r * 0.08f, cy - r * 0.68f, strokePaint)
+                canvas.drawLine(cx + r * 0.64f, cy + r * 0.28f, cx + r * 0.64f, cy - r * 0.82f, strokePaint)
+                canvas.drawLine(cx - r * 0.08f, cy - r * 0.68f, cx + r * 0.64f, cy - r * 0.82f, strokePaint)
+            }
+            "bolt" -> {
+                path.moveTo(cx + r * 0.15f, cy - r * 0.95f)
+                path.lineTo(cx - r * 0.68f, cy + r * 0.08f)
+                path.lineTo(cx - r * 0.05f, cy + r * 0.08f)
+                path.lineTo(cx - r * 0.20f, cy + r * 0.95f)
+                path.lineTo(cx + r * 0.68f, cy - r * 0.12f)
+                path.lineTo(cx + r * 0.05f, cy - r * 0.12f)
+                path.close()
+                canvas.drawPath(path, fillPaint)
+            }
+            "butterfly" -> {
+                path.moveTo(cx, cy - r * 0.10f)
+                path.cubicTo(cx - r * 1.10f, cy - r * 1.05f, cx - r * 1.15f, cy + r * 0.20f, cx, cy + r * 0.15f)
+                path.cubicTo(cx - r * 0.95f, cy + r * 0.30f, cx - r * 0.72f, cy + r * 1.02f, cx, cy + r * 0.42f)
+                path.cubicTo(cx + r * 0.72f, cy + r * 1.02f, cx + r * 0.95f, cy + r * 0.30f, cx, cy + r * 0.15f)
+                path.cubicTo(cx + r * 1.15f, cy + r * 0.20f, cx + r * 1.10f, cy - r * 1.05f, cx, cy - r * 0.10f)
+                path.close()
+                canvas.drawPath(path, fillPaint)
+            }
+            "diamond" -> {
+                path.moveTo(cx, cy - r * 0.92f)
+                path.lineTo(cx + r * 0.82f, cy)
+                path.lineTo(cx, cy + r * 0.92f)
+                path.lineTo(cx - r * 0.82f, cy)
+                path.close()
+                canvas.drawPath(path, fillPaint)
+            }
+            "rocket" -> {
+                path.moveTo(cx, cy - r * 0.95f)
+                path.cubicTo(cx + r * 0.58f, cy - r * 0.35f, cx + r * 0.52f, cy + r * 0.35f, cx + r * 0.28f, cy + r * 0.65f)
+                path.lineTo(cx - r * 0.28f, cy + r * 0.65f)
+                path.cubicTo(cx - r * 0.52f, cy + r * 0.35f, cx - r * 0.58f, cy - r * 0.35f, cx, cy - r * 0.95f)
+                path.close()
+                canvas.drawPath(path, fillPaint)
+                canvas.drawCircle(cx, cy + r * 0.84f, r * 0.18f, fillPaint)
+            }
+            "flower" -> {
+                val pr = r * 0.38f
+                val off = r * 0.46f
+                for (i in 0 until 5) {
+                    val ang = Math.toRadians(i * 72.0 - 90.0)
+                    canvas.drawCircle(cx + (kotlin.math.cos(ang) * off).toFloat(), cy + (kotlin.math.sin(ang) * off).toFloat(), pr, fillPaint)
+                }
+            }
+            "smile" -> {
+                strokePaint.strokeWidth = r * 0.20f
+                canvas.drawCircle(cx, cy, r * 0.82f, strokePaint)
+                canvas.drawCircle(cx - r * 0.28f, cy - r * 0.18f, r * 0.12f, fillPaint)
+                canvas.drawCircle(cx + r * 0.28f, cy - r * 0.18f, r * 0.12f, fillPaint)
+                path.moveTo(cx - r * 0.36f, cy + r * 0.16f)
+                path.quadTo(cx, cy + r * 0.54f, cx + r * 0.36f, cy + r * 0.16f)
+                canvas.drawPath(path, strokePaint)
+            }
+            "ghost" -> {
+                path.moveTo(cx - r * 0.68f, cy + r * 0.78f)
+                path.lineTo(cx - r * 0.68f, cy - r * 0.12f)
+                path.cubicTo(cx - r * 0.68f, cy - r * 0.98f, cx + r * 0.68f, cy - r * 0.98f, cx + r * 0.68f, cy - r * 0.12f)
+                path.lineTo(cx + r * 0.68f, cy + r * 0.78f)
+                path.lineTo(cx + r * 0.34f, cy + r * 0.52f)
+                path.lineTo(cx, cy + r * 0.78f)
+                path.lineTo(cx - r * 0.34f, cy + r * 0.52f)
+                path.close()
+                canvas.drawPath(path, fillPaint)
+            }
+            "snowflake" -> {
+                strokePaint.strokeWidth = r * 0.20f
+                for (i in 0 until 3) {
+                    val ang = Math.toRadians(i * 60.0)
+                    val dx = (kotlin.math.cos(ang) * r * 0.88f).toFloat()
+                    val dy = (kotlin.math.sin(ang) * r * 0.88f).toFloat()
+                    canvas.drawLine(cx - dx, cy - dy, cx + dx, cy + dy, strokePaint)
+                }
+            }
+            "leaf" -> {
+                path.moveTo(cx - r * 0.75f, cy + r * 0.75f)
+                path.cubicTo(cx - r * 0.85f, cy - r * 0.65f, cx + r * 0.55f, cy - r * 0.90f, cx + r * 0.82f, cy - r * 0.82f)
+                path.cubicTo(cx + r * 0.85f, cy + r * 0.55f, cx - r * 0.10f, cy + r * 0.92f, cx - r * 0.75f, cy + r * 0.75f)
+                path.close()
+                canvas.drawPath(path, fillPaint)
+            }
+            "infinity" -> {
+                strokePaint.strokeWidth = r * 0.24f
+                canvas.drawCircle(cx - r * 0.42f, cy, r * 0.40f, strokePaint)
+                canvas.drawCircle(cx + r * 0.42f, cy, r * 0.40f, strokePaint)
+            }
+            "planet" -> {
+                canvas.drawCircle(cx, cy, r * 0.54f, fillPaint)
+                strokePaint.strokeWidth = r * 0.18f
+                canvas.save()
+                canvas.rotate(-24f, cx, cy)
+                canvas.drawOval(cx - r * 0.98f, cy - r * 0.26f, cx + r * 0.98f, cy + r * 0.26f, strokePaint)
+                canvas.restore()
+            }
+            "paw" -> {
+                canvas.drawOval(cx - r * 0.46f, cy + r * 0.05f, cx + r * 0.46f, cy + r * 0.78f, fillPaint)
+                canvas.drawCircle(cx - r * 0.56f, cy - r * 0.14f, r * 0.22f, fillPaint)
+                canvas.drawCircle(cx - r * 0.20f, cy - r * 0.48f, r * 0.22f, fillPaint)
+                canvas.drawCircle(cx + r * 0.20f, cy - r * 0.48f, r * 0.22f, fillPaint)
+                canvas.drawCircle(cx + r * 0.56f, cy - r * 0.14f, r * 0.22f, fillPaint)
+            }
+            "ribbon" -> {
+                path.moveTo(cx, cy)
+                path.lineTo(cx - r * 0.86f, cy - r * 0.55f)
+                path.lineTo(cx - r * 0.86f, cy + r * 0.55f)
+                path.close()
+                path.moveTo(cx, cy)
+                path.lineTo(cx + r * 0.86f, cy - r * 0.55f)
+                path.lineTo(cx + r * 0.86f, cy + r * 0.55f)
+                path.close()
+                canvas.drawPath(path, fillPaint)
+                canvas.drawCircle(cx, cy, r * 0.24f, fillPaint)
+            }
+            "sun" -> {
+                canvas.drawCircle(cx, cy, r * 0.46f, fillPaint)
+                strokePaint.strokeWidth = r * 0.18f
+                for (i in 0 until 8) {
+                    val ang = Math.toRadians(i * 45.0)
+                    val x1 = cx + (kotlin.math.cos(ang) * r * 0.62f).toFloat()
+                    val y1 = cy + (kotlin.math.sin(ang) * r * 0.62f).toFloat()
+                    val x2 = cx + (kotlin.math.cos(ang) * r * 0.92f).toFloat()
+                    val y2 = cy + (kotlin.math.sin(ang) * r * 0.92f).toFloat()
+                    canvas.drawLine(x1, y1, x2, y2, strokePaint)
+                }
+            }
+            "headphones" -> {
+                strokePaint.strokeWidth = r * 0.22f
+                path.addArc(cx - r * 0.72f, cy - r * 0.72f, cx + r * 0.72f, cy + r * 0.72f, 180f, 180f)
+                canvas.drawPath(path, strokePaint)
+                canvas.drawRoundRect(cx - r * 0.86f, cy - r * 0.05f, cx - r * 0.44f, cy + r * 0.72f, r * 0.2f, r * 0.2f, fillPaint)
+                canvas.drawRoundRect(cx + r * 0.44f, cy - r * 0.05f, cx + r * 0.86f, cy + r * 0.72f, r * 0.2f, r * 0.2f, fillPaint)
+            }
+            "cat" -> {
+                path.moveTo(cx - r * 0.75f, cy + r * 0.10f)
+                path.lineTo(cx - r * 0.65f, cy - r * 0.82f)
+                path.lineTo(cx - r * 0.18f, cy - r * 0.42f)
+                path.lineTo(cx + r * 0.18f, cy - r * 0.42f)
+                path.lineTo(cx + r * 0.65f, cy - r * 0.82f)
+                path.lineTo(cx + r * 0.75f, cy + r * 0.10f)
+                path.cubicTo(cx + r * 0.75f, cy + r * 0.86f, cx - r * 0.75f, cy + r * 0.86f, cx - r * 0.75f, cy + r * 0.10f)
+                path.close()
+                canvas.drawPath(path, fillPaint)
+            }
+            "code" -> {
+                strokePaint.strokeWidth = r * 0.22f
+                path.moveTo(cx - r * 0.36f, cy - r * 0.48f)
+                path.lineTo(cx - r * 0.86f, cy)
+                path.lineTo(cx - r * 0.36f, cy + r * 0.48f)
+                path.moveTo(cx + r * 0.36f, cy - r * 0.48f)
+                path.lineTo(cx + r * 0.86f, cy)
+                path.lineTo(cx + r * 0.36f, cy + r * 0.48f)
+                path.moveTo(cx + r * 0.16f, cy - r * 0.64f)
+                path.lineTo(cx - r * 0.16f, cy + r * 0.64f)
+                canvas.drawPath(path, strokePaint)
+            }
+        }
+    }
+
+    internal class TgQuoteIconDrawable(
+        private val iconId: String,
+        tint: Int
+    ) : Drawable() {
+        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = tint }
+        private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND; color = tint
+        }
+        private val path = Path()
+        override fun draw(canvas: Canvas) {
+            val w = bounds.width().toFloat(); val h = bounds.height().toFloat()
+            if (w <= 2f || h <= 2f) return
+            val cx = bounds.exactCenterX(); val cy = bounds.exactCenterY()
+            val r = minOf(w, h) * 0.42f
+            drawTgQuoteVectorIcon(canvas, path, iconId, cx, cy, r, fillPaint, strokePaint)
+        }
+        override fun setAlpha(alpha: Int) { fillPaint.alpha = alpha; strokePaint.alpha = alpha }
+        override fun setColorFilter(cf: ColorFilter?) { fillPaint.colorFilter = cf; strokePaint.colorFilter = cf }
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+    }
+
+    internal class TgQuoteSwatchDrawable(
+        private val theme: TgQuoteThemeDef,
+        private val selected: Boolean,
+        private val ringColor: Int
+    ) : Drawable() {
+        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = ringColor }
+        private val clipPath = Path()
+        private val triPath = Path()
+        override fun draw(canvas: Canvas) {
+            val w = bounds.width().toFloat(); val h = bounds.height().toFloat()
+            if (w <= 2f || h <= 2f) return
+            val cx = bounds.exactCenterX(); val cy = bounds.exactCenterY()
+            val outerR = minOf(w, h) * 0.5f
+            val innerR = if (selected) outerR * 0.78f else outerR * 0.92f
+
+            canvas.save()
+            clipPath.reset()
+            clipPath.addCircle(cx, cy, innerR, Path.Direction.CW)
+            canvas.clipPath(clipPath)
+
+            fillPaint.color = theme.primary
+            canvas.drawRect(cx - innerR, cy - innerR, cx + innerR, cy + innerR, fillPaint)
+
+            if (theme.secondary != 0) {
+                triPath.reset()
+                triPath.moveTo(cx + innerR, cy - innerR)
+                triPath.lineTo(cx + innerR, cy + innerR)
+                triPath.lineTo(cx - innerR, cy + innerR)
+                triPath.close()
+                fillPaint.color = theme.secondary
+                canvas.drawPath(triPath, fillPaint)
+            }
+            if (theme.tertiary != 0) {
+                val dr = innerR * 0.42f
+                triPath.reset()
+                triPath.moveTo(cx, cy - dr)
+                triPath.lineTo(cx + dr, cy)
+                triPath.lineTo(cx, cy + dr)
+                triPath.lineTo(cx - dr, cy)
+                triPath.close()
+                fillPaint.color = theme.tertiary
+                canvas.drawPath(triPath, fillPaint)
+            }
+            canvas.restore()
+
+            if (selected) {
+                ringPaint.strokeWidth = outerR * 0.14f
+                canvas.drawCircle(cx, cy, outerR - ringPaint.strokeWidth * 0.6f, ringPaint)
+            }
+        }
+        override fun setAlpha(alpha: Int) { fillPaint.alpha = alpha; ringPaint.alpha = alpha }
+        override fun setColorFilter(cf: ColorFilter?) { fillPaint.colorFilter = cf; ringPaint.colorFilter = cf }
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+    }
+
+    internal class TgQuoteCardDrawable(
+        ctx: Context,
+        private val palette: QuoteGlassPalette,
+        private val quoteIconId: String,
+        cornerRadiusDp: Float = 11f
+    ) : Drawable() {
+        private val d = ctx.resources.displayMetrics.density
+        private val cornerR = cornerRadiusDp * d
+        private val barW = 3.6f * d
+        private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = palette.bgColor }
+        private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeWidth = 1f * d; color = palette.borderColor
+        }
+        private val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = palette.barColor }
+        private val iconFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = if (palette.iconColor != 0) palette.iconColor else Color.argb(60, Color.red(palette.barColor), Color.green(palette.barColor), Color.blue(palette.barColor))
+        }
+        private val iconStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+            color = iconFillPaint.color
+        }
+        private val cardRect = RectF()
+        private val clipPath = Path()
+        private val stripePath = Path()
+        private val iconPath = Path()
+
+        override fun draw(canvas: Canvas) {
+            val w = bounds.width().toFloat(); val h = bounds.height().toFloat()
+            if (w <= 4f || h <= 4f) return
+            cardRect.set(bounds.left.toFloat(), bounds.top.toFloat(), bounds.right.toFloat(), bounds.bottom.toFloat())
+
+            canvas.save()
+            clipPath.reset()
+            clipPath.addRoundRect(cardRect, cornerR, cornerR, Path.Direction.CW)
+            canvas.clipPath(clipPath)
+
+            // 1. Tinted Glass Fill
+            canvas.drawRect(cardRect, bgPaint)
+
+            // 2. Scattered Subtle Vector Background Icons (Telegram Reply Icon Pattern)
+            if (quoteIconId.isNotBlank()) {
+                val baseA = Color.alpha(iconFillPaint.color)
+                val spots = arrayOf(
+                    floatArrayOf(0.88f, 0.28f, 7.2f, -14f, 1.00f),
+                    floatArrayOf(0.74f, 0.72f, 5.8f, 16f, 0.78f),
+                    floatArrayOf(0.94f, 0.80f, 5.4f, 22f, 0.65f),
+                    floatArrayOf(0.60f, 0.30f, 4.8f, -18f, 0.48f)
+                )
+                for (sp in spots) {
+                    val ix = cardRect.left + w * sp[0]
+                    val iy = cardRect.top + h * sp[1]
+                    val ir = sp[2] * d
+                    val a = (baseA * sp[4]).toInt().coerceIn(14, 140)
+                    iconFillPaint.alpha = a
+                    iconStrokePaint.alpha = a
+                    canvas.save()
+                    canvas.rotate(sp[3], ix, iy)
+                    drawTgQuoteVectorIcon(canvas, iconPath, quoteIconId, ix, iy, ir, iconFillPaint, iconStrokePaint)
+                    canvas.restore()
+                }
+                iconFillPaint.alpha = baseA
+                iconStrokePaint.alpha = baseA
+            }
+
+            // 3. Left Accent Bar (Solid, Dual Diagonal Stripe, or Triple Barber-Pole Stripe!)
+            val bx0 = cardRect.left
+            val bx1 = cardRect.left + barW
+            if (palette.barSecondaryColor == 0 && palette.barTertiaryColor == 0) {
+                barPaint.color = palette.barColor
+                canvas.drawRect(bx0, cardRect.top, bx1, cardRect.bottom, barPaint)
+            } else {
+                canvas.save()
+                canvas.clipRect(bx0, cardRect.top, bx1, cardRect.bottom)
+                val colors = if (palette.barTertiaryColor != 0) {
+                    intArrayOf(palette.barColor, palette.barSecondaryColor, palette.barTertiaryColor)
+                } else {
+                    intArrayOf(palette.barColor, palette.barSecondaryColor)
+                }
+                val segH = 6.2f * d
+                val slant = 4.2f * d
+                var y = cardRect.top - segH * 2f
+                var idx = 0
+                while (y < cardRect.bottom + segH * 2f) {
+                    barPaint.color = colors[idx % colors.size]
+                    stripePath.reset()
+                    stripePath.moveTo(bx0, y)
+                    stripePath.lineTo(bx1, y - slant)
+                    stripePath.lineTo(bx1, y + segH - slant)
+                    stripePath.lineTo(bx0, y + segH)
+                    stripePath.close()
+                    canvas.drawPath(stripePath, barPaint)
+                    y += segH
+                    idx++
+                }
+                canvas.restore()
+            }
+            canvas.restore()
+
+            // 4. Crisp Glass Border
+            canvas.drawRoundRect(cardRect, cornerR, cornerR, borderPaint)
+        }
+        override fun setAlpha(alpha: Int) {}
+        override fun setColorFilter(cf: ColorFilter?) {}
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+    }
+
     internal class ChatBubbleColorWheelView(ctx: Context) : View(ctx) {
         private val d = ctx.resources.displayMetrics.density
         private val huePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
@@ -10280,23 +10894,12 @@ internal object NovaChatEngine {
         tgsFile: java.io.File,
         loop: Boolean = false,
         autoPlay: Boolean = true,
+        onDurationMs: ((Long) -> Unit)? = null,
         onFinished: (() -> Unit)? = null
     ) {
         try {
             val cacheKey = "tgs_${tgsFile.name}"
             lottieView.repeatCount = if (loop) LottieDrawable.INFINITE else 0
-            LottieCompositionFactory.fromJsonInputStream(
-                GZIPInputStream(java.io.BufferedInputStream(java.io.FileInputStream(tgsFile))),
-                cacheKey
-            ).addListener { comp ->
-                if (comp != null) {
-                    lottieView.setComposition(comp)
-                    if (autoPlay) {
-                        lottieView.progress = 0f
-                        lottieView.playAnimation()
-                    }
-                }
-            }
             if (onFinished != null) {
                 lottieView.removeAllAnimatorListeners()
                 lottieView.addAnimatorListener(object : android.animation.AnimatorListenerAdapter() {
@@ -10305,7 +10908,24 @@ internal object NovaChatEngine {
                     }
                 })
             }
-        } catch (_: Throwable) {}
+            LottieCompositionFactory.fromJsonInputStream(
+                GZIPInputStream(java.io.BufferedInputStream(java.io.FileInputStream(tgsFile))),
+                cacheKey
+            ).addListener { comp ->
+                if (comp != null) {
+                    lottieView.setComposition(comp)
+                    onDurationMs?.invoke(comp.duration.toLong().coerceAtLeast(900L))
+                    if (autoPlay) {
+                        lottieView.progress = 0f
+                        lottieView.playAnimation()
+                    }
+                } else {
+                    onFinished?.invoke()
+                }
+            }
+        } catch (_: Throwable) {
+            onFinished?.invoke()
+        }
     }
 
     // ================= FULL STICKER PACK ENGINE + ZERO RE-DOWNLOAD HASH CACHE + EMOJI MATCHER =================

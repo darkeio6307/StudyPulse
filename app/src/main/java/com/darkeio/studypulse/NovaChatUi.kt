@@ -10296,6 +10296,33 @@ internal object NovaChatUi {
                 }
                 rCard.addView(rFoot)
                 bubbleStack.addView(rCard)
+            } else if (NovaIgBridge.igProcessingMsgIds.contains(m.id)) {
+                val igRow = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = GradientDrawable(
+                        GradientDrawable.Orientation.TL_BR,
+                        intArrayOf(Color.parseColor("#E6161B2E"), Color.parseColor("#F01F1630"))
+                    ).apply {
+                        cornerRadius = dp(18).toFloat()
+                        setStroke(dp(1), Color.parseColor("#66DD2A7B"))
+                    }
+                    setPadding(dp(13), dp(11), dp(15), dp(11))
+                }
+                igRow.addView(NovaIgBridge.IgProcessingBadgeView(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(26), dp(26)).apply { marginEnd = dp(10) }
+                })
+                val igCol = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+                igCol.addView(TextView(activity).apply {
+                    text = "Fetching Instagram..."
+                    setTextColor(Color.WHITE); textSize = 13.2f; setTypeface(null, Typeface.BOLD)
+                })
+                igCol.addView(TextView(activity).apply {
+                    text = "Loading HD Reel / Photo"
+                    setTextColor(Color.parseColor("#F472B6")); textSize = 10.6f
+                })
+                igRow.addView(igCol)
+                bubbleStack.addView(igRow)
             } else {
                 val pureEmojiTokens = if (m.replyToPreview.isBlank()) extractPureShortEmojiTokens(m.text) else emptyList()
                 val pureEmojiCount = pureEmojiTokens.size
@@ -10925,7 +10952,8 @@ internal object NovaChatUi {
             val uploading = mediaTransferProgress.containsKey(m.id)
             val err = mediaTransferErrors[m.id].orEmpty()
             val hasRx = if (m.reactionsJson.length > 2) 1 else 0
-            return "${m.text}|${m.useMarkdown}|${m.editedAtMs}|${m.songId}|${m.songTitle}|${m.isAiReply}|${m.aiBlocksJson.length}|${m.replyToId}|${m.replyIsQuote}|${m.roomInviteCode}|${m.mediaType}|${m.mediaUrl}|${m.mediaLocalPath}|${m.albumItemsJson.length}|${m.isForwarded}|${m.isViewOnce}|${m.viewOnceOpenedAtMs}|${m.voiceDurationMs}|$uploading|$err|$hasRx|$activeChatFontKey|${activeChatBubbleCfg.styleId}|${activeChatBubbleCfg.customMineColor}|${activeChatBubbleCfg.customPeerColor}|${activeChatBubbleCfg.customQuoteColor}|${activeChatBubbleCfg.quoteThemeId}|${activeChatBubbleCfg.quoteIconId}|$activeSearchQueryText"
+            val igProc = NovaIgBridge.igProcessingMsgIds.contains(m.id)
+            return "${m.text}|${m.useMarkdown}|${m.editedAtMs}|${m.songId}|${m.songTitle}|${m.isAiReply}|${m.aiBlocksJson.length}|${m.replyToId}|${m.replyIsQuote}|${m.roomInviteCode}|${m.mediaType}|${m.mediaUrl}|${m.mediaLocalPath}|${m.albumItemsJson.length}|${m.isForwarded}|${m.isViewOnce}|${m.viewOnceOpenedAtMs}|${m.voiceDurationMs}|$uploading|$err|$hasRx|$activeChatFontKey|${activeChatBubbleCfg.styleId}|${activeChatBubbleCfg.customMineColor}|${activeChatBubbleCfg.customPeerColor}|${activeChatBubbleCfg.customQuoteColor}|${activeChatBubbleCfg.quoteThemeId}|${activeChatBubbleCfg.quoteIconId}|$igProc|$activeSearchQueryText"
         }
 
         val smoothMsgCurve = PathInterpolator(0.20f, 0.95f, 0.25f, 1f)

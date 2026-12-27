@@ -194,28 +194,14 @@ class NovaSpotifyMusicUi(
     private var searchHeaderFrostedGlass: NovaChatEngine.LiveFrostedGlassDrawable? = null
     private var libHeaderFrostedGlass: NovaChatEngine.LiveFrostedGlassDrawable? = null
 
-    // Real-Life Astronomical Moon Avatar (9:00 PM - 5:00 AM + Session-Only Preview)
+    // Real-Life Astronomical Moon Avatar (Strict 9:00 PM - 5:00 AM Schedule — Zero Preview Stuck Bug!)
     // Replaces ONLY the circular header PFP with a photorealistic real-time lunar phase globe at night!
     private var nightHeaderClockRunnable: Runnable? = null
     private var cachedMoonAvatarBmp: Bitmap? = null
     private var cachedMoonAvatarPhaseKey: Int = -1
-    private var moonAvatarPreviewActive: Boolean = false
     private var legacyMoonPreviewCleaned: Boolean = false
 
-    private fun isNightHeaderFeatureEnabled(): Boolean =
-        musicFeedCachePrefs().getBoolean("night_header_enabled_v1", true)
-
-    private fun setNightHeaderFeatureEnabled(enabled: Boolean) {
-        musicFeedCachePrefs().edit()
-            .putBoolean("night_header_enabled_v1", enabled)
-            .remove("night_header_preview_v1")
-            .apply()
-        if (!enabled) moonAvatarPreviewActive = false
-        syncNightHeaderThemeNow()
-    }
-
-    private fun isNightHeaderPreviewEnabled(): Boolean {
-        // Wipe any old persisted preview flag so the Moon NEVER gets stuck ON during daytime!
+    private fun isNightHeaderFeatureEnabled(): Boolean {
         if (!legacyMoonPreviewCleaned) {
             legacyMoonPreviewCleaned = true
             try {
@@ -224,12 +210,14 @@ class NovaSpotifyMusicUi(
                 }
             } catch (_: Throwable) {}
         }
-        return moonAvatarPreviewActive
+        return musicFeedCachePrefs().getBoolean("night_header_enabled_v1", true)
     }
 
-    private fun setNightHeaderPreviewEnabled(enabled: Boolean) {
-        moonAvatarPreviewActive = enabled
-        try { musicFeedCachePrefs().edit().remove("night_header_preview_v1").apply() } catch (_: Throwable) {}
+    private fun setNightHeaderFeatureEnabled(enabled: Boolean) {
+        musicFeedCachePrefs().edit()
+            .putBoolean("night_header_enabled_v1", enabled)
+            .remove("night_header_preview_v1")
+            .apply()
         syncNightHeaderThemeNow()
     }
 
@@ -240,8 +228,7 @@ class NovaSpotifyMusicUi(
     }
 
     private fun isNightHeaderActiveNow(): Boolean {
-        if (!isNightHeaderFeatureEnabled()) return false
-        return isNightHeaderPreviewEnabled() || isCurrentClockNightWindow()
+        return isNightHeaderFeatureEnabled() && isCurrentClockNightWindow()
     }
 
     private data class MoonAstronomicalInfo(
@@ -445,11 +432,17 @@ class NovaSpotifyMusicUi(
             val moonBmp = getOrBuildRealMoonAvatarBitmap(computeRealMoonInfo())
             if (moonBmp != null && !moonBmp.isRecycled) {
                 try { Glide.with(activity).clear(ivHeaderAvatar) } catch (_: Throwable) {}
+                ivHeaderAvatar.tag = "night_moon_avatar"
                 ivHeaderAvatar.clipToOutline = false
                 ivHeaderAvatar.scaleType = ImageView.ScaleType.FIT_CENTER
                 ivHeaderAvatar.setImageBitmap(moonBmp)
                 return
             }
+        }
+        // CRITICAL: Clear moon tag & drawable so loadThumb() ALWAYS reloads user's real PFP when Night Vibes turns OFF!
+        if (ivHeaderAvatar.tag == "night_moon_avatar") {
+            ivHeaderAvatar.tag = null
+            ivHeaderAvatar.setImageDrawable(null)
         }
         clipCircle(ivHeaderAvatar)
         ivHeaderAvatar.scaleType = ImageView.ScaleType.CENTER_CROP
@@ -1771,7 +1764,6 @@ class NovaSpotifyMusicUi(
 
     fun hide() {
         stopAndHidePeekPreview()
-        moonAvatarPreviewActive = false
         stopNightHeaderClockWatcher()
         tasteThrottleRunnable?.let { mainHandler.removeCallbacks(it) }
         tasteThrottleRunnable = null
@@ -8134,15 +8126,14 @@ class NovaSpotifyMusicUi(
         cloudLookCard.addView(backupRow)
         addCardDivider(cloudLookCard)
 
-        // Row 2: Night Vibes & Real-Time Moon Avatar
+        // Row 2: Night Vibes & Real-Time Moon Avatar (Strict 9 PM - 5 AM Schedule)
         val nightFeatOn = isNightHeaderFeatureEnabled()
-        val nightPrevOn = isNightHeaderPreviewEnabled()
         val moonToday = computeRealMoonInfo()
         val moonPct = (moonToday.illumination * 100.0).toInt().coerceIn(0, 100)
         val nightActiveNow = isNightHeaderActiveNow()
         val moonStatusSub = when {
             !nightFeatOn -> "Off • Standard NovaMusic header"
-            !nightActiveNow -> "Scheduled • Activates 9 PM to 5 AM"
+            !nightActiveNow -> "Auto Schedule • 9:00 PM to 5:00 AM"
             moonToday.isAmavasya -> "Active • New Moon (Amavasya)"
             else -> "Active • ${moonToday.phaseName} ($moonPct%)"
         }
@@ -8169,7 +8160,7 @@ class NovaSpotifyMusicUi(
             setOnCheckedChangeListener { _, checked ->
                 setNightHeaderFeatureEnabled(checked)
                 renderProfileTastePage()
-                Toast.makeText(activity, if (checked) "Night Vibes enabled" else "Night Vibes disabled", Toast.LENGTH_SHORT).show()
+                Toast.makeText(activity, if (checked) "Night Vibes enabled (9 PM – 5 AM)" else "Night Vibes disabled", Toast.LENGTH_SHORT).show()
             }
         }
         nightTopRow.addView(nhCol); nightTopRow.addView(swNightHeader)
@@ -8182,36 +8173,11 @@ class NovaSpotifyMusicUi(
                 points = listOf(
                     "Shows tonight's real astronomical lunar phase right in your header.",
                     "Transforms the title into styled Night Vibes with midnight glass tint.",
-                    "Use Preview Moon below to see it live during daytime."
+                    "Automatically reverts back to your normal PFP at 5:00 AM or when turned off."
                 )
             )
         })
         nightWrap.addView(nightTopRow)
-
-        if (nightFeatOn) {
-            val prevRow = LinearLayout(activity).apply {
-                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    topMargin = dp(8); marginStart = dp(50)
-                }
-            }
-            val btnPreviewNight = makeSmallPillBtn(
-                lbl = if (nightPrevOn) "Preview: ON (Tap to Auto)" else "Preview Moon Now",
-                bgCol = if (nightPrevOn) Color.parseColor("#2E3B82F6") else SP_CARD_2,
-                txtCol = if (nightPrevOn) Color.parseColor("#DBEAFE") else Color.parseColor("#93C5FD")
-            ) {
-                val next = !isNightHeaderPreviewEnabled()
-                setNightHeaderPreviewEnabled(next)
-                renderProfileTastePage()
-                Toast.makeText(
-                    activity,
-                    if (next) "Night Vibes Preview ON — check Home!" else "Auto schedule restored (9 PM – 5 AM)",
-                    Toast.LENGTH_SHORT
-                ).show()
-            }
-            prevRow.addView(btnPreviewNight)
-            nightWrap.addView(prevRow)
-        }
         cloudLookCard.addView(nightWrap)
         profileTasteContent.addView(cloudLookCard)
 

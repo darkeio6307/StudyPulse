@@ -139,7 +139,9 @@ object NovaFriendZone {
         val specialTag: String = "",
         val authUid: String = "",
         val isOnline: Boolean = true,
-        val oneSignalSubId: String = ""
+        val oneSignalSubId: String = "",
+        val e2eePubKey: String = "",
+        val e2eeKeyId: String = ""
     ) {
         fun isRecentlyOnline(): Boolean = isOnline && lastSeenMs > 0L && (System.currentTimeMillis() - lastSeenMs) < 3L * 60_000L
         fun isActivelyListening(): Boolean = isOnline && isPlaying && nowPlayingTitle.isNotBlank() && isRecentlyOnline()
@@ -477,7 +479,9 @@ object NovaFriendZone {
                         planTier = NovaPremiumSystem.normalizeTier(o.optString("planTier", "free")),
                         specialTag = o.optString("specialTag", ""),
                         authUid = o.optString("authUid", ""),
-                        oneSignalSubId = o.optString("oneSignalSubId", "")
+                        oneSignalSubId = o.optString("oneSignalSubId", ""),
+                        e2eePubKey = o.optString("e2eePubKey", ""),
+                        e2eeKeyId = o.optString("e2eeKeyId", "")
                     )
                 }
             }
@@ -527,6 +531,8 @@ object NovaFriendZone {
                         put("specialTag", p.specialTag)
                         put("authUid", p.authUid)
                         put("oneSignalSubId", p.oneSignalSubId)
+                        if (p.e2eePubKey.isNotBlank()) put("e2eePubKey", p.e2eePubKey)
+                        if (p.e2eeKeyId.isNotBlank()) put("e2eeKeyId", p.e2eeKeyId)
                     })
                 }
                 val uObj = JSONObject()
@@ -886,9 +892,10 @@ object NovaFriendZone {
             val planTier = try { NovaPremiumSystem.getMusicPlan(app) } catch (_: Throwable) { "free" }
             val specialTag = try { NovaPremiumSystem.getUserSpecialTag(app) } catch (_: Throwable) { "" }
             val osSubId = try { com.onesignal.OneSignal.User.pushSubscription.id.trim() } catch (_: Throwable) { "" }
+            val (myE2eePub, myE2eeKid) = try { NovaChatEngine.getMyE2eePublicKeyAndId(app) } catch (_: Throwable) { "" to "" }
 
             val now = System.currentTimeMillis()
-            val dedupKey = "$uid|$code|$name|$photo|${trk?.id}|$playing|${room?.code}|${lp.primaryLanguage}|$mood|$planTier|$specialTag|$osSubId"
+            val dedupKey = "$uid|$code|$name|$photo|${trk?.id}|$playing|${room?.code}|${lp.primaryLanguage}|$mood|$planTier|$specialTag|$osSubId|$myE2eeKid"
             if (!force && dedupKey == lastPushedPresenceKey && (now - lastPushedPresenceAtMs) < 35_000L) return@execute
             lastPushedPresenceKey = dedupKey
             lastPushedPresenceAtMs = now
@@ -912,6 +919,8 @@ object NovaFriendZone {
                 put("specialTag", specialTag)
                 put("authUid", try { NovaCloudHub.getCurrentUser()?.uid.orEmpty() } catch (_: Throwable) { "" })
                 if (osSubId.isNotBlank()) put("oneSignalSubId", osSubId)
+                if (myE2eePub.isNotBlank()) put("e2eePubKey", myE2eePub)
+                if (myE2eeKid.isNotBlank()) put("e2eeKeyId", myE2eeKid)
                 put("lastSeenMs", System.currentTimeMillis())
                 put("isOnline", true)
             }
@@ -955,8 +964,14 @@ object NovaFriendZone {
             specialTag = map["specialTag"]?.toString().orEmpty(),
             authUid = map["authUid"]?.toString().orEmpty(),
             isOnline = map["isOnline"] as? Boolean ?: true,
-            oneSignalSubId = map["oneSignalSubId"]?.toString().orEmpty()
-        )
+            oneSignalSubId = map["oneSignalSubId"]?.toString().orEmpty(),
+            e2eePubKey = map["e2eePubKey"]?.toString().orEmpty(),
+            e2eeKeyId = map["e2eeKeyId"]?.toString().orEmpty()
+        ).also { parsed ->
+            if (parsed.e2eePubKey.isNotBlank()) {
+                NovaChatEngine.cachePeerE2eeKeyFromProfile(parsed.uid, parsed.e2eePubKey, parsed.e2eeKeyId)
+            }
+        }
     }
 
     private fun applyIncomingRequestsSnap(ctx: Context, snap: DataSnapshot) {

@@ -118,6 +118,7 @@ import com.darkeio.studypulse.NovaChatEngine.formatChatWallpaperLabel
 import com.darkeio.studypulse.NovaChatEngine.getChatWallpaperConfig
 import com.darkeio.studypulse.NovaChatEngine.ChatBubbleConfig
 import com.darkeio.studypulse.NovaChatEngine.CHAT_BUBBLE_STYLES
+import com.darkeio.studypulse.NovaChatEngine.ChatBubbleColorWheelView
 import com.darkeio.studypulse.NovaChatEngine.NovaChatBubbleDrawable
 import com.darkeio.studypulse.NovaChatEngine.applyChatBubbleStyle
 import com.darkeio.studypulse.NovaChatEngine.chatBubbleStyleListeners
@@ -5217,15 +5218,15 @@ internal object NovaChatUi {
                 val emTv = pillView.findViewWithTag<TextView>("emoji_tv")
                 val anchorTarget: View = emTv?.takeIf { it.width > 0 && it.height > 0 } ?: pillView
 
-                // 1. Subtle Telegram pill squeeze-pop (feels tactile right inside the bubble!)
+                // 1. Subtle Telegram pill micro-nudge (compact, stays inside its own space!)
                 pillView.animate().cancel()
-                pillView.scaleX = 0.78f; pillView.scaleY = 0.78f
+                pillView.scaleX = 0.90f; pillView.scaleY = 0.90f
                 pillView.animate()
-                    .scaleX(1.10f).scaleY(1.10f)
-                    .setDuration(140L)
-                    .setInterpolator(OvershootInterpolator(1.8f))
+                    .scaleX(1.05f).scaleY(1.05f)
+                    .setDuration(125L)
+                    .setInterpolator(OvershootInterpolator(1.5f))
                     .withEndAction {
-                        pillView.animate().scaleX(1f).scaleY(1f).setDuration(120L).setInterpolator(DecelerateInterpolator()).start()
+                        pillView.animate().scaleX(1f).scaleY(1f).setDuration(110L).setInterpolator(DecelerateInterpolator()).start()
                     }
                     .start()
 
@@ -5237,18 +5238,18 @@ internal object NovaChatUi {
                 val cx = (ancLoc[0] - rootLoc[0] + anchorTarget.width * 0.5f).coerceIn(dp(18).toFloat(), (rw - dp(18)).toFloat())
                 val cy = (ancLoc[1] - rootLoc[1] + anchorTarget.height * 0.5f).coerceIn(dp(50).toFloat(), (rh - dp(54)).toFloat())
 
-                // 2. Layer A — Center Telegram Animated Emoji RIGHT ON TOP OF `emoji_tv` (lands cleanly back into the pill!)
+                // 2. Layer A — Exact Same-Size Telegram In-Pill Animated Emoji (NEVER enlarges outside pill -> plays once -> simple!)
                 val tgsEmojiFile = resolveTgsFileForEmoji(activity, emojiUnicode)
                 if (tgsEmojiFile != null && emTv != null) {
-                    val lottieBoxPx = dp(42)
+                    val slotPx = maxOf(emTv.width, emTv.height, dp(19)).coerceIn(dp(19), dp(23))
                     val lottieCenter = LottieAnimationView(activity).apply {
                         elevation = dp(28).toFloat()
                         isClickable = false; isFocusable = false
-                        layoutParams = FrameLayout.LayoutParams(lottieBoxPx, lottieBoxPx, Gravity.TOP or Gravity.START).apply {
-                            leftMargin = (cx - lottieBoxPx * 0.5f).toInt()
-                            topMargin = (cy - lottieBoxPx * 0.5f).toInt()
+                        layoutParams = FrameLayout.LayoutParams(slotPx, slotPx, Gravity.TOP or Gravity.START).apply {
+                            leftMargin = (cx - slotPx * 0.5f).toInt()
+                            topMargin = (cy - slotPx * 0.5f).toInt()
                         }
-                        scaleX = 0.52f; scaleY = 0.52f
+                        scaleX = 0.92f; scaleY = 0.92f
                     }
                     emTv.alpha = 0f
                     rootFrame.addView(lottieCenter)
@@ -5263,63 +5264,38 @@ internal object NovaChatUi {
                         } catch (_: Throwable) {}
                         emTv.alpha = 1f
                     }
-                    // Smooth Telegram pop-out (2.0x) -> play -> settle neatly back to exact 1x pill emoji size!
+                    // Gentle 1.0x in-place animation (NO oversized popup!) -> settles seamlessly back to static emoji_tv
                     lottieCenter.animate()
-                        .scaleX(1.06f).scaleY(1.06f)
-                        .setDuration(170L)
-                        .setInterpolator(OvershootInterpolator(1.6f))
+                        .scaleX(1.08f).scaleY(1.08f)
+                        .setDuration(130L)
+                        .setInterpolator(OvershootInterpolator(1.3f))
+                        .withEndAction {
+                            if (!cleanedUp) {
+                                lottieCenter.animate().scaleX(1f).scaleY(1f).setDuration(120L).setInterpolator(DecelerateInterpolator()).start()
+                            }
+                        }
                         .start()
                     loadTgsIntoLottieView(lottieCenter, tgsEmojiFile, loop = false, autoPlay = true) {
-                        if (!cleanedUp) {
-                            lottieCenter.animate()
-                                .scaleX(0.46f).scaleY(0.46f)
-                                .setDuration(135L)
-                                .setInterpolator(DecelerateInterpolator())
-                                .withEndAction { finishCenterEmoji() }
-                                .start()
-                        }
+                        finishCenterEmoji()
                     }
-                    // Keep center Lottie glued to `emTv` if list adjusts slightly + guaranteed safety restore
                     mainHandler.postDelayed({ finishCenterEmoji() }, 1350L)
                 } else if (emTv != null) {
-                    // Crisp floating iOS emoji elastic pop right on the exact emoji slot (zero clipping!)
-                    val popPx = dp(40)
-                    val popTv = TextView(activity).apply {
-                        text = emojiUnicode
-                        textSize = 15.5f
-                        gravity = Gravity.CENTER
-                        includeFontPadding = false
-                        typeface = getIosEmojiTypeface(activity) ?: Typeface.DEFAULT
-                        elevation = dp(28).toFloat()
-                        isClickable = false; isFocusable = false
-                        layoutParams = FrameLayout.LayoutParams(popPx, popPx, Gravity.TOP or Gravity.START).apply {
-                            leftMargin = (cx - popPx * 0.5f).toInt()
-                            topMargin = (cy - popPx * 0.5f).toInt()
-                        }
-                        scaleX = 0.45f; scaleY = 0.45f; rotation = -14f
-                    }
-                    emTv.alpha = 0f
-                    rootFrame.addView(popTv)
-                    popTv.animate()
-                        .scaleX(1.68f).scaleY(1.68f).rotation(9f)
-                        .setDuration(185L)
-                        .setInterpolator(OvershootInterpolator(2.0f))
+                    // Fallback: Crisp in-place wiggle right inside the pill (ZERO oversized floating clone!)
+                    emTv.animate().cancel()
+                    emTv.alpha = 1f
+                    emTv.scaleX = 0.78f; emTv.scaleY = 0.78f; emTv.rotation = -11f
+                    emTv.animate()
+                        .scaleX(1.16f).scaleY(1.16f).rotation(7f)
+                        .setDuration(145L)
+                        .setInterpolator(OvershootInterpolator(1.6f))
                         .withEndAction {
-                            popTv.animate()
-                                .scaleX(0.96f).scaleY(0.96f).rotation(0f)
-                                .setDuration(210L)
+                            emTv.animate()
+                                .scaleX(1f).scaleY(1f).rotation(0f)
+                                .setDuration(145L)
                                 .setInterpolator(DecelerateInterpolator())
-                                .withEndAction {
-                                    emTv.alpha = 1f
-                                    try { rootFrame.removeView(popTv) } catch (_: Throwable) {}
-                                }
                                 .start()
                         }
                         .start()
-                    mainHandler.postDelayed({
-                        emTv.alpha = 1f
-                        try { if (popTv.parent === rootFrame) rootFrame.removeView(popTv) } catch (_: Throwable) {}
-                    }, 520L)
                 }
 
                 // 3. Layer B — Tight Telegram Around-Emoji Effect (Exact TGS effect if matched, otherwise tight custom TG effect!)
@@ -11750,6 +11726,7 @@ internal object NovaChatUi {
                 tvStyleBadge.text = if (chosenMineCol != 0 || chosenPeerCol != 0) "CUSTOM" else def.badge
                 val badgeCol = when {
                     chosenMineCol != 0 || chosenPeerCol != 0 -> Color.parseColor("#10B981")
+                    def.badge == "CUTE" -> Color.parseColor("#F59E0B")
                     def.badge == "LOVE" -> Color.parseColor("#EC4899")
                     def.badge == "GLASS" -> Color.parseColor("#0EA5E9")
                     def.badge == "STYLE" -> Color.parseColor("#8B5CF6")
@@ -11804,6 +11781,7 @@ internal object NovaChatUi {
                         textSize = 11f; setTypeface(null, Typeface.BOLD); maxLines = 1; ellipsize = TextUtils.TruncateAt.END
                     })
                     val bCol = when (st.badge) {
+                        "CUTE" -> Color.parseColor("#F59E0B")
                         "LOVE" -> Color.parseColor("#EC4899")
                         "GLASS" -> Color.parseColor("#0EA5E9")
                         "STYLE" -> Color.parseColor("#8B5CF6")
@@ -11871,24 +11849,57 @@ internal object NovaChatUi {
                 Color.parseColor("#FFFFFF")  // Pure Snow
             )
 
+            // INTERACTIVE 144Hz HSV COLOR WHEEL + BRIGHTNESS SLIDER + LIVE HEX PREVIEW!
             var suppressSlider = false
-            val hueSeek = android.widget.SeekBar(activity).apply { max = 360 }
-            val satLightSeek = android.widget.SeekBar(activity).apply { max = 100; progress = 78 }
-
-            val sliderGrid = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-            fun makeLabeledSlider(lbl: String, sb: android.widget.SeekBar): LinearLayout {
-                return LinearLayout(activity).apply {
-                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                    addView(TextView(activity).apply {
-                        text = lbl; setTextColor(colTextSub()); textSize = 10.6f; setTypeface(null, Typeface.BOLD)
-                        layoutParams = LinearLayout.LayoutParams(dp(58), ViewGroup.LayoutParams.WRAP_CONTENT)
-                    })
-                    addView(sb.apply { layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) })
-                }
+            val wheelRow = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(2) }
             }
-            sliderGrid.addView(makeLabeledSlider("Color", hueSeek))
-            sliderGrid.addView(makeLabeledSlider("Tone", satLightSeek))
-            colorCard.addView(sliderGrid)
+            val colorWheel = ChatBubbleColorWheelView(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(144), dp(144)).apply { marginEnd = dp(12) }
+            }
+            val wheelRightCol = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val pickedBadgeRow = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
+            }
+            val pickedColorDot = View(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(26), dp(26)).apply { marginEnd = dp(8) }
+            }
+            val tvPickedHex = TextView(activity).apply {
+                text = "Auto Style"; setTextColor(colTextPrimary()); textSize = 12.2f; setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val btnResetCol = TextView(activity).apply {
+                text = "Reset"; setTextColor(ACCENT_SKY); textSize = 10.6f; setTypeface(null, Typeface.BOLD)
+                background = GradientDrawable().apply { cornerRadius = dp(9).toFloat(); setColor(colMenuBg()); setStroke(dp(1), colHeaderStroke()) }
+                setPadding(dp(8), dp(4), dp(8), dp(4))
+            }
+            springTap(btnResetCol, 0.90f)
+            pickedBadgeRow.addView(pickedColorDot); pickedBadgeRow.addView(tvPickedHex); pickedBadgeRow.addView(btnResetCol)
+            wheelRightCol.addView(pickedBadgeRow)
+
+            wheelRightCol.addView(TextView(activity).apply {
+                text = "Brightness"
+                setTextColor(colTextSub()); textSize = 10.4f; setTypeface(null, Typeface.BOLD)
+                setPadding(dp(2), 0, 0, dp(2))
+            })
+            val brightSeek = android.widget.SeekBar(activity).apply {
+                max = 82 // maps 0..82 -> 0.18..1.00
+                progress = 78
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) }
+            }
+            wheelRightCol.addView(brightSeek)
+            wheelRightCol.addView(TextView(activity).apply {
+                text = "Drag wheel for any color • center = pastel, edge = vivid"
+                setTextColor(colTextSub()); textSize = 9.8f
+            })
+            wheelRow.addView(colorWheel)
+            wheelRow.addView(wheelRightCol)
+            colorCard.addView(wheelRow)
             sheet.addView(colorCard)
 
             fun getActiveTargetColor(): Int = if (editingMineTarget) chosenMineCol else chosenPeerCol
@@ -11896,17 +11907,28 @@ internal object NovaChatUi {
                 if (editingMineTarget) chosenMineCol = col else chosenPeerCol = col
             }
 
-            fun syncSlidersFromActiveColor() {
+            fun syncPickedReadout() {
+                val cur = getActiveTargetColor()
+                if (cur == 0) {
+                    tvPickedHex.text = "Auto Style"
+                    pickedColorDot.background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL; setColor(colMenuBg()); setStroke(dp(1), colHeaderStroke())
+                    }
+                } else {
+                    tvPickedHex.text = String.format(Locale.ENGLISH, "#%06X", 0xFFFFFF and cur)
+                    pickedColorDot.background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL; setColor(cur); setStroke(dp(1), Color.parseColor("#88FFFFFF"))
+                    }
+                }
+            }
+
+            fun syncWheelFromActiveColor() {
                 val cur = getActiveTargetColor()
                 suppressSlider = true
-                if (cur != 0) {
-                    val hsv = FloatArray(3)
-                    Color.colorToHSV(cur, hsv)
-                    hueSeek.progress = hsv[0].toInt().coerceIn(0, 360)
-                    val toneVal = if (hsv[2] < 0.92f) (hsv[2] * 50f).toInt() else (50 + ((1f - hsv[1]) * 50f).toInt())
-                    satLightSeek.progress = toneVal.coerceIn(8, 96)
-                }
+                colorWheel.setColorSilent(cur)
+                brightSeek.progress = ((colorWheel.getBrightness() - 0.18f) * 100f).toInt().coerceIn(0, 82)
                 suppressSlider = false
+                syncPickedReadout()
             }
 
             fun renderColorStudioUi() {
@@ -11922,13 +11944,14 @@ internal object NovaChatUi {
                     setColor(if (!editingMineTarget) Color.parseColor("#EC4899") else Color.TRANSPARENT)
                     if (editingMineTarget) setStroke(dp(1), colHeaderStroke())
                 }
+                syncPickedReadout()
 
                 val activeCol = getActiveTargetColor()
                 swatchesRow.removeAllViews()
                 for (c in curatedColors) {
                     val sel = c == activeCol
                     val dot = FrameLayout(activity).apply {
-                        layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(7) }
+                        layoutParams = LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginEnd = dp(7) }
                         background = GradientDrawable().apply {
                             shape = GradientDrawable.OVAL
                             setColor(if (c == 0) colMenuBg() else c)
@@ -11936,19 +11959,19 @@ internal object NovaChatUi {
                         }
                         if (c == 0) {
                             addView(TextView(activity).apply {
-                                text = "Auto"; setTextColor(colTextSub()); textSize = 8.4f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                                text = "Auto"; setTextColor(colTextSub()); textSize = 8.2f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
                                 layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
                             })
                         } else if (sel) {
                             val chkDark = !((0.299 * Color.red(c) + 0.587 * Color.green(c) + 0.114 * Color.blue(c)) < 152.0)
                             addView(ImageView(activity).apply {
-                                layoutParams = FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER)
+                                layoutParams = FrameLayout.LayoutParams(dp(13), dp(13), Gravity.CENTER)
                                 setImageDrawable(FzGlyph("check", if (chkDark) Color.parseColor("#0F172A") else Color.WHITE))
                             })
                         }
                         setOnClickListener {
                             setActiveTargetColor(c)
-                            syncSlidersFromActiveColor()
+                            syncWheelFromActiveColor()
                             renderColorStudioUi()
                             renderLivePreview()
                         }
@@ -11958,49 +11981,43 @@ internal object NovaChatUi {
                 }
             }
 
-            fun applyColorFromSliders() {
-                if (suppressSlider) return
-                val h = hueSeek.progress.toFloat().coerceIn(0f, 360f)
-                val t = satLightSeek.progress.coerceIn(5, 98)
-                val sat: Float
-                val valB: Float
-                if (t <= 50) {
-                    sat = 0.72f
-                    valB = 0.22f + (t / 50f) * 0.72f
-                } else {
-                    val u = (t - 50) / 48f
-                    sat = (0.72f * (1f - u * 0.85f)).coerceIn(0.08f, 0.72f)
-                    valB = 0.94f + u * 0.06f
+            colorWheel.onColorChanged = { picked ->
+                setActiveTargetColor(picked)
+                syncPickedReadout()
+                renderLivePreview()
+            }
+
+            brightSeek.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: android.widget.SeekBar?, p: Int, fromUser: Boolean) {
+                    if (fromUser && !suppressSlider) {
+                        val v = (0.18f + (p / 100f)).coerceIn(0.18f, 1f)
+                        colorWheel.setBrightness(v, notify = true)
+                    }
                 }
-                val newCol = Color.HSVToColor(floatArrayOf(h, sat, valB))
-                setActiveTargetColor(newCol)
+                override fun onStartTrackingTouch(sb: android.widget.SeekBar?) {}
+                override fun onStopTrackingTouch(sb: android.widget.SeekBar?) {}
+            })
+
+            btnResetCol.setOnClickListener {
+                setActiveTargetColor(0)
+                syncWheelFromActiveColor()
                 renderColorStudioUi()
                 renderLivePreview()
             }
 
-            val sliderCb = object : android.widget.SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(sb: android.widget.SeekBar?, p: Int, fromUser: Boolean) {
-                    if (fromUser) applyColorFromSliders()
-                }
-                override fun onStartTrackingTouch(sb: android.widget.SeekBar?) {}
-                override fun onStopTrackingTouch(sb: android.widget.SeekBar?) {}
-            }
-            hueSeek.setOnSeekBarChangeListener(sliderCb)
-            satLightSeek.setOnSeekBarChangeListener(sliderCb)
-
             btnTabSender.setOnClickListener {
                 editingMineTarget = true
-                syncSlidersFromActiveColor()
+                syncWheelFromActiveColor()
                 renderColorStudioUi()
             }
             btnTabReceiver.setOnClickListener {
                 editingMineTarget = false
-                syncSlidersFromActiveColor()
+                syncWheelFromActiveColor()
                 renderColorStudioUi()
             }
 
             renderStyleChips()
-            syncSlidersFromActiveColor()
+            syncWheelFromActiveColor()
             renderColorStudioUi()
             renderLivePreview()
 

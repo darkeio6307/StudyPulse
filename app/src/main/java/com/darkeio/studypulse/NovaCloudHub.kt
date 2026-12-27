@@ -8073,6 +8073,7 @@ object NovaCloudHub {
                         put("pref_music_filter", exportSharedPrefsToJson(app, "novapulse_music_filter_v1"))
                         put("pref_taste", exportSharedPrefsToJson(app, "novapulse_spotify_taste_v1"))
                         put("pref_chat_settings", exportSharedPrefsToJson(app, "novapulse_friends_prefs_v1"))
+                        put("pref_e2ee_keys", exportSharedPrefsToJson(app, "novapulse_e2ee_keys_v1"))
                         put("pref_main_settings", exportSharedPrefsToJson(app, "StudyPulsePrefs") { k ->
                             !k.contains("recent_tracks") && !k.contains("liked_tracks")
                         })
@@ -8262,6 +8263,7 @@ object NovaCloudHub {
                                 obj.optJSONObject("pref_music_filter")?.let { importSharedPrefsFromJson(app, "novapulse_music_filter_v1", it) }
                                 obj.optJSONObject("pref_taste")?.let { importSharedPrefsFromJson(app, "novapulse_spotify_taste_v1", it) }
                                 obj.optJSONObject("pref_chat_settings")?.let { importSharedPrefsFromJson(app, "novapulse_friends_prefs_v1", it) }
+                                obj.optJSONObject("pref_e2ee_keys")?.let { importSharedPrefsFromJson(app, "novapulse_e2ee_keys_v1", it) }
                                 obj.optJSONObject("pref_main_settings")?.let { importSharedPrefsFromJson(app, "StudyPulsePrefs", it) }
                             }
                             name == "playlists.json" -> {

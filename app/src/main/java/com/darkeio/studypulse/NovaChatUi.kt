@@ -264,6 +264,7 @@ import com.darkeio.studypulse.NovaChatEngine.getSavedCustomStickers
 import com.darkeio.studypulse.NovaChatEngine.loadTgsIntoLottieView
 import com.darkeio.studypulse.NovaChatEngine.openStickerCreatorDialog
 import com.darkeio.studypulse.NovaChatEngine.resolveTgsFileForEmoji
+import com.darkeio.studypulse.NovaChatEngine.resolveTgsReactionEffectForEmoji
 import com.darkeio.studypulse.NovaChatEngine.saveStickerFileToMyLibrary
 import com.darkeio.studypulse.NovaChatEngine.StickerPack
 import com.darkeio.studypulse.NovaChatEngine.StickerPackItem
@@ -5171,10 +5172,10 @@ internal object NovaChatUi {
         }
 
         fun showFloatingReactionBurst(msgId: String, explicitAnchor: View?, emojiUnicode: String) {
-            // Crisp 144Hz Telegram In-Place Reaction Effect:
-            // 1. Finds the LIVE attached reaction chip inside chatList (never stale cached views!)
-            // 2. Rubber-pops the actual chip + wiggles the real iOS emoji inside it (ZERO double-emoji overlap!)
-            // 3. Emits tight, color-matched mini-emojis + sparkles + halo ring strictly around that tiny chip!
+            // Authentic 144Hz Telegram-Exact Reaction Animation:
+            // - Locked 100% onto the EXACT emoji inside the reaction pill (never drifting outside!)
+            // - Layer 1: Real Telegram `.tgs` Lottie animated emoji (or juicy elastic iOS pop) right on the emoji slot
+            // - Layer 2: Tight around-emoji Telegram reaction effect (HA/lol, glossy hearts, flames, confetti, teardrops)
             fun findLiveReactionStripOnScreen(): LinearLayout? {
                 val first = chatList.firstVisiblePosition
                 val last = chatList.lastVisiblePosition
@@ -5195,7 +5196,7 @@ internal object NovaChatUi {
                 val rh = rootFrame.height.coerceAtLeast(dp(500))
                 val liveStrip = findLiveReactionStripOnScreen()
 
-                if (attempt < 3 && (liveStrip == null || liveStrip.visibility != View.VISIBLE || liveStrip.childCount == 0 || liveStrip.width <= 0 || liveStrip.height <= 0)) {
+                if (attempt < 4 && (liveStrip == null || liveStrip.visibility != View.VISIBLE || liveStrip.childCount == 0 || liveStrip.width <= 0 || liveStrip.height <= 0)) {
                     rootFrame.postDelayed({ playTightPillEffect(attempt + 1) }, 22L)
                     return
                 }
@@ -5213,50 +5214,151 @@ internal object NovaChatUi {
                     ?: explicitAnchor?.takeIf { it.isAttachedToWindow && it.width > 0 && it.height > 0 }
                     ?: return
 
-                // 1. Tactile Telegram spring pop on the pill itself
+                val emTv = pillView.findViewWithTag<TextView>("emoji_tv")
+                val anchorTarget: View = emTv?.takeIf { it.width > 0 && it.height > 0 } ?: pillView
+
+                // 1. Subtle Telegram pill squeeze-pop (feels tactile right inside the bubble!)
                 pillView.animate().cancel()
-                pillView.scaleX = 0.56f; pillView.scaleY = 0.56f
+                pillView.scaleX = 0.78f; pillView.scaleY = 0.78f
                 pillView.animate()
-                    .scaleX(1.16f).scaleY(1.16f)
-                    .setDuration(155L)
-                    .setInterpolator(OvershootInterpolator(2.0f))
+                    .scaleX(1.10f).scaleY(1.10f)
+                    .setDuration(140L)
+                    .setInterpolator(OvershootInterpolator(1.8f))
                     .withEndAction {
-                        pillView.animate().scaleX(1f).scaleY(1f).setDuration(115L).setInterpolator(DecelerateInterpolator()).start()
+                        pillView.animate().scaleX(1f).scaleY(1f).setDuration(120L).setInterpolator(DecelerateInterpolator()).start()
                     }
                     .start()
 
-                // 2. Playful rubber-pop + wiggle on the real emoji TextView INSIDE the pill (ZERO overlapping duplicate!)
-                pillView.findViewWithTag<TextView>("emoji_tv")?.let { emTv ->
-                    emTv.animate().cancel()
-                    emTv.scaleX = 0.25f; emTv.scaleY = 0.25f; emTv.rotation = -16f
-                    emTv.animate()
-                        .scaleX(1.38f).scaleY(1.38f).rotation(8f)
+                // Compute pixel-exact center of the EMOJI inside the reaction pill
+                val rootLoc = IntArray(2)
+                val ancLoc = IntArray(2)
+                rootFrame.getLocationInWindow(rootLoc)
+                anchorTarget.getLocationInWindow(ancLoc)
+                val cx = (ancLoc[0] - rootLoc[0] + anchorTarget.width * 0.5f).coerceIn(dp(18).toFloat(), (rw - dp(18)).toFloat())
+                val cy = (ancLoc[1] - rootLoc[1] + anchorTarget.height * 0.5f).coerceIn(dp(50).toFloat(), (rh - dp(54)).toFloat())
+
+                // 2. Layer A — Center Telegram Animated Emoji RIGHT ON TOP OF `emoji_tv` (lands cleanly back into the pill!)
+                val tgsEmojiFile = resolveTgsFileForEmoji(activity, emojiUnicode)
+                if (tgsEmojiFile != null && emTv != null) {
+                    val lottieBoxPx = dp(42)
+                    val lottieCenter = LottieAnimationView(activity).apply {
+                        elevation = dp(28).toFloat()
+                        isClickable = false; isFocusable = false
+                        layoutParams = FrameLayout.LayoutParams(lottieBoxPx, lottieBoxPx, Gravity.TOP or Gravity.START).apply {
+                            leftMargin = (cx - lottieBoxPx * 0.5f).toInt()
+                            topMargin = (cy - lottieBoxPx * 0.5f).toInt()
+                        }
+                        scaleX = 0.52f; scaleY = 0.52f
+                    }
+                    emTv.alpha = 0f
+                    rootFrame.addView(lottieCenter)
+                    var cleanedUp = false
+                    fun finishCenterEmoji() {
+                        if (cleanedUp) return
+                        cleanedUp = true
+                        try {
+                            lottieCenter.animate().cancel()
+                            lottieCenter.cancelAnimation()
+                            rootFrame.removeView(lottieCenter)
+                        } catch (_: Throwable) {}
+                        emTv.alpha = 1f
+                    }
+                    // Smooth Telegram pop-out (2.0x) -> play -> settle neatly back to exact 1x pill emoji size!
+                    lottieCenter.animate()
+                        .scaleX(1.06f).scaleY(1.06f)
                         .setDuration(170L)
-                        .setInterpolator(OvershootInterpolator(2.2f))
+                        .setInterpolator(OvershootInterpolator(1.6f))
+                        .start()
+                    loadTgsIntoLottieView(lottieCenter, tgsEmojiFile, loop = false, autoPlay = true) {
+                        if (!cleanedUp) {
+                            lottieCenter.animate()
+                                .scaleX(0.46f).scaleY(0.46f)
+                                .setDuration(135L)
+                                .setInterpolator(DecelerateInterpolator())
+                                .withEndAction { finishCenterEmoji() }
+                                .start()
+                        }
+                    }
+                    // Keep center Lottie glued to `emTv` if list adjusts slightly + guaranteed safety restore
+                    mainHandler.postDelayed({ finishCenterEmoji() }, 1350L)
+                } else if (emTv != null) {
+                    // Crisp floating iOS emoji elastic pop right on the exact emoji slot (zero clipping!)
+                    val popPx = dp(40)
+                    val popTv = TextView(activity).apply {
+                        text = emojiUnicode
+                        textSize = 15.5f
+                        gravity = Gravity.CENTER
+                        includeFontPadding = false
+                        typeface = getIosEmojiTypeface(activity) ?: Typeface.DEFAULT
+                        elevation = dp(28).toFloat()
+                        isClickable = false; isFocusable = false
+                        layoutParams = FrameLayout.LayoutParams(popPx, popPx, Gravity.TOP or Gravity.START).apply {
+                            leftMargin = (cx - popPx * 0.5f).toInt()
+                            topMargin = (cy - popPx * 0.5f).toInt()
+                        }
+                        scaleX = 0.45f; scaleY = 0.45f; rotation = -14f
+                    }
+                    emTv.alpha = 0f
+                    rootFrame.addView(popTv)
+                    popTv.animate()
+                        .scaleX(1.68f).scaleY(1.68f).rotation(9f)
+                        .setDuration(185L)
+                        .setInterpolator(OvershootInterpolator(2.0f))
                         .withEndAction {
-                            emTv.animate()
-                                .scaleX(1f).scaleY(1f).rotation(0f)
-                                .setDuration(150L)
-                                .setInterpolator(OvershootInterpolator(1.4f))
+                            popTv.animate()
+                                .scaleX(0.96f).scaleY(0.96f).rotation(0f)
+                                .setDuration(210L)
+                                .setInterpolator(DecelerateInterpolator())
+                                .withEndAction {
+                                    emTv.alpha = 1f
+                                    try { rootFrame.removeView(popTv) } catch (_: Throwable) {}
+                                }
                                 .start()
                         }
                         .start()
+                    mainHandler.postDelayed({
+                        emTv.alpha = 1f
+                        try { if (popTv.parent === rootFrame) rootFrame.removeView(popTv) } catch (_: Throwable) {}
+                    }, 520L)
                 }
 
-                // 3. Pixel-exact 144Hz Telegram Particle & Matching Mini-Emoji Burst tightly around the chip center!
-                val rootLoc = IntArray(2)
-                val pillLoc = IntArray(2)
-                rootFrame.getLocationInWindow(rootLoc)
-                pillView.getLocationInWindow(pillLoc)
-                val cx = (pillLoc[0] - rootLoc[0] + pillView.width * 0.5f).coerceIn(dp(20).toFloat(), (rw - dp(20)).toFloat())
-                val cy = (pillLoc[1] - rootLoc[1] + pillView.height * 0.5f).coerceIn(dp(52).toFloat(), (rh - dp(56)).toFloat())
-
-                val burstView = TelegramReactionBurstView(activity, cx, cy, emojiUnicode, getIosEmojiTypeface(activity)).apply {
-                    elevation = dp(26).toFloat()
-                    layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                // 3. Layer B — Tight Telegram Around-Emoji Effect (Exact TGS effect if matched, otherwise tight custom TG effect!)
+                val exactTgsEffect = resolveTgsReactionEffectForEmoji(activity, emojiUnicode)
+                if (exactTgsEffect != null) {
+                    val fxPx = dp(84)
+                    val lottieFx = LottieAnimationView(activity).apply {
+                        elevation = dp(27).toFloat()
+                        isClickable = false; isFocusable = false
+                        layoutParams = FrameLayout.LayoutParams(fxPx, fxPx, Gravity.TOP or Gravity.START).apply {
+                            leftMargin = (cx - fxPx * 0.5f).toInt()
+                            topMargin = (cy - fxPx * 0.5f).toInt()
+                        }
+                    }
+                    rootFrame.addView(lottieFx)
+                    var fxCleaned = false
+                    fun cleanFx() {
+                        if (fxCleaned) return
+                        fxCleaned = true
+                        try { lottieFx.cancelAnimation(); rootFrame.removeView(lottieFx) } catch (_: Throwable) {}
+                    }
+                    loadTgsIntoLottieView(lottieFx, exactTgsEffect, loop = false, autoPlay = true) { cleanFx() }
+                    mainHandler.postDelayed({ cleanFx() }, 1400L)
+                } else {
+                    val burstView = TelegramReactionBurstView(
+                        ctx = activity,
+                        anchorView = anchorTarget,
+                        hostView = rootFrame,
+                        originX = cx,
+                        originY = cy,
+                        emojiStr = emojiUnicode,
+                        emojiTf = getIosEmojiTypeface(activity)
+                    ).apply {
+                        elevation = dp(26).toFloat()
+                        layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                    }
+                    rootFrame.addView(burstView)
+                    burstView.startAndCleanup(rootFrame)
                 }
-                rootFrame.addView(burstView)
-                burstView.startAndCleanup(rootFrame)
             }
             playTightPillEffect(0)
         }
@@ -11014,8 +11116,19 @@ internal object NovaChatUi {
                                 renderedReactionBars[freshM.id]?.let { rBar ->
                                     val prevJ = renderedReactionJsonById[freshM.id]
                                     if (prevJ != freshM.reactionsJson) {
+                                        val prevMap = parseReactionsMap(prevJ.orEmpty())
+                                        val nextMap = parseReactionsMap(freshM.reactionsJson)
+                                        val peerAddedEmoji = nextMap.entries.firstOrNull { (k, v) ->
+                                            val nk = safeKey(k)
+                                            nk != myUidKey && k != myUid && v.isNotBlank() && prevMap[k] != v && prevMap[nk] != v
+                                        }?.value
                                         renderedReactionJsonById[freshM.id] = freshM.reactionsJson
                                         bindReactionStrip(rBar, freshM, animatePop = false)
+                                        if (!peerAddedEmoji.isNullOrBlank()) {
+                                            rootFrame.post {
+                                                if (dlg.isShowing) showFloatingReactionBurst(freshM.id, null, peerAddedEmoji)
+                                            }
+                                        }
                                     }
                                 }
                             }

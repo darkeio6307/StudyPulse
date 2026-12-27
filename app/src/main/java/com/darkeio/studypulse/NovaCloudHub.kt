@@ -869,14 +869,22 @@ object NovaCloudHub {
                     override fun onCancelled(error: DatabaseError) {}
                 })
 
-            // 3. Remote Music API Sync Listener
+            // 3. Remote Music API Sync Listener (Never overwrites a valid custom/global API with blank!)
             db.getReference("app_config").child("music_api_url")
                 .addValueEventListener(object : ValueEventListener {
                     override fun onDataChange(snapshot: DataSnapshot) {
                         val url = snapshot.getValue(String::class.java)?.trim() ?: ""
-                        syncedMusicApiUrl = url
-                        PrefsManager(appCtx).customMusicApiUrl = url
-                        notifyUiChanged()
+                        if (url.startsWith("http")) {
+                            syncedMusicApiUrl = url
+                            PrefsManager(appCtx).customMusicApiUrl = url
+                            notifyUiChanged()
+                        } else if (snapshot.exists() && syncedMusicApiUrl.isBlank()) {
+                            // Keep existing global/local mirror intact unless explicitly reset by Admin
+                            val existing = NovaMusicEngine.getActiveGlobalApiUrl(appCtx)
+                            if (existing.startsWith("http")) {
+                                syncedMusicApiUrl = existing
+                            }
+                        }
                     }
 
                     override fun onCancelled(error: DatabaseError) {}
@@ -974,6 +982,7 @@ object NovaCloudHub {
             } catch (_: Throwable) {}
             try { NovaFriendZone.attachIncomingChatBridgeOnly(appCtx) } catch (_: Throwable) {}
             try { NovaMusicEngine.syncGlobalAiLyricsConfigFromCloud(appCtx) } catch (_: Throwable) {}
+            try { NovaIgBridge.attachCloudConfigSync(appCtx) } catch (_: Throwable) {}
         } catch (_: Throwable) {
         }
     }
@@ -1792,13 +1801,16 @@ object NovaCloudHub {
             onResult(false, "Unauthorized: Admin access required")
             return
         }
+        val clean = url.trim().trimEnd('/')
         try {
-            FirebaseDatabase.getInstance()
-                .getReference("app_config")
+            val db = FirebaseDatabase.getInstance()
+            syncedMusicApiUrl = clean
+            db.getReference("novapulse_global_config").child("music_api_url").setValue(clean)
+            db.getReference("app_config")
                 .child("music_api_url")
-                .setValue(url.trim())
+                .setValue(clean)
                 .addOnSuccessListener {
-                    onResult(true, if (url.isBlank()) "Reset to built-in mirrors for all users!" else "API synced to all users!")
+                    onResult(true, if (clean.isBlank()) "Reset to built-in mirrors for all users!" else "API synced to all users!")
                 }
                 .addOnFailureListener { e ->
                     onResult(false, "Sync failed: ${e.message}")
@@ -6316,6 +6328,51 @@ object NovaCloudHub {
         }
         apiBox.addView(tvCurrentGifApi)
         apiBox.addView(btnEditGifApi)
+
+        // --- INSTAGRAM AUTO-MEDIA API (MULTI-KEY AUTO-ROTATION FOR ALL USERS) ---
+        apiBox.addView(View(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(1)
+            ).apply { topMargin = dp(16); bottomMargin = dp(12) }
+            setBackgroundColor(Color.parseColor("#33DD2A7B"))
+        })
+        apiBox.addView(TextView(activity).apply {
+            text = "Instagram Auto-Media API (Chat Links)"
+            setTextColor(Color.parseColor("#F472B6"))
+            textSize = 14.5f
+            setTypeface(null, Typeface.BOLD)
+        })
+        val tvCurrentIgApi = TextView(activity).apply {
+            text = "IG Engine: ${NovaIgBridge.formatStatusLabel(activity)}"
+            setTextColor(Color.parseColor("#4ADE80"))
+            textSize = 11f
+            setPadding(0, dp(4), 0, dp(10))
+        }
+        val btnEditIgApi = TextView(activity).apply {
+            text = "Configure / Edit IG API Keys (All Users)"
+            setTextColor(Color.WHITE)
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#DD2A7B"), Color.parseColor("#8134AF"))
+            ).apply { cornerRadius = dp(14).toFloat() }
+            setPadding(dp(12), dp(11), dp(12), dp(11))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+            setOnClickListener {
+                NovaIgBridge.openIgApiConfigDialog(activity, lightMode = false)
+                mainHandler.postDelayed({
+                    tvCurrentIgApi.text = "IG Engine: ${NovaIgBridge.formatStatusLabel(activity)}"
+                }, 400L)
+            }
+        }
+        apiBox.addView(tvCurrentIgApi)
+        apiBox.addView(btnEditIgApi)
 
         tabContainers.add(apiBox)
         inner.addView(apiBox)

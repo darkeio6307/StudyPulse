@@ -9474,7 +9474,7 @@ internal object NovaChatUi {
                 gifFrame.addView(gTimePill)
                 gifShell.addView(gifFrame)
                 bubbleStack.addView(gifShell)
-            } else if (m.mediaType.isNotBlank()) {
+            } else if (m.mediaType.isNotBlank() && m.mediaType != "IG_PROCESSING") {
                 val progPct = mediaTransferProgress[m.id]
                 val errMsg = mediaTransferErrors[m.id]
                 val hasLocal = m.mediaLocalPath.isNotBlank() && java.io.File(m.mediaLocalPath).exists()
@@ -9583,10 +9583,10 @@ internal object NovaChatUi {
                             elevation = dp(5).toFloat()
                             background = GradientDrawable(
                                 GradientDrawable.Orientation.TL_BR,
-                                intArrayOf(Color.parseColor("#EB0B1224"), Color.parseColor("#E8070B16"))
+                                intArrayOf(Color.parseColor("#7A1E293B"), Color.parseColor("#660F172A"))
                             ).apply {
                                 cornerRadius = dp(22).toFloat()
-                                setStroke(dp(1), Color.parseColor("#5538BDF8"))
+                                setStroke(dp(1), Color.parseColor("#66FFFFFF"))
                             }
                             setPadding(dp(5), dp(5), dp(11), dp(5))
                             layoutParams = FrameLayout.LayoutParams(
@@ -10154,14 +10154,15 @@ internal object NovaChatUi {
                 }
 
                 if (m.text.isNotBlank() && !m.isViewOnce) {
-                    val capPadH = if (isVisualMedia) dp(10) else dp(4)
+                    val capPadH = if (isVisualMedia) dp(11) else dp(6)
                     mCard.addView(TextView(activity).apply {
                         text = buildRichChatTextWithCustomEmojis(activity, m.text, dp(24), if (isMine) Color.parseColor("#FEF08A") else ACCENT_BLUE, liftPx = dp(2), onDarkBg = isMine || !isLight)
                         typeface = activeChatTypeface
                         setTextColor(if (isMine) Color.WHITE else colTextPrimary())
-                        textSize = 13.8f; setLineSpacing(dp(2).toFloat(), 1.12f)
-                        setPadding(capPadH, dp(7), capPadH, dp(2))
-                        applyZeroCutTextLayout(this, mCardW - dp(20))
+                        textSize = 13.8f; setLineSpacing(dp(2).toFloat(), 1.14f)
+                        applyZeroCutTextLayout(this, (mCardW - capPadH * 2).coerceAtLeast(dp(120)))
+                        setPadding(capPadH, dp(7), capPadH, dp(3))
+                        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                     })
                 }
                 if (!isBorderlessVisual || !errMsg.isNullOrBlank()) {
@@ -10296,21 +10297,21 @@ internal object NovaChatUi {
                 }
                 rCard.addView(rFoot)
                 bubbleStack.addView(rCard)
-            } else if (NovaIgBridge.igProcessingMsgIds.contains(m.id)) {
+            } else if (NovaIgBridge.igProcessingMsgIds.contains(m.id) || m.mediaType == "IG_PROCESSING") {
                 val igRow = LinearLayout(activity).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                     background = GradientDrawable(
                         GradientDrawable.Orientation.TL_BR,
-                        intArrayOf(Color.parseColor("#E6161B2E"), Color.parseColor("#F01F1630"))
+                        intArrayOf(Color.parseColor("#7A1E293B"), Color.parseColor("#66281838"))
                     ).apply {
-                        cornerRadius = dp(18).toFloat()
-                        setStroke(dp(1), Color.parseColor("#66DD2A7B"))
+                        cornerRadius = dp(20).toFloat()
+                        setStroke(dp(1), Color.parseColor("#66FFFFFF"))
                     }
-                    setPadding(dp(13), dp(11), dp(15), dp(11))
+                    setPadding(dp(12), dp(10), dp(15), dp(10))
                 }
                 igRow.addView(NovaIgBridge.IgProcessingBadgeView(activity).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(26), dp(26)).apply { marginEnd = dp(10) }
+                    layoutParams = LinearLayout.LayoutParams(dp(30), dp(30)).apply { marginEnd = dp(10) }
                 })
                 val igCol = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
                 igCol.addView(TextView(activity).apply {
@@ -10319,7 +10320,7 @@ internal object NovaChatUi {
                 })
                 igCol.addView(TextView(activity).apply {
                     text = "Loading HD Reel / Photo"
-                    setTextColor(Color.parseColor("#F472B6")); textSize = 10.6f
+                    setTextColor(Color.parseColor("#FBCFE8")); textSize = 10.6f
                 })
                 igRow.addView(igCol)
                 bubbleStack.addView(igRow)
@@ -10952,7 +10953,7 @@ internal object NovaChatUi {
             val uploading = mediaTransferProgress.containsKey(m.id)
             val err = mediaTransferErrors[m.id].orEmpty()
             val hasRx = if (m.reactionsJson.length > 2) 1 else 0
-            val igProc = NovaIgBridge.igProcessingMsgIds.contains(m.id)
+            val igProc = NovaIgBridge.igProcessingMsgIds.contains(m.id) || m.mediaType == "IG_PROCESSING"
             return "${m.text}|${m.useMarkdown}|${m.editedAtMs}|${m.songId}|${m.songTitle}|${m.isAiReply}|${m.aiBlocksJson.length}|${m.replyToId}|${m.replyIsQuote}|${m.roomInviteCode}|${m.mediaType}|${m.mediaUrl}|${m.mediaLocalPath}|${m.albumItemsJson.length}|${m.isForwarded}|${m.isViewOnce}|${m.viewOnceOpenedAtMs}|${m.voiceDurationMs}|$uploading|$err|$hasRx|$activeChatFontKey|${activeChatBubbleCfg.styleId}|${activeChatBubbleCfg.customMineColor}|${activeChatBubbleCfg.customPeerColor}|${activeChatBubbleCfg.customQuoteColor}|${activeChatBubbleCfg.quoteThemeId}|${activeChatBubbleCfg.quoteIconId}|$igProc|$activeSearchQueryText"
         }
 

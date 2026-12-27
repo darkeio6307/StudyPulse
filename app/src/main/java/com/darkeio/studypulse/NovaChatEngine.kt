@@ -6501,6 +6501,12 @@ internal object NovaChatEngine {
 
     internal val CHAT_BUBBLE_STYLES: List<ChatBubbleStyleDef> = listOf(
         ChatBubbleStyleDef("DEFAULT", "Classic Glass", "CLASSIC", "Clean signature NovaPulse bubble", Color.parseColor("#3B82F6"), Color.parseColor("#2563EB"), Color.parseColor("#93C5FD")),
+        ChatBubbleStyleDef("FLUFFY_CLOUD", "Fluffy Cloud", "CUTE", "Real scalloped puffy cloud shape", Color.parseColor("#F0F9FF"), Color.parseColor("#BAE6FD"), Color.parseColor("#38BDF8")),
+        ChatBubbleStyleDef("HEART_CREST", "Heart Shape", "LOVE", "Sculpted glossy heart crest & soft blush", Color.parseColor("#FFE4EE"), Color.parseColor("#FBCFE8"), Color.parseColor("#EC4899")),
+        ChatBubbleStyleDef("KITTY_EARS", "Kitty Ears", "CUTE", "Adorable rounded cat-ear silhouette", Color.parseColor("#FFF4E6"), Color.parseColor("#FDE2C8"), Color.parseColor("#FB923C")),
+        ChatBubbleStyleDef("RIBBON_BOW", "Ribbon Bow", "CUTE", "Pastel bubble tied with a satin bow", Color.parseColor("#F5F0FF"), Color.parseColor("#E5D4FF"), Color.parseColor("#A855F7")),
+        ChatBubbleStyleDef("COMIC_POP", "Comic Pop", "STYLE", "Sharp speech tail & bold pop-art shadow", Color.parseColor("#FEF9C3"), Color.parseColor("#FDE047"), Color.parseColor("#EAB308")),
+        ChatBubbleStyleDef("POST_STAMP", "Post Stamp", "STYLE", "Scalloped vintage postage-stamp frame", Color.parseColor("#ECFDF5"), Color.parseColor("#D1FAE5"), Color.parseColor("#10B981")),
         ChatBubbleStyleDef("LOVE_SILK", "Blush Love", "LOVE", "Soft sakura-milk gradient & twin hearts", Color.parseColor("#FFF0F5"), Color.parseColor("#FFD6E4"), Color.parseColor("#EC4899")),
         ChatBubbleStyleDef("FROST_GLASS", "Crystal Frost", "GLASS", "Translucent frosted glass over wallpaper", Color.parseColor("#A8E0F2FE"), Color.parseColor("#88BAE6FD"), Color.parseColor("#38BDF8")),
         ChatBubbleStyleDef("NEON_RIM", "Outline Glow", "STYLE", "Airy minimal fill with dual-tone gradient rim", Color.parseColor("#262563EB"), Color.parseColor("#1838BDF8"), Color.parseColor("#60A5FA")),
@@ -6657,6 +6663,12 @@ internal object NovaChatEngine {
     ): BubbleStylePalette {
         val norm = normalizeBubbleStyleId(styleId)
         val (extraT, extraB, extraH) = when (norm) {
+            "FLUFFY_CLOUD" -> Triple(7, 7, 9)
+            "HEART_CREST" -> Triple(8, 5, 7)
+            "KITTY_EARS" -> Triple(10, 4, 5)
+            "RIBBON_BOW" -> Triple(7, 4, 6)
+            "COMIC_POP" -> Triple(3, 6, 6)
+            "POST_STAMP" -> Triple(6, 6, 8)
             "CLOUD_PILL" -> Triple(3, 3, 5)
             "NOTE_CARD" -> Triple(2, 2, 5)
             "LOVE_SILK", "VELVET_GRAD" -> Triple(2, 2, 3)
@@ -6672,6 +6684,48 @@ internal object NovaChatEngine {
             }
         }
         return when (norm) {
+            "FLUFFY_CLOUD" -> if (isMine) {
+                BubbleStylePalette(Color.parseColor("#0F2942"), Color.parseColor("#4C7FA8"), Color.parseColor("#0284C7"), false, extraT, extraB, extraH)
+            } else if (isLight) {
+                BubbleStylePalette(Color.parseColor("#1E293B"), Color.parseColor("#64748B"), Color.parseColor("#0284C7"), false, extraT, extraB, extraH)
+            } else {
+                BubbleStylePalette(Color.parseColor("#F0F9FF"), Color.parseColor("#BAE6FD"), Color.parseColor("#7DD3FC"), true, extraT, extraB, extraH)
+            }
+            "HEART_CREST" -> if (isMine) {
+                BubbleStylePalette(Color.parseColor("#4A1328"), Color.parseColor("#A44A6D"), Color.parseColor("#DB2777"), false, extraT, extraB, extraH)
+            } else if (isLight) {
+                BubbleStylePalette(Color.parseColor("#3D1B2A"), Color.parseColor("#9A6579"), Color.parseColor("#EC4899"), false, extraT, extraB, extraH)
+            } else {
+                BubbleStylePalette(Color.parseColor("#FFF1F5"), Color.parseColor("#F9A8D4"), Color.parseColor("#F472B6"), true, extraT, extraB, extraH)
+            }
+            "KITTY_EARS" -> if (isMine) {
+                BubbleStylePalette(Color.parseColor("#422006"), Color.parseColor("#9A653A"), Color.parseColor("#EA580C"), false, extraT, extraB, extraH)
+            } else if (isLight) {
+                BubbleStylePalette(Color.parseColor("#292524"), Color.parseColor("#78716C"), Color.parseColor("#EA580C"), false, extraT, extraB, extraH)
+            } else {
+                BubbleStylePalette(Color.parseColor("#FFF7ED"), Color.parseColor("#FDBA74"), Color.parseColor("#FB923C"), true, extraT, extraB, extraH)
+            }
+            "RIBBON_BOW" -> if (isMine) {
+                BubbleStylePalette(Color.parseColor("#311752"), Color.parseColor("#7E5AA8"), Color.parseColor("#7C3AED"), false, extraT, extraB, extraH)
+            } else if (isLight) {
+                BubbleStylePalette(Color.parseColor("#2A1D42"), Color.parseColor("#7C6D96"), Color.parseColor("#8B5CF6"), false, extraT, extraB, extraH)
+            } else {
+                BubbleStylePalette(Color.parseColor("#FAF5FF"), Color.parseColor("#D8B4FE"), Color.parseColor("#C084FC"), true, extraT, extraB, extraH)
+            }
+            "COMIC_POP" -> if (isMine) {
+                BubbleStylePalette(Color.parseColor("#18181B"), Color.parseColor("#52525B"), Color.parseColor("#1D4ED8"), false, extraT, extraB, extraH)
+            } else if (isLight) {
+                BubbleStylePalette(Color.parseColor("#0F172A"), Color.parseColor("#475569"), Color.parseColor("#2563EB"), false, extraT, extraB, extraH)
+            } else {
+                BubbleStylePalette(Color.parseColor("#F8FAFC"), Color.parseColor("#CBD5E1"), Color.parseColor("#FDE047"), true, extraT, extraB, extraH)
+            }
+            "POST_STAMP" -> if (isMine) {
+                BubbleStylePalette(Color.parseColor("#064E3B"), Color.parseColor("#3B846F"), Color.parseColor("#059669"), false, extraT, extraB, extraH)
+            } else if (isLight) {
+                BubbleStylePalette(Color.parseColor("#1E293B"), Color.parseColor("#64748B"), Color.parseColor("#059669"), false, extraT, extraB, extraH)
+            } else {
+                BubbleStylePalette(Color.parseColor("#ECFDF5"), Color.parseColor("#A7F3D0"), Color.parseColor("#34D399"), true, extraT, extraB, extraH)
+            }
             "LOVE_SILK" -> if (isMine) {
                 BubbleStylePalette(Color.parseColor("#3D1B2A"), Color.parseColor("#9D5B78"), Color.parseColor("#BE185D"), false, extraT, extraB, extraH)
             } else if (isLight) {
@@ -6920,6 +6974,261 @@ internal object NovaChatEngine {
                     }
                 }
 
+                "FLUFFY_CLOUD" -> {
+                    // Authentic scalloped puffy cloud silhouette!
+                    val pad = dp(5.2f)
+                    val l = pad; val t = pad; val r = w - pad; val b = h - pad - dp(1.2f)
+                    val bw = (r - l).coerceAtLeast(dp(24f))
+                    val bh = (b - t).coerceAtLeast(dp(18f))
+                    val topCount = (bw / dp(28f)).toInt().coerceIn(3, 9)
+                    val botCount = topCount
+                    val sideCount = (bh / dp(24f)).toInt().coerceIn(1, 5)
+                    val puffH = dp(4.5f)
+                    val puffSide = dp(4.2f)
+
+                    bodyPath.moveTo(l, t)
+                    // Top wavy cloud puffs (left -> right)
+                    val stepTop = bw / topCount.toFloat()
+                    for (k in 0 until topCount) {
+                        val x0 = l + k * stepTop
+                        val x1 = x0 + stepTop
+                        val lift = if (k % 2 == 0) puffH * 1.12f else puffH * 0.85f
+                        bodyPath.cubicTo(x0 + stepTop * 0.16f, t - lift, x1 - stepTop * 0.16f, t - lift, x1, t)
+                    }
+                    // Right edge puffs (top -> bottom)
+                    val stepSide = bh / sideCount.toFloat()
+                    for (k in 0 until sideCount) {
+                        val y0 = t + k * stepSide
+                        val y1 = y0 + stepSide
+                        bodyPath.cubicTo(r + puffSide, y0 + stepSide * 0.16f, r + puffSide, y1 - stepSide * 0.16f, r, y1)
+                    }
+                    // Bottom wavy cloud puffs (right -> left)
+                    val stepBot = bw / botCount.toFloat()
+                    for (k in 0 until botCount) {
+                        val x0 = r - k * stepBot
+                        val x1 = x0 - stepBot
+                        val dip = if (k % 2 == 0) puffH * 0.92f else puffH * 1.10f
+                        bodyPath.cubicTo(x0 - stepBot * 0.16f, b + dip, x1 + stepBot * 0.16f, b + dip, x1, b)
+                    }
+                    // Left edge puffs (bottom -> top)
+                    for (k in 0 until sideCount) {
+                        val y0 = b - k * stepSide
+                        val y1 = y0 - stepSide
+                        bodyPath.cubicTo(l - puffSide, y0 - stepSide * 0.16f, l - puffSide, y1 + stepSide * 0.16f, l, y1)
+                    }
+                    bodyPath.close()
+
+                    if (!applyCustomFillIfPresent(255)) {
+                        val cols = when {
+                            isMine -> intArrayOf(Color.parseColor("#F8FDFF"), Color.parseColor("#E0F4FF"), Color.parseColor("#C7EBFF"))
+                            isLight -> intArrayOf(Color.parseColor("#FFFFFF"), Color.parseColor("#F1F8FF"))
+                            else -> intArrayOf(Color.parseColor("#1D2A3F"), Color.parseColor("#152033"))
+                        }
+                        fillPaint.shader = LinearGradient(0f, t, 0f, b, cols, null, Shader.TileMode.CLAMP)
+                        shadowPaint.color = if (isMine) Color.parseColor("#3038BDF8") else Color.parseColor("#24000000")
+                        strokePaint.color = if (isMine) Color.parseColor("#AA7DD3FC") else if (isLight) Color.parseColor("#77BAE6FD") else Color.parseColor("#4D7DD3FC")
+                    }
+                    strokePaint.strokeWidth = dp(1.3f)
+                    glossRect.set(l + dp(10f), t + dp(2f), r - dp(10f), t + dp(10f))
+                    glossPaint.shader = LinearGradient(0f, glossRect.top, 0f, glossRect.bottom, Color.parseColor("#66FFFFFF"), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+                }
+
+                "HEART_CREST" -> {
+                    // Sculpted romantic pillow bubble with a REAL 3D heart crest rising from the top corner + mini floating hearts!
+                    val topOffset = dp(5.5f)
+                    bodyRect.set(m, topOffset, w - m, h - dp(2f))
+                    val mainR = minOf(dp(22f), bodyRect.height() * 0.45f)
+                    bodyPath.addRoundRect(bodyRect, cornerRadiiFor(mainR, dp(8f), dp(7f)), Path.Direction.CW)
+
+                    // Sculpted Heart Crest seamlessly merged onto top outer corner
+                    val hcx = if (isMine) bodyRect.right - dp(18f) else bodyRect.left + dp(18f)
+                    val hcy = bodyRect.top + dp(2.2f)
+                    val hs = dp(6.8f)
+                    val crestHeart = Path()
+                    addDelicateHeart(crestHeart, hcx, hcy, hs)
+                    try { bodyPath.op(crestHeart, Path.Op.UNION) } catch (_: Throwable) { bodyPath.addPath(crestHeart) }
+
+                    // Cute accent glossy inner heart + twin mini hearts
+                    addDelicateHeart(accentPath, hcx, hcy + dp(0.3f), hs * 0.56f)
+                    val h2x = if (isMine) bodyRect.left + dp(11f) else bodyRect.right - dp(11f)
+                    addDelicateHeart(extraPath, h2x, bodyRect.bottom - dp(10f), dp(3.0f))
+
+                    if (!applyCustomFillIfPresent(255)) {
+                        val cols = when {
+                            isMine -> intArrayOf(Color.parseColor("#FFF0F5"), Color.parseColor("#FFD6E7"), Color.parseColor("#FFC2DC"))
+                            isLight -> intArrayOf(Color.parseColor("#FFFFFF"), Color.parseColor("#FFF5F8"))
+                            else -> intArrayOf(Color.parseColor("#351B2A"), Color.parseColor("#26121F"))
+                        }
+                        fillPaint.shader = LinearGradient(0f, bodyRect.top, w * 0.8f, bodyRect.bottom, cols, null, Shader.TileMode.CLAMP)
+                        shadowPaint.color = if (isMine) Color.parseColor("#30EC4899") else Color.parseColor("#24000000")
+                        strokePaint.color = if (isMine) Color.parseColor("#BBF472B6") else if (isLight) Color.parseColor("#77F9A8D4") else Color.parseColor("#66F472B6")
+                    }
+                    strokePaint.strokeWidth = dp(1.35f)
+                    detailPaint.color = if (customColor != 0) {
+                        if (isColorPerceptuallyDark(customColor)) Color.parseColor("#88FFFFFF") else Color.parseColor("#80EC4899")
+                    } else Color.parseColor("#99EC4899")
+                    glossRect.set(bodyRect.left + dp(12f), bodyRect.top + dp(2.5f), bodyRect.right - dp(12f), bodyRect.top + dp(10f))
+                    glossPaint.shader = LinearGradient(0f, glossRect.top, 0f, glossRect.bottom, Color.parseColor("#58FFFFFF"), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+                }
+
+                "KITTY_EARS" -> {
+                    // Adorable cat-ear silhouette integrated smoothly into the top contour!
+                    val earH = dp(8.5f)
+                    bodyRect.set(m, earH, w - m, h - dp(2f))
+                    val mainR = minOf(dp(20f), bodyRect.height() * 0.45f)
+                    bodyPath.addRoundRect(bodyRect, cornerRadiiFor(mainR, dp(8f), dp(7f)), Path.Direction.CW)
+
+                    val earW = dp(14f).coerceAtMost(bodyRect.width() * 0.24f)
+                    val leftEarX = bodyRect.left + dp(13f)
+                    val rightEarX = bodyRect.right - dp(13f) - earW
+
+                    fun buildEar(x0: Float, x1: Float, tipX: Float, baseY: Float, tipY: Float): Path {
+                        return Path().apply {
+                            moveTo(x0, baseY + dp(4f))
+                            quadTo(x0 + (tipX - x0) * 0.35f, tipY, tipX, tipY)
+                            quadTo(x1 - (x1 - tipX) * 0.35f, tipY, x1, baseY + dp(4f))
+                            close()
+                        }
+                    }
+                    val lEar = buildEar(leftEarX, leftEarX + earW, leftEarX + earW * 0.38f, bodyRect.top, dp(1.2f))
+                    val rEar = buildEar(rightEarX, rightEarX + earW, rightEarX + earW * 0.62f, bodyRect.top, dp(1.2f))
+                    try {
+                        bodyPath.op(lEar, Path.Op.UNION)
+                        bodyPath.op(rEar, Path.Op.UNION)
+                    } catch (_: Throwable) {
+                        bodyPath.addPath(lEar); bodyPath.addPath(rEar)
+                    }
+
+                    // Soft inner pink ear triangles!
+                    accentPath.addPath(buildEar(leftEarX + dp(3.2f), leftEarX + earW - dp(3.2f), leftEarX + earW * 0.42f, bodyRect.top + dp(0.6f), dp(4.2f)))
+                    extraPath.addPath(buildEar(rightEarX + dp(3.2f), rightEarX + earW - dp(3.2f), rightEarX + earW * 0.58f, bodyRect.top + dp(0.6f), dp(4.2f)))
+
+                    if (!applyCustomFillIfPresent(255)) {
+                        val cols = when {
+                            isMine -> intArrayOf(Color.parseColor("#FFF8EE"), Color.parseColor("#FDE6CC"), Color.parseColor("#FCD5AE"))
+                            isLight -> intArrayOf(Color.parseColor("#FFFFFF"), Color.parseColor("#FFF9F2"))
+                            else -> intArrayOf(Color.parseColor("#2B211A"), Color.parseColor("#1F1813"))
+                        }
+                        fillPaint.shader = LinearGradient(0f, bodyRect.top, 0f, bodyRect.bottom, cols, null, Shader.TileMode.CLAMP)
+                        shadowPaint.color = if (isMine) Color.parseColor("#28FB923C") else Color.parseColor("#22000000")
+                        strokePaint.color = if (isMine) Color.parseColor("#AAFDBA74") else if (isLight) Color.parseColor("#77FED7AA") else Color.parseColor("#55FDBA74")
+                    }
+                    strokePaint.strokeWidth = dp(1.3f)
+                    detailPaint.color = if (customColor != 0 && isColorPerceptuallyDark(customColor)) Color.parseColor("#66FFFFFF") else Color.parseColor("#70F472B6")
+                    glossRect.set(bodyRect.left + dp(12f), bodyRect.top + dp(2f), bodyRect.right - dp(12f), bodyRect.top + dp(9f))
+                    glossPaint.shader = LinearGradient(0f, glossRect.top, 0f, glossRect.bottom, Color.parseColor("#52FFFFFF"), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+                }
+
+                "RIBBON_BOW" -> {
+                    // Dreamy pastel pillow bubble tied with a crisp sculpted Ribbon Bow on the corner!
+                    bodyRect.set(m, dp(4.5f), w - m, h - dp(2f))
+                    val mainR = minOf(dp(22f), bodyRect.height() * 0.46f)
+                    bodyPath.addRoundRect(bodyRect, cornerRadiiFor(mainR, dp(8f), dp(7f)), Path.Direction.CW)
+
+                    val bx = if (isMine) bodyRect.left + dp(16f) else bodyRect.right - dp(16f)
+                    val by = bodyRect.top + dp(3.5f)
+                    // Left & Right Bow Loops
+                    accentPath.moveTo(bx, by)
+                    accentPath.cubicTo(bx - dp(10f), by - dp(6.5f), bx - dp(11.5f), by + dp(5.5f), bx, by + dp(1.2f))
+                    accentPath.moveTo(bx, by)
+                    accentPath.cubicTo(bx + dp(10f), by - dp(6.5f), bx + dp(11.5f), by + dp(5.5f), bx, by + dp(1.2f))
+                    accentPath.addCircle(bx, by + dp(0.6f), dp(2.3f), Path.Direction.CW)
+                    // Two cute ribbon tails
+                    extraPath.moveTo(bx - dp(1.2f), by + dp(2f))
+                    extraPath.lineTo(bx - dp(6.5f), by + dp(9.5f))
+                    extraPath.lineTo(bx - dp(3.0f), by + dp(8.8f))
+                    extraPath.lineTo(bx, by + dp(2.4f))
+                    extraPath.close()
+                    extraPath.moveTo(bx + dp(1.2f), by + dp(2f))
+                    extraPath.lineTo(bx + dp(6.5f), by + dp(9.5f))
+                    extraPath.lineTo(bx + dp(3.0f), by + dp(8.8f))
+                    extraPath.lineTo(bx, by + dp(2.4f))
+                    extraPath.close()
+
+                    if (!applyCustomFillIfPresent(255)) {
+                        val cols = when {
+                            isMine -> intArrayOf(Color.parseColor("#FAF5FF"), Color.parseColor("#E9D5FF"), Color.parseColor("#DFC2FF"))
+                            isLight -> intArrayOf(Color.parseColor("#FFFFFF"), Color.parseColor("#FAF5FF"))
+                            else -> intArrayOf(Color.parseColor("#2A1E3D"), Color.parseColor("#1E152E"))
+                        }
+                        fillPaint.shader = LinearGradient(0f, bodyRect.top, w * 0.7f, bodyRect.bottom, cols, null, Shader.TileMode.CLAMP)
+                        shadowPaint.color = if (isMine) Color.parseColor("#2EA855F7") else Color.parseColor("#24000000")
+                        strokePaint.color = if (isMine) Color.parseColor("#AAC084FC") else if (isLight) Color.parseColor("#77E9D5FF") else Color.parseColor("#55C084FC")
+                    }
+                    strokePaint.strokeWidth = dp(1.3f)
+                    detailPaint.color = if (customColor != 0 && isColorPerceptuallyDark(customColor)) Color.parseColor("#99FFFFFF") else Color.parseColor("#B8A855F7")
+                }
+
+                "COMIC_POP" -> {
+                    // Crisp Manga/Comic speech bubble with pointed bottom tail + bold offset pop shadow!
+                    val tailH = dp(5.5f)
+                    bodyRect.set(dp(2.5f), dp(2f), w - dp(4.5f), h - tailH - dp(1.5f))
+                    bodyPath.addRoundRect(bodyRect, dp(16f), dp(16f), Path.Direction.CW)
+                    val tail = Path().apply {
+                        if (isMine) {
+                            moveTo(bodyRect.right - dp(20f), bodyRect.bottom - dp(2f))
+                            lineTo(bodyRect.right - dp(6f), bodyRect.bottom + tailH)
+                            lineTo(bodyRect.right - dp(9f), bodyRect.bottom - dp(3f))
+                            close()
+                        } else {
+                            moveTo(bodyRect.left + dp(20f), bodyRect.bottom - dp(2f))
+                            lineTo(bodyRect.left + dp(6f), bodyRect.bottom + tailH)
+                            lineTo(bodyRect.left + dp(9f), bodyRect.bottom - dp(3f))
+                            close()
+                        }
+                    }
+                    try { bodyPath.op(tail, Path.Op.UNION) } catch (_: Throwable) { bodyPath.addPath(tail) }
+
+                    if (!applyCustomFillIfPresent(255)) {
+                        if (isMine) {
+                            fillPaint.shader = LinearGradient(0f, bodyRect.top, w, bodyRect.bottom, intArrayOf(Color.parseColor("#FEF9C3"), Color.parseColor("#FDE047")), null, Shader.TileMode.CLAMP)
+                        } else {
+                            fillPaint.color = if (isLight) Color.WHITE else Color.parseColor("#1E293B")
+                        }
+                    }
+                    shadowPaint.color = if (isLight) Color.parseColor("#D80F172A") else Color.parseColor("#CC000000")
+                    strokePaint.color = if (isLight || isMine) Color.parseColor("#FF0F172A") else Color.parseColor("#FFE2E8F0")
+                    strokePaint.strokeWidth = dp(2.0f)
+                    glossPaint.shader = null
+                }
+
+                "POST_STAMP" -> {
+                    // Cute vintage postage-stamp scalloped contour!
+                    val pad = dp(4.5f)
+                    val l = pad; val t = pad; val r = w - pad; val b = h - pad - dp(1f)
+                    bodyRect.set(l, t, r, b)
+                    bodyPath.addRoundRect(bodyRect, dp(6f), dp(6f), Path.Direction.CW)
+                    val notchR = dp(3.0f)
+                    val step = dp(11.5f)
+                    val cutouts = Path()
+                    var xx = l + step * 0.7f
+                    while (xx < r - dp(5f)) {
+                        cutouts.addCircle(xx, t, notchR, Path.Direction.CW)
+                        cutouts.addCircle(xx, b, notchR, Path.Direction.CW)
+                        xx += step
+                    }
+                    var yy = t + step * 0.7f
+                    while (yy < b - dp(5f)) {
+                        cutouts.addCircle(l, yy, notchR, Path.Direction.CW)
+                        cutouts.addCircle(r, yy, notchR, Path.Direction.CW)
+                        yy += step
+                    }
+                    try { bodyPath.op(cutouts, Path.Op.DIFFERENCE) } catch (_: Throwable) {}
+
+                    if (!applyCustomFillIfPresent(255)) {
+                        val cols = when {
+                            isMine -> intArrayOf(Color.parseColor("#ECFDF5"), Color.parseColor("#D1FAE5"))
+                            isLight -> intArrayOf(Color.parseColor("#FFFFFF"), Color.parseColor("#F8FAFC"))
+                            else -> intArrayOf(Color.parseColor("#142824"), Color.parseColor("#0E1D1A"))
+                        }
+                        fillPaint.shader = LinearGradient(0f, t, 0f, b, cols, null, Shader.TileMode.CLAMP)
+                        shadowPaint.color = Color.parseColor("#24000000")
+                        strokePaint.color = if (isMine) Color.parseColor("#8834D399") else if (isLight) Color.parseColor("#4410B981") else Color.parseColor("#5534D399")
+                    }
+                    strokePaint.strokeWidth = dp(1.25f)
+                    glossPaint.shader = null
+                }
+
                 else -> { // VELVET_GRAD (Diagonal Aurora Silk with Light-Ray Sheen)
                     bodyPath.addRoundRect(bodyRect, cornerRadiiFor(dp(20f), dp(7f), dp(6f)), Path.Direction.CW)
                     if (!applyCustomFillIfPresent(255)) {
@@ -6950,7 +7259,11 @@ internal object NovaChatEngine {
         override fun draw(canvas: Canvas) {
             if (cachedW <= 2 || cachedH <= 2) return
             canvas.save()
-            canvas.translate(0f, dp(1.4f))
+            if (styleId == "COMIC_POP") {
+                canvas.translate(dp(2.6f), dp(2.8f))
+            } else {
+                canvas.translate(0f, dp(1.4f))
+            }
             canvas.drawPath(bodyPath, shadowPaint)
             canvas.restore()
 
@@ -6960,11 +7273,18 @@ internal object NovaChatEngine {
             if (glossPaint.shader != null) {
                 canvas.drawRoundRect(glossRect, dp(4f), dp(4f), glossPaint)
             }
-            if (!accentPath.isEmpty) canvas.drawPath(accentPath, detailPaint)
-            if (!extraPath.isEmpty) canvas.drawPath(extraPath, detailPaint)
+            if (styleId != "RIBBON_BOW") {
+                if (!accentPath.isEmpty) canvas.drawPath(accentPath, detailPaint)
+                if (!extraPath.isEmpty) canvas.drawPath(extraPath, detailPaint)
+            }
             canvas.restore()
             if (strokePaint.shader != null || strokePaint.color != Color.TRANSPARENT) {
                 canvas.drawPath(bodyPath, strokePaint)
+            }
+            // Ribbon Bow sits proudly on top of the bubble rim!
+            if (styleId == "RIBBON_BOW") {
+                if (!extraPath.isEmpty) canvas.drawPath(extraPath, detailPaint)
+                if (!accentPath.isEmpty) canvas.drawPath(accentPath, detailPaint)
             }
         }
 
@@ -6972,6 +7292,133 @@ internal object NovaChatEngine {
         override fun setColorFilter(colorFilter: ColorFilter?) {}
         @Deprecated("Deprecated in Java")
         override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+    }
+
+    /**
+     * 144Hz Zero-Allocation Interactive HSV Color Wheel for Chat Bubble Studio!
+     * - Single cached SweepGradient + RadialGradient (created once in onSizeChanged)
+     * - Smooth touch dragging with ScrollView disallow-intercept + dual-ring color cursor
+     */
+    internal class ChatBubbleColorWheelView(ctx: Context) : View(ctx) {
+        private val d = ctx.resources.displayMetrics.density
+        private val huePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val satPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val valDimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1.6f * d
+            color = Color.parseColor("#44FFFFFF")
+        }
+        private val thumbFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val thumbWhiteRing = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2.6f * d
+            color = Color.WHITE
+        }
+        private val thumbDarkRing = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1.2f * d
+            color = Color.parseColor("#AA0F172A")
+        }
+
+        private var cx = 0f
+        private var cy = 0f
+        private var wheelR = 1f
+        private var curHue = 215f
+        private var curSat = 0.72f
+        private var curVal = 0.96f
+        private val hsvTmp = FloatArray(3)
+
+        var onColorChanged: ((Int) -> Unit)? = null
+
+        fun getCurrentColor(): Int {
+            hsvTmp[0] = curHue; hsvTmp[1] = curSat; hsvTmp[2] = curVal
+            return Color.HSVToColor(hsvTmp)
+        }
+
+        fun setColorSilent(color: Int) {
+            if (color == 0) {
+                curHue = 215f; curSat = 0.0f; curVal = 0.98f
+            } else {
+                Color.colorToHSV(color, hsvTmp)
+                curHue = hsvTmp[0].coerceIn(0f, 360f)
+                curSat = hsvTmp[1].coerceIn(0f, 1f)
+                curVal = hsvTmp[2].coerceIn(0.18f, 1f)
+            }
+            invalidate()
+        }
+
+        fun setBrightness(v: Float, notify: Boolean = true) {
+            curVal = v.coerceIn(0.18f, 1f)
+            invalidate()
+            if (notify) onColorChanged?.invoke(getCurrentColor())
+        }
+
+        fun getBrightness(): Float = curVal
+
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            super.onSizeChanged(w, h, oldw, oldh)
+            cx = w * 0.5f
+            cy = h * 0.5f
+            wheelR = (minOf(w, h) * 0.5f - 10f * d).coerceAtLeast(12f)
+            huePaint.shader = android.graphics.SweepGradient(
+                cx, cy,
+                intArrayOf(
+                    Color.RED, Color.YELLOW, Color.GREEN, Color.CYAN,
+                    Color.BLUE, Color.MAGENTA, Color.RED
+                ),
+                null
+            )
+            satPaint.shader = RadialGradient(
+                cx, cy, wheelR,
+                Color.WHITE, Color.TRANSPARENT,
+                Shader.TileMode.CLAMP
+            )
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            if (wheelR <= 12f) return
+            canvas.drawCircle(cx, cy, wheelR, huePaint)
+            canvas.drawCircle(cx, cy, wheelR, satPaint)
+            val dimAlpha = ((1f - curVal) * 215f).toInt().coerceIn(0, 215)
+            if (dimAlpha > 0) {
+                valDimPaint.color = Color.argb(dimAlpha, 0, 0, 0)
+                canvas.drawCircle(cx, cy, wheelR, valDimPaint)
+            }
+            canvas.drawCircle(cx, cy, wheelR, rimPaint)
+
+            val rad = Math.toRadians(curHue.toDouble())
+            val tx = cx + (kotlin.math.cos(rad) * curSat * wheelR).toFloat()
+            val ty = cy + (kotlin.math.sin(rad) * curSat * wheelR).toFloat()
+            thumbFillPaint.color = getCurrentColor()
+            canvas.drawCircle(tx, ty, 9.5f * d, thumbFillPaint)
+            canvas.drawCircle(tx, ty, 9.5f * d, thumbWhiteRing)
+            canvas.drawCircle(tx, ty, 11.2f * d, thumbDarkRing)
+        }
+
+        @SuppressLint("ClickableViewAccessibility")
+        override fun onTouchEvent(ev: MotionEvent): Boolean {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    val dx = ev.x - cx
+                    val dy = ev.y - cy
+                    val dist = kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toFloat()
+                    var deg = Math.toDegrees(kotlin.math.atan2(dy.toDouble(), dx.toDouble())).toFloat()
+                    if (deg < 0f) deg += 360f
+                    curHue = deg.coerceIn(0f, 360f)
+                    curSat = (dist / wheelR).coerceIn(0f, 1f)
+                    invalidate()
+                    onColorChanged?.invoke(getCurrentColor())
+                    return true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    return true
+                }
+            }
+            return super.onTouchEvent(ev)
+        }
     }
 
     // ================= BOTH-SIDE & SINGLE-SIDE CHAT WALLPAPER ENGINE =================

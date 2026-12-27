@@ -815,6 +815,52 @@ internal object NovaChatUi {
         }
         dialogHost.addView(scrimView)
         dialogHost.addView(rootFrame)
+
+        // LOCKED CHAT AUTO-BLUR & AUTO-LOCK PRIVACY CURTAIN (INSTANT BLUR ON MINIMIZE!)
+        var lockedChatNeedsReauth = false
+        var isLockReauthGateShowing = false
+        val lockedPrivacyCurtain = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+            isClickable = true
+            isFocusable = true
+            setBackgroundColor(Color.parseColor("#CC070B14"))
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        }
+        val lockedCurtainIconWrap = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(64), dp(64)).apply { bottomMargin = dp(14) }
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#2A3B82F6"))
+                setStroke(dp(1), Color.parseColor("#6638BDF8"))
+            }
+            addView(ImageView(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(28), dp(28), Gravity.CENTER)
+                setImageDrawable(FzGlyph("lock", Color.parseColor("#93C5FD")))
+            })
+        }
+        lockedPrivacyCurtain.addView(lockedCurtainIconWrap)
+        lockedPrivacyCurtain.addView(TextView(activity).apply {
+            text = "Chat Locked"
+            setTextColor(Color.WHITE); textSize = 18.5f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+        })
+        lockedPrivacyCurtain.addView(TextView(activity).apply {
+            text = "Auto-locked for your privacy"
+            setTextColor(Color.parseColor("#94A3B8")); textSize = 12.2f; gravity = Gravity.CENTER
+            setPadding(0, dp(4), 0, dp(18))
+        })
+        val btnUnlockCurtain = TextView(activity).apply {
+            text = "Unlock Chat"
+            setTextColor(Color.WHITE); textSize = 13.6f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(ACCENT_SKY, ACCENT_BLUE)).apply {
+                cornerRadius = dp(16).toFloat()
+            }
+            setPadding(dp(26), dp(11), dp(26), dp(11))
+        }
+        springTap(btnUnlockCurtain, 0.94f)
+        lockedPrivacyCurtain.addView(btnUnlockCurtain)
+        dialogHost.addView(lockedPrivacyCurtain)
         val wallpaperView = ChatWallpaperView(activity, isLight).apply {
             wallpaperConfig = getChatWallpaperConfig(activity, myUid, friend.uid)
             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
@@ -927,12 +973,27 @@ internal object NovaChatUi {
             }
             clipToOutline = true
         }
-        if (friend.photoUrl.startsWith("http")) {
-            Glide.with(activity).load(friend.photoUrl).override(96, 96).centerCrop().into(ivPfp)
-        } else {
-            ivPfp.setBackgroundColor(ACCENT_BLUE)
-            ivPfp.setImageDrawable(FzGlyph("user_avatar", Color.WHITE))
+        var loadedHeaderPfpUrl = ""
+        fun bindChatHeaderPfp(rawUrl: String) {
+            val clean = rawUrl.trim()
+            if (clean == loadedHeaderPfpUrl && ivPfp.drawable != null) return
+            loadedHeaderPfpUrl = clean
+            val loadModel: Any? = when {
+                clean.startsWith("http", ignoreCase = true) -> clean
+                clean.startsWith("content://", ignoreCase = true) || clean.startsWith("file://", ignoreCase = true) -> Uri.parse(clean)
+                clean.isNotBlank() && java.io.File(clean).exists() -> java.io.File(clean)
+                else -> null
+            }
+            if (loadModel != null) {
+                ivPfp.background = null
+                try { Glide.with(activity).load(loadModel).override(112, 112).centerCrop().into(ivPfp) } catch (_: Throwable) {}
+            } else {
+                ivPfp.setBackgroundColor(ACCENT_BLUE)
+                ivPfp.setImageDrawable(FzGlyph("user_avatar", Color.WHITE))
+            }
         }
+        val initialHeaderPfp = friendProfiles[friend.uid]?.photoUrl?.takeIf { it.isNotBlank() } ?: friend.photoUrl
+        bindChatHeaderPfp(initialHeaderPfp)
         val onlineDot = View(activity).apply {
             layoutParams = FrameLayout.LayoutParams(dp(11), dp(11), Gravity.BOTTOM or Gravity.END).apply {
                 marginEnd = dp(1); bottomMargin = dp(1)
@@ -4581,6 +4642,7 @@ internal object NovaChatUi {
         fun refreshFriendHeaderStatus() {
             if (!dlg.isShowing || activity.isFinishing || activity.isDestroyed) return
             val freshFriend = friendProfiles[friend.uid] ?: friend
+            bindChatHeaderPfp(freshFriend.photoUrl.ifBlank { friend.photoUrl })
             syncLiveRoomLyricsCb?.invoke()
             if (!isLoadingEarlierMsgs) {
                 tvFriendName.text = freshFriend.name
@@ -5745,8 +5807,8 @@ internal object NovaChatUi {
                 return
             }
             strip.visibility = View.VISIBLE
-            val myPhotoNow = resolveMyPhotoUrl(activity)
-            val friendPhotoNow = (friendProfiles[friend.uid]?.photoUrl?.takeIf { it.startsWith("http") } ?: friend.photoUrl)
+            val myPhotoNow = NovaFriendZone.resolveMyDisplayPhotoLocalOrCloud(activity)
+            val friendPhotoNow = (friendProfiles[friend.uid]?.photoUrl?.takeIf { it.isNotBlank() } ?: friend.photoUrl)
             val myInitial = try { WidgetRefreshHelper.resolveFullUserName(activity, PrefsManager(activity)).firstOrNull()?.uppercaseChar()?.toString() } catch (_: Throwable) { null } ?: "Y"
             val peerInitial = friend.name.firstOrNull()?.uppercaseChar()?.toString() ?: "F"
 
@@ -5813,13 +5875,19 @@ internal object NovaChatUi {
                         }
                         clipToOutline = true
                     }
-                    if (pfpUrl.startsWith("http")) {
+                    val pfpLoadModel: Any? = when {
+                        pfpUrl.startsWith("http", ignoreCase = true) -> pfpUrl
+                        pfpUrl.startsWith("content://", ignoreCase = true) || pfpUrl.startsWith("file://", ignoreCase = true) -> Uri.parse(pfpUrl)
+                        pfpUrl.isNotBlank() && java.io.File(pfpUrl).exists() -> java.io.File(pfpUrl)
+                        else -> null
+                    }
+                    if (pfpLoadModel != null) {
                         val ivAv = ImageView(activity).apply {
                             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
                             scaleType = ImageView.ScaleType.CENTER_CROP
                         }
                         try {
-                            Glide.with(activity).load(pfpUrl).override(48, 48).circleCrop().diskCacheStrategy(DiskCacheStrategy.ALL).into(ivAv)
+                            Glide.with(activity).load(pfpLoadModel).override(56, 56).circleCrop().diskCacheStrategy(DiskCacheStrategy.ALL).into(ivAv)
                         } catch (_: Throwable) {}
                         avFrame.addView(ivAv)
                     } else {
@@ -8159,6 +8227,7 @@ internal object NovaChatUi {
 
             // Telegram-style Side Progress Widget (sits neatly BESIDE Photo/Video/Album/Sticker, NEVER covering the image!)
             var sideTransferWidget: View? = null
+            var attachedReactBarOnThisRow = false
             fun createSideTransferProgressWidget(pct: Int, subLbl: String): LinearLayout {
                 val box = LinearLayout(activity).apply {
                     orientation = LinearLayout.VERTICAL
@@ -8880,14 +8949,45 @@ internal object NovaChatUi {
                         }
                         clipToOutline = true
                     }
+                    // Crisp Frosted Sticker Icon Placeholder until sticker finishes downloading/rendering (ZERO blank box!)
+                    val stkPlaceholder = LinearLayout(activity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        gravity = Gravity.CENTER
+                        layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(18).toFloat()
+                            setColor(if (isLight) Color.parseColor("#E6EFF6FF") else Color.parseColor("#CC141B2D"))
+                            setStroke(dp(1), colHeaderStroke())
+                        }
+                        addView(FrameLayout(activity).apply {
+                            layoutParams = LinearLayout.LayoutParams(dp(64), dp(64)).apply { bottomMargin = dp(8) }
+                            background = GradientDrawable().apply {
+                                shape = GradientDrawable.OVAL
+                                setColor(if (isLight) Color.parseColor("#1A2563EB") else Color.parseColor("#2438BDF8"))
+                            }
+                            addView(ImageView(activity).apply {
+                                layoutParams = FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER)
+                                setImageDrawable(FzGlyph("sticker_add", ACCENT_SKY))
+                            })
+                        })
+                        addView(TextView(activity).apply {
+                            text = if (isMine && progPct != null) "Sending sticker..." else "Loading sticker..."
+                            setTextColor(colTextSub())
+                            textSize = 11f
+                            setTypeface(null, Typeface.BOLD)
+                        })
+                    }
                     val ivStk = ImageView(activity).apply {
                         layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
                         scaleType = ImageView.ScaleType.FIT_CENTER
                     }
-                    if (srcAny != null) {
-                        loadStickerIntoImageView(activity, srcAny, ivStk, 0)
-                    }
+                    stkBox.addView(stkPlaceholder)
                     stkBox.addView(ivStk)
+                    if (srcAny != null) {
+                        loadStickerIntoImageView(activity, srcAny, ivStk, 0) {
+                            stkPlaceholder.visibility = View.GONE
+                        }
+                    }
                     if (progPct != null) {
                         val inBox = FrameLayout(activity).apply {
                             layoutParams = FrameLayout.LayoutParams(dp(38), dp(38), Gravity.TOP or Gravity.START).apply {
@@ -10043,7 +10143,7 @@ internal object NovaChatUi {
                         pureEmojiCount <= 6 -> 3
                         else -> 4
                     }
-                    val allowLottie = pureEmojiCount <= 3
+                    val allowLottie = pureEmojiCount == 1
                     val iosEmojiTf = getIosEmojiTypeface(activity) ?: Typeface.DEFAULT
 
                     var chunkStart = 0
@@ -10128,8 +10228,9 @@ internal object NovaChatUi {
                         floatArrayOf(tl, tl, rBig, rBig, rBig, rBig, bl, bl)
                     }
                     val styleIdNow = activeChatBubbleCfg.styleId
-                    val bubPal = resolveBubbleStylePalette(styleIdNow, isMine, isLight)
-                    val bubbleBg: Drawable = if (styleIdNow == "DEFAULT") {
+                    val customColNow = if (isMine) activeChatBubbleCfg.customMineColor else activeChatBubbleCfg.customPeerColor
+                    val bubPal = resolveBubbleStylePalette(styleIdNow, isMine, isLight, customColNow)
+                    val bubbleBg: Drawable = if (styleIdNow == "DEFAULT" && customColNow == 0) {
                         if (isMine) {
                             GradientDrawable(
                                 GradientDrawable.Orientation.TL_BR,
@@ -10144,7 +10245,7 @@ internal object NovaChatUi {
                             }
                         }
                     } else {
-                        NovaChatBubbleDrawable(activity, styleIdNow, isMine, isLight, sameSenderAsPrev, sameSenderAsNext)
+                        NovaChatBubbleDrawable(activity, styleIdNow, isMine, isLight, sameSenderAsPrev, sameSenderAsNext, customColNow)
                     }
                     val bubbleTextCol = bubPal.textColor
                     val mentionCol = bubPal.mentionColor
@@ -10520,6 +10621,7 @@ internal object NovaChatUi {
                         renderedReactionBars[m.id] = inBubbleReact
                         renderedReactionJsonById[m.id] = m.reactionsJson
                         renderedReactionDarkById[m.id] = onDarkBubble
+                        attachedReactBarOnThisRow = true
                         bindReactionStrip(inBubbleReact, m, animatePop = false, onDarkBubble = onDarkBubble)
                         richFooterRow.addView(inBubbleReact)
                         richFooterRow.addView(View(activity).apply { layoutParams = LinearLayout.LayoutParams(0, dp(1), 1f) })
@@ -10583,6 +10685,7 @@ internal object NovaChatUi {
                         renderedReactionBars[m.id] = inBubbleReact
                         renderedReactionJsonById[m.id] = m.reactionsJson
                         renderedReactionDarkById[m.id] = onDarkBubble
+                        attachedReactBarOnThisRow = true
                         bindReactionStrip(inBubbleReact, m, animatePop = false, onDarkBubble = onDarkBubble)
                         if (hasReactionsNow) {
                             normFooterRow.addView(inBubbleReact)
@@ -10596,7 +10699,7 @@ internal object NovaChatUi {
             }
 
             // For non-text cards (Media, Song, AI, Room, Stickers, Jumbo Emojis) attach reaction pills right inside/on the card bottom!
-            if (renderedReactionBars[m.id] == null) {
+            if (!attachedReactBarOnThisRow) {
                 val lastBubbleChild = if (bubbleStack.childCount > 0) bubbleStack.getChildAt(bubbleStack.childCount - 1) else null
                 val cardDark = !isLight || (m.mediaType in listOf("IMAGE", "VIDEO", "ALBUM", "VOICE") && isMine)
                 val reactBar = LinearLayout(activity).apply {
@@ -10640,7 +10743,7 @@ internal object NovaChatUi {
             val uploading = mediaTransferProgress.containsKey(m.id)
             val err = mediaTransferErrors[m.id].orEmpty()
             val hasRx = if (m.reactionsJson.length > 2) 1 else 0
-            return "${m.text}|${m.useMarkdown}|${m.editedAtMs}|${m.songId}|${m.songTitle}|${m.isAiReply}|${m.aiBlocksJson.length}|${m.replyToId}|${m.replyIsQuote}|${m.roomInviteCode}|${m.mediaType}|${m.mediaUrl}|${m.mediaLocalPath}|${m.albumItemsJson.length}|${m.isForwarded}|${m.isViewOnce}|${m.viewOnceOpenedAtMs}|${m.voiceDurationMs}|$uploading|$err|$hasRx|$activeChatFontKey|${activeChatBubbleCfg.styleId}|$activeSearchQueryText"
+            return "${m.text}|${m.useMarkdown}|${m.editedAtMs}|${m.songId}|${m.songTitle}|${m.isAiReply}|${m.aiBlocksJson.length}|${m.replyToId}|${m.replyIsQuote}|${m.roomInviteCode}|${m.mediaType}|${m.mediaUrl}|${m.mediaLocalPath}|${m.albumItemsJson.length}|${m.isForwarded}|${m.isViewOnce}|${m.viewOnceOpenedAtMs}|${m.voiceDurationMs}|$uploading|$err|$hasRx|$activeChatFontKey|${activeChatBubbleCfg.styleId}|${activeChatBubbleCfg.customMineColor}|${activeChatBubbleCfg.customPeerColor}|$activeSearchQueryText"
         }
 
         val smoothMsgCurve = PathInterpolator(0.20f, 0.95f, 0.25f, 1f)
@@ -11383,9 +11486,13 @@ internal object NovaChatUi {
             wDlg.show()
         }
 
-        // PRO CHAT BUBBLE STYLE PICKER SHEET (LIVE MINI-CHAT PREVIEW + ONLY FOR ME / BOTH SIDES SYNC!)
+        // PRO CHAT BUBBLE STYLE & BOTH-SIDE CUSTOM COLOR STUDIO (LIVE MINI-CHAT PREVIEW + SYNC!)
         openChatBubbleStylePickerSheet = {
             var chosenId = activeChatBubbleCfg.styleId
+            var chosenMineCol = activeChatBubbleCfg.customMineColor
+            var chosenPeerCol = activeChatBubbleCfg.customPeerColor
+            var editingMineTarget = true // true = My Bubble (Sender), false = Friend Bubble (Receiver)
+
             val bDlg = Dialog(activity)
             bDlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
             val sheet = LinearLayout(activity).apply {
@@ -11415,11 +11522,11 @@ internal object NovaChatUi {
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             }
             topCol.addView(TextView(activity).apply {
-                text = "Chat Bubble Styles"
+                text = "Chat Bubble Studio"
                 setTextColor(colTextPrimary()); textSize = 17f; setTypeface(null, Typeface.BOLD)
             })
             val tvPrevSub = TextView(activity).apply {
-                text = "Zero-lag 144Hz static styles • Live preview below"
+                text = "Distinct styles + custom sender & receiver colors"
                 setTextColor(colTextSub()); textSize = 11.2f
             }
             topCol.addView(tvPrevSub)
@@ -11432,9 +11539,9 @@ internal object NovaChatUi {
             topRow.addView(topCol); topRow.addView(tvStyleBadge)
             sheet.addView(topRow)
 
-            // LIVE INTERACTIVE MINI-CHAT PREVIEW STAGE (Uses current chat's real wallpaper + real NovaChatBubbleDrawable!)
+            // LIVE INTERACTIVE MINI-CHAT PREVIEW STAGE
             val previewStage = FrameLayout(activity).apply {
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(222)).apply { bottomMargin = dp(12) }
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(192)).apply { bottomMargin = dp(11) }
                 outlineProvider = object : ViewOutlineProvider() {
                     override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(20).toFloat()) }
                 }
@@ -11447,7 +11554,7 @@ internal object NovaChatUi {
             val previewChatCol = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(12), dp(10), dp(12), dp(10))
+                setPadding(dp(12), dp(8), dp(12), dp(8))
                 layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
             }
             val previewBorderOverlay = View(activity).apply {
@@ -11464,8 +11571,9 @@ internal object NovaChatUi {
             sheet.addView(previewStage)
 
             fun buildPreviewSampleBubble(styleId: String, mine: Boolean, txt: String, timeTxt: String): LinearLayout {
-                val pal = resolveBubbleStylePalette(styleId, mine, isLight)
-                val bg: Drawable = if (styleId == "DEFAULT") {
+                val cCol = if (mine) chosenMineCol else chosenPeerCol
+                val pal = resolveBubbleStylePalette(styleId, mine, isLight, cCol)
+                val bg: Drawable = if (styleId == "DEFAULT" && cCol == 0) {
                     if (mine) {
                         GradientDrawable(
                             GradientDrawable.Orientation.TL_BR,
@@ -11480,13 +11588,13 @@ internal object NovaChatUi {
                         }
                     }
                 } else {
-                    NovaChatBubbleDrawable(activity, styleId, mine, isLight, samePrev = false, sameNext = false)
+                    NovaChatBubbleDrawable(activity, styleId, mine, isLight, samePrev = false, sameNext = false, customColor = cCol)
                 }
                 val wrap = LinearLayout(activity).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = if (mine) Gravity.END else Gravity.START
                     layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                        bottomMargin = dp(7)
+                        bottomMargin = dp(6)
                     }
                 }
                 val b = LinearLayout(activity).apply {
@@ -11503,7 +11611,7 @@ internal object NovaChatUi {
                 b.addView(TextView(activity).apply {
                     text = buildRichChatTextWithCustomEmojis(activity, txt, dp(19), pal.mentionColor, onDarkBg = pal.onDarkBg, enableMarkdown = true)
                     typeface = activeChatTypeface
-                    setTextColor(pal.textColor); textSize = 13f
+                    setTextColor(pal.textColor); textSize = 12.8f
                 })
                 val meta = LinearLayout(activity).apply {
                     orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
@@ -11526,25 +11634,26 @@ internal object NovaChatUi {
             fun renderLivePreview() {
                 val def = CHAT_BUBBLE_STYLES.firstOrNull { it.id == chosenId } ?: CHAT_BUBBLE_STYLES.first()
                 tvPrevSub.text = "${def.name} • ${def.tagline}"
-                tvStyleBadge.text = def.badge
-                val badgeCol = when (def.badge) {
-                    "LOVE", "CUTE" -> Color.parseColor("#EC4899")
-                    "SOFT", "ALAG" -> Color.parseColor("#0EA5E9")
+                tvStyleBadge.text = if (chosenMineCol != 0 || chosenPeerCol != 0) "CUSTOM" else def.badge
+                val badgeCol = when {
+                    chosenMineCol != 0 || chosenPeerCol != 0 -> Color.parseColor("#10B981")
+                    def.badge == "LOVE" -> Color.parseColor("#EC4899")
+                    def.badge == "GLASS" -> Color.parseColor("#0EA5E9")
+                    def.badge == "STYLE" -> Color.parseColor("#8B5CF6")
                     else -> ACCENT_BLUE
                 }
                 tvStyleBadge.background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(badgeCol) }
 
                 previewChatCol.removeAllViews()
-                previewChatCol.addView(buildPreviewSampleBubble(chosenId, false, "Oye ye **new bubble** kaisa lag raha?", "7:44 PM"))
-                previewChatCol.addView(buildPreviewSampleBubble(chosenId, true, "Ekdam pro real vibe hai ✨", "7:45 PM"))
-                previewChatCol.addView(buildPreviewSampleBubble(chosenId, false, "Try ||spoiler|| & zero lag!", "7:45 PM"))
+                previewChatCol.addView(buildPreviewSampleBubble(chosenId, false, "Receiver bubble look kaisa hai?", "9:14 PM"))
+                previewChatCol.addView(buildPreviewSampleBubble(chosenId, true, "Sender bubble + custom color ✨", "9:15 PM"))
             }
 
-            // Horizontal Visual Swatch Selector (Classic + 4 Cute + 2 Alag)
+            // 1. Horizontal Style Selector (7 Distinct Styles!)
             val chipsRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
             val chipsScroll = HorizontalScrollView(activity).apply {
                 isHorizontalScrollBarEnabled = false
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(14) }
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) }
                 addView(chipsRow)
             }
             fun renderStyleChips() {
@@ -11558,7 +11667,7 @@ internal object NovaChatUi {
                             setColor(if (sel) Color.argb(38, 59, 130, 246) else colIconPillBg())
                             setStroke(dp(if (sel) 2 else 1), if (sel) ACCENT_SKY else colHeaderStroke())
                         }
-                        setPadding(dp(10), dp(9), dp(10), dp(8))
+                        setPadding(dp(10), dp(8), dp(10), dp(8))
                         layoutParams = LinearLayout.LayoutParams(dp(96), ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(8) }
                         setOnClickListener {
                             chosenId = st.id
@@ -11567,10 +11676,10 @@ internal object NovaChatUi {
                         }
                     }
                     val swatch = FrameLayout(activity).apply {
-                        layoutParams = LinearLayout.LayoutParams(dp(58), dp(34)).apply { bottomMargin = dp(6) }
+                        layoutParams = LinearLayout.LayoutParams(dp(58), dp(32)).apply { bottomMargin = dp(5) }
                         background = if (st.id == "DEFAULT") {
                             GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(st.swatchMineStart, st.swatchMineEnd)).apply {
-                                cornerRadius = dp(12).toFloat()
+                                cornerRadius = dp(11).toFloat()
                             }
                         } else {
                             NovaChatBubbleDrawable(activity, st.id, isMine = true, isLight = isLight, samePrev = false, sameNext = false)
@@ -11579,25 +11688,210 @@ internal object NovaChatUi {
                     card.addView(swatch)
                     card.addView(TextView(activity).apply {
                         text = st.name; setTextColor(if (sel) ACCENT_SKY else colTextPrimary())
-                        textSize = 11.2f; setTypeface(null, Typeface.BOLD); maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                        textSize = 11f; setTypeface(null, Typeface.BOLD); maxLines = 1; ellipsize = TextUtils.TruncateAt.END
                     })
                     val bCol = when (st.badge) {
-                        "LOVE", "CUTE" -> Color.parseColor("#EC4899")
-                        "SOFT", "ALAG" -> Color.parseColor("#0EA5E9")
+                        "LOVE" -> Color.parseColor("#EC4899")
+                        "GLASS" -> Color.parseColor("#0EA5E9")
+                        "STYLE" -> Color.parseColor("#8B5CF6")
                         else -> colTextSub()
                     }
                     card.addView(TextView(activity).apply {
-                        text = st.badge; setTextColor(bCol); textSize = 9f; setTypeface(null, Typeface.BOLD)
+                        text = st.badge; setTextColor(bCol); textSize = 8.8f; setTypeface(null, Typeface.BOLD)
                     })
                     springTap(card, 0.92f)
                     chipsRow.addView(card)
                 }
             }
-            renderStyleChips()
-            renderLivePreview()
             sheet.addView(chipsScroll)
 
-            // Dual 1-Tap Apply Buttons: Only for Me | Both Sides (Syncs Live!)
+            // 2. BOTH-SIDE CUSTOM COLOR STUDIO (Sender Bubble | Receiver Bubble + Swatches + Hue/Shade Sliders!)
+            val colorCard = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(18).toFloat()
+                    setColor(colIconPillBg())
+                    setStroke(dp(1), colHeaderStroke())
+                }
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(13) }
+            }
+
+            val targetRow = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(9) }
+            }
+            val btnTabSender = TextView(activity).apply {
+                text = "Sender (Mine)"; textSize = 11.6f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                setPadding(dp(10), dp(7), dp(10), dp(7))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
+            }
+            val btnTabReceiver = TextView(activity).apply {
+                text = "Receiver (${friend.name.take(10)})"; textSize = 11.6f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                setPadding(dp(10), dp(7), dp(10), dp(7))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            targetRow.addView(btnTabSender); targetRow.addView(btnTabReceiver)
+            colorCard.addView(targetRow)
+
+            val swatchesRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            val swatchesScroll = HorizontalScrollView(activity).apply {
+                isHorizontalScrollBarEnabled = false
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
+                addView(swatchesRow)
+            }
+            colorCard.addView(swatchesScroll)
+
+            val curatedColors = listOf(
+                0, // Reset to Style Default
+                Color.parseColor("#FFE4EC"), // Soft Rose Love
+                Color.parseColor("#FFE8D6"), // Warm Peach Cream
+                Color.parseColor("#EDE4FF"), // Soft Lavender
+                Color.parseColor("#DFF2FE"), // Baby Sky
+                Color.parseColor("#DCFCE7"), // Soft Mint
+                Color.parseColor("#FEF3C7"), // Vanilla Cream
+                Color.parseColor("#2563EB"), // Royal Blue
+                Color.parseColor("#7C3AED"), // Soft Violet
+                Color.parseColor("#DB2777"), // Rose Berry
+                Color.parseColor("#0D9488"), // Deep Teal
+                Color.parseColor("#1E293B"), // Midnight Slate
+                Color.parseColor("#FFFFFF")  // Pure Snow
+            )
+
+            var suppressSlider = false
+            val hueSeek = android.widget.SeekBar(activity).apply { max = 360 }
+            val satLightSeek = android.widget.SeekBar(activity).apply { max = 100; progress = 78 }
+
+            val sliderGrid = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+            fun makeLabeledSlider(lbl: String, sb: android.widget.SeekBar): LinearLayout {
+                return LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    addView(TextView(activity).apply {
+                        text = lbl; setTextColor(colTextSub()); textSize = 10.6f; setTypeface(null, Typeface.BOLD)
+                        layoutParams = LinearLayout.LayoutParams(dp(58), ViewGroup.LayoutParams.WRAP_CONTENT)
+                    })
+                    addView(sb.apply { layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) })
+                }
+            }
+            sliderGrid.addView(makeLabeledSlider("Color", hueSeek))
+            sliderGrid.addView(makeLabeledSlider("Tone", satLightSeek))
+            colorCard.addView(sliderGrid)
+            sheet.addView(colorCard)
+
+            fun getActiveTargetColor(): Int = if (editingMineTarget) chosenMineCol else chosenPeerCol
+            fun setActiveTargetColor(col: Int) {
+                if (editingMineTarget) chosenMineCol = col else chosenPeerCol = col
+            }
+
+            fun syncSlidersFromActiveColor() {
+                val cur = getActiveTargetColor()
+                suppressSlider = true
+                if (cur != 0) {
+                    val hsv = FloatArray(3)
+                    Color.colorToHSV(cur, hsv)
+                    hueSeek.progress = hsv[0].toInt().coerceIn(0, 360)
+                    val toneVal = if (hsv[2] < 0.92f) (hsv[2] * 50f).toInt() else (50 + ((1f - hsv[1]) * 50f).toInt())
+                    satLightSeek.progress = toneVal.coerceIn(8, 96)
+                }
+                suppressSlider = false
+            }
+
+            fun renderColorStudioUi() {
+                btnTabSender.setTextColor(if (editingMineTarget) Color.WHITE else colTextSub())
+                btnTabSender.background = GradientDrawable().apply {
+                    cornerRadius = dp(12).toFloat()
+                    setColor(if (editingMineTarget) ACCENT_BLUE else Color.TRANSPARENT)
+                    if (!editingMineTarget) setStroke(dp(1), colHeaderStroke())
+                }
+                btnTabReceiver.setTextColor(if (!editingMineTarget) Color.WHITE else colTextSub())
+                btnTabReceiver.background = GradientDrawable().apply {
+                    cornerRadius = dp(12).toFloat()
+                    setColor(if (!editingMineTarget) Color.parseColor("#EC4899") else Color.TRANSPARENT)
+                    if (editingMineTarget) setStroke(dp(1), colHeaderStroke())
+                }
+
+                val activeCol = getActiveTargetColor()
+                swatchesRow.removeAllViews()
+                for (c in curatedColors) {
+                    val sel = c == activeCol
+                    val dot = FrameLayout(activity).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(7) }
+                        background = GradientDrawable().apply {
+                            shape = GradientDrawable.OVAL
+                            setColor(if (c == 0) colMenuBg() else c)
+                            setStroke(dp(if (sel) 2 else 1), if (sel) ACCENT_SKY else colHeaderStroke())
+                        }
+                        if (c == 0) {
+                            addView(TextView(activity).apply {
+                                text = "Auto"; setTextColor(colTextSub()); textSize = 8.4f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                            })
+                        } else if (sel) {
+                            val chkDark = !((0.299 * Color.red(c) + 0.587 * Color.green(c) + 0.114 * Color.blue(c)) < 152.0)
+                            addView(ImageView(activity).apply {
+                                layoutParams = FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER)
+                                setImageDrawable(FzGlyph("check", if (chkDark) Color.parseColor("#0F172A") else Color.WHITE))
+                            })
+                        }
+                        setOnClickListener {
+                            setActiveTargetColor(c)
+                            syncSlidersFromActiveColor()
+                            renderColorStudioUi()
+                            renderLivePreview()
+                        }
+                    }
+                    springTap(dot, 0.86f)
+                    swatchesRow.addView(dot)
+                }
+            }
+
+            fun applyColorFromSliders() {
+                if (suppressSlider) return
+                val h = hueSeek.progress.toFloat().coerceIn(0f, 360f)
+                val t = satLightSeek.progress.coerceIn(5, 98)
+                val sat: Float
+                val valB: Float
+                if (t <= 50) {
+                    sat = 0.72f
+                    valB = 0.22f + (t / 50f) * 0.72f
+                } else {
+                    val u = (t - 50) / 48f
+                    sat = (0.72f * (1f - u * 0.85f)).coerceIn(0.08f, 0.72f)
+                    valB = 0.94f + u * 0.06f
+                }
+                val newCol = Color.HSVToColor(floatArrayOf(h, sat, valB))
+                setActiveTargetColor(newCol)
+                renderColorStudioUi()
+                renderLivePreview()
+            }
+
+            val sliderCb = object : android.widget.SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: android.widget.SeekBar?, p: Int, fromUser: Boolean) {
+                    if (fromUser) applyColorFromSliders()
+                }
+                override fun onStartTrackingTouch(sb: android.widget.SeekBar?) {}
+                override fun onStopTrackingTouch(sb: android.widget.SeekBar?) {}
+            }
+            hueSeek.setOnSeekBarChangeListener(sliderCb)
+            satLightSeek.setOnSeekBarChangeListener(sliderCb)
+
+            btnTabSender.setOnClickListener {
+                editingMineTarget = true
+                syncSlidersFromActiveColor()
+                renderColorStudioUi()
+            }
+            btnTabReceiver.setOnClickListener {
+                editingMineTarget = false
+                syncSlidersFromActiveColor()
+                renderColorStudioUi()
+            }
+
+            renderStyleChips()
+            syncSlidersFromActiveColor()
+            renderColorStudioUi()
+            renderLivePreview()
+
+            // Dual 1-Tap Apply Buttons: Only for Me | For Both Sides
             val actRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
             val btnOnlyMe = TextView(activity).apply {
                 text = "Only for Me"
@@ -11611,7 +11905,7 @@ internal object NovaChatUi {
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(9) }
                 setOnClickListener {
                     bDlg.dismiss()
-                    applyChatBubbleStyle(activity, friend.uid, chosenId, forBothSides = false)
+                    applyChatBubbleStyle(activity, friend.uid, chosenId, forBothSides = false, customMineColor = chosenMineCol, customPeerColor = chosenPeerCol)
                     val nm = CHAT_BUBBLE_STYLES.firstOrNull { it.id == chosenId }?.name ?: "Classic"
                     Toast.makeText(activity, "Bubble set to $nm (only for you)", Toast.LENGTH_SHORT).show()
                 }
@@ -11627,7 +11921,7 @@ internal object NovaChatUi {
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.18f)
                 setOnClickListener {
                     bDlg.dismiss()
-                    applyChatBubbleStyle(activity, friend.uid, chosenId, forBothSides = true)
+                    applyChatBubbleStyle(activity, friend.uid, chosenId, forBothSides = true, customMineColor = chosenMineCol, customPeerColor = chosenPeerCol)
                     val nm = CHAT_BUBBLE_STYLES.firstOrNull { it.id == chosenId }?.name ?: "Classic"
                     Toast.makeText(activity, "Bubble set to $nm for both sides!", Toast.LENGTH_SHORT).show()
                 }
@@ -11636,7 +11930,8 @@ internal object NovaChatUi {
             actRow.addView(btnOnlyMe); actRow.addView(btnBothSides)
             sheet.addView(actRow)
 
-            bDlg.setContentView(sheet)
+            val sheetScroll = ScrollView(activity).apply { isVerticalScrollBarEnabled = false; addView(sheet) }
+            bDlg.setContentView(sheetScroll)
             bDlg.window?.apply {
                 setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
                 setGravity(Gravity.BOTTOM)
@@ -11741,7 +12036,7 @@ internal object NovaChatUi {
         var activeSearchHighlightedRow: View? = null
         var clearSearchHighlightTask: Runnable? = null
         var searchDebounceTask: Runnable? = null
-        val myAvatarUrlForSearch = resolveMyPhotoUrl(activity)
+        val myAvatarUrlForSearch = (try { PrefsManager(activity).devPhotoUri?.trim().orEmpty() } catch (_: Throwable) { "" }).ifBlank { resolveMyPhotoUrl(activity) }
         val searchListFmtShort = SimpleDateFormat("MMM d", Locale.ENGLISH)
         val searchListFmtFull = SimpleDateFormat("d MMM yyyy", Locale.ENGLISH)
 
@@ -11799,7 +12094,14 @@ internal object NovaChatUi {
                 }
                 when {
                     isAiM -> av.setImageDrawable(NovaAiAssistant.createNovaAiEmblemDrawable())
-                    isMineM && myAvatarUrlForSearch.startsWith("http") -> Glide.with(activity).load(myAvatarUrlForSearch).override(96, 96).centerCrop().into(av)
+                    isMineM && myAvatarUrlForSearch.isNotBlank() -> {
+                        val myModel: Any = when {
+                            myAvatarUrlForSearch.startsWith("http", ignoreCase = true) -> myAvatarUrlForSearch
+                            myAvatarUrlForSearch.startsWith("content://", ignoreCase = true) || myAvatarUrlForSearch.startsWith("file://", ignoreCase = true) -> Uri.parse(myAvatarUrlForSearch)
+                            else -> java.io.File(myAvatarUrlForSearch)
+                        }
+                        Glide.with(activity).load(myModel).override(96, 96).centerCrop().into(av)
+                    }
                     !isMineM && friend.photoUrl.startsWith("http") -> Glide.with(activity).load(friend.photoUrl).override(96, 96).centerCrop().into(av)
                     else -> {
                         av.setBackgroundColor(if (isMineM) ACCENT_BLUE else Color.parseColor("#334155"))
@@ -13869,10 +14171,101 @@ internal object NovaChatUi {
             }
         }
         activeChatStatusListeners.add(statusTickListener)
+        fun engageLockedChatBlurPrivacy() {
+            if (!dlg.isShowing || isClosingChat) return
+            if (!isFriendChatLocked(activity, friend.uid)) return
+            lockedChatNeedsReauth = true
+            try { dlg.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE) } catch (_: Throwable) {}
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                try {
+                    rootFrame.setRenderEffect(
+                        android.graphics.RenderEffect.createBlurEffect(42f, 42f, Shader.TileMode.CLAMP)
+                    )
+                } catch (_: Throwable) {}
+            }
+            lockedPrivacyCurtain.visibility = View.VISIBLE
+            lockedPrivacyCurtain.alpha = 1f
+            try {
+                val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                imm?.hideSoftInputFromWindow(etMsg.windowToken, 0)
+            } catch (_: Throwable) {}
+        }
+
+        fun promptLockedChatReauthIfNeeded() {
+            if (!lockedChatNeedsReauth || isLockReauthGateShowing || !dlg.isShowing || isClosingChat) return
+            if (!isFriendChatLocked(activity, friend.uid)) {
+                lockedChatNeedsReauth = false
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    try { rootFrame.setRenderEffect(null) } catch (_: Throwable) {}
+                }
+                lockedPrivacyCurtain.visibility = View.GONE
+                return
+            }
+            isLockReauthGateShowing = true
+            showChatSecurityGate(
+                activity = activity,
+                title = "Chat Locked",
+                subtitle = "Verify to resume chat with ${friend.name}",
+                lightMode = isLight,
+                onCancel = {
+                    isLockReauthGateShowing = false
+                    if (dlg.isShowing && !isClosingChat) {
+                        try { dlg.dismiss() } catch (_: Throwable) {}
+                    }
+                }
+            ) {
+                isLockReauthGateShowing = false
+                lockedChatNeedsReauth = false
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    try { rootFrame.setRenderEffect(null) } catch (_: Throwable) {}
+                }
+                lockedPrivacyCurtain.animate().alpha(0f).setDuration(140L).withEndAction {
+                    lockedPrivacyCurtain.visibility = View.GONE
+                    lockedPrivacyCurtain.alpha = 1f
+                }.start()
+                if (dlg.isShowing && isAppInForeground) {
+                    markChatReadWith(activity, friend.uid)
+                    renderChatMessages(false)
+                }
+            }
+        }
+        btnUnlockCurtain.setOnClickListener { promptLockedChatReauthIfNeeded() }
+
+        val lockLifecycleCallbacks = object : android.app.Application.ActivityLifecycleCallbacks {
+            override fun onActivityCreated(a: Activity, s: android.os.Bundle?) {}
+            override fun onActivityStarted(a: Activity) {}
+            override fun onActivityResumed(a: Activity) {
+                if (a === activity && dlg.isShowing && !isClosingChat && lockedChatNeedsReauth) {
+                    mainHandler.postDelayed({ promptLockedChatReauthIfNeeded() }, 90L)
+                }
+            }
+            override fun onActivityPaused(a: Activity) {
+                if (a === activity && dlg.isShowing && !isClosingChat && pendingMediaPickerTarget == null) {
+                    if (isFriendChatLocked(activity, friend.uid)) {
+                        engageLockedChatBlurPrivacy()
+                    }
+                }
+            }
+            override fun onActivityStopped(a: Activity) {
+                if (a === activity && dlg.isShowing && !isClosingChat && pendingMediaPickerTarget == null) {
+                    if (isFriendChatLocked(activity, friend.uid)) {
+                        engageLockedChatBlurPrivacy()
+                    }
+                }
+            }
+            override fun onActivitySaveInstanceState(a: Activity, outState: android.os.Bundle) {}
+            override fun onActivityDestroyed(a: Activity) {}
+        }
+        try { activity.application?.registerActivityLifecycleCallbacks(lockLifecycleCallbacks) } catch (_: Throwable) {}
+
         activeChatOnForegroundResume = {
             if (dlg.isShowing && isAppInForeground && activeOpenChatFriendUid == fKey) {
-                markChatReadWith(activity, friend.uid)
-                renderChatMessages(false)
+                if (lockedChatNeedsReauth) {
+                    promptLockedChatReauthIfNeeded()
+                } else {
+                    markChatReadWith(activity, friend.uid)
+                    renderChatMessages(false)
+                }
             }
         }
 
@@ -13955,6 +14348,10 @@ internal object NovaChatUi {
         addStickerPackChangeListener(stickerPackWatcher)
 
         dlg.setOnDismissListener {
+            try { activity.application?.unregisterActivityLifecycleCallbacks(lockLifecycleCallbacks) } catch (_: Throwable) {}
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                try { rootFrame.setRenderEffect(null) } catch (_: Throwable) {}
+            }
             setChatBackdropBlur(false)
             chatFrostedHeader.release()
             chatFrostedSearchHeader.release()
@@ -14021,7 +14418,7 @@ internal object NovaChatUi {
         dlg.window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-            if (isChatScreenshotBlocked(activity, myUid, friend.uid)) {
+            if (isChatScreenshotBlocked(activity, myUid, friend.uid) || isFriendChatLocked(activity, friend.uid)) {
                 addFlags(WindowManager.LayoutParams.FLAG_SECURE)
             }
             setWindowAnimations(0)

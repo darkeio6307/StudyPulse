@@ -373,53 +373,58 @@ object NovaIgBridge {
 
     class IgProcessingBadgeView(ctx: Context) : View(ctx) {
         private val d = ctx.resources.displayMetrics.density
-        private val ringRect = RectF()
-        private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 3f * d
-            strokeCap = Paint.Cap.ROUND
-        }
-        private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        private val barRect = RectF()
+        private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
-            color = Color.WHITE
+            color = Color.parseColor("#33FFFFFF")
         }
-        private var rotDeg = 0f
-        private var lastMs = 0L
+        private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1.1f * d
+            color = Color.parseColor("#55FFFFFF")
+        }
+        private val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+        }
         private var shaderBuilt = false
 
         override fun onDraw(canvas: Canvas) {
             val w = width.toFloat(); val h = height.toFloat()
             if (w <= 4f || h <= 4f) return
             val cx = w * 0.5f; val cy = h * 0.5f
-            val r = minOf(w, h) * 0.40f
             if (!shaderBuilt) {
                 shaderBuilt = true
-                ringPaint.shader = SweepGradient(
-                    cx, cy,
+                barPaint.shader = LinearGradient(
+                    0f, 0f, w, h,
                     intArrayOf(
                         Color.parseColor("#F58529"),
                         Color.parseColor("#DD2A7B"),
                         Color.parseColor("#8134AF"),
-                        Color.parseColor("#515BD4"),
-                        Color.parseColor("#F58529")
+                        Color.parseColor("#38BDF8")
                     ),
-                    null
+                    null,
+                    Shader.TileMode.CLAMP
                 )
             }
+            val outerR = minOf(w, h) * 0.46f
+            canvas.drawCircle(cx, cy, outerR, bgPaint)
+            canvas.drawCircle(cx, cy, outerR, rimPaint)
+
             val now = android.os.SystemClock.uptimeMillis()
-            val dt = if (lastMs > 0L) ((now - lastMs).coerceIn(1L, 64L) / 1000f) else 0.016f
-            lastMs = now
-            rotDeg = (rotDeg + dt * 210f) % 360f
-
-            ringRect.set(cx - r, cy - r, cx + r, cy + r)
-            canvas.save()
-            canvas.rotate(rotDeg, cx, cy)
-            canvas.drawArc(ringRect, 0f, 290f, false, ringPaint)
-            canvas.restore()
-
-            val pulse = 0.75f + 0.25f * kotlin.math.sin(now * 0.008).toFloat()
-            dotPaint.alpha = (180 + 75 * pulse).toInt().coerceIn(0, 255)
-            canvas.drawCircle(cx, cy, r * 0.26f * pulse, dotPaint)
+            val t = now * 0.0068
+            val barW = 3.2f * d
+            val gap = 2.6f * d
+            val totalW = barW * 3f + gap * 2f
+            val startX = cx - totalW * 0.5f
+            val maxBarH = outerR * 1.05f
+            val minBarH = outerR * 0.34f
+            for (i in 0 until 3) {
+                val wave = (kotlin.math.sin(t + i * 1.15) * 0.5 + 0.5).toFloat()
+                val bh = minBarH + (maxBarH - minBarH) * wave
+                val left = startX + i * (barW + gap)
+                barRect.set(left, cy - bh * 0.5f, left + barW, cy + bh * 0.5f)
+                canvas.drawRoundRect(barRect, barW * 0.5f, barW * 0.5f, barPaint)
+            }
 
             if (isAttachedToWindow && isShown && visibility == VISIBLE) {
                 postInvalidateOnAnimation()

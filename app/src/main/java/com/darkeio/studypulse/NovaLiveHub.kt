@@ -965,10 +965,69 @@ object NovaLiveHub {
         lastPushedTrackId = ""
         lastAppliedRemoteKey = ""
         lastAppliedRemoteTrackId = ""
+        synchronized(aiDjLock) { aiDjQueue.clear() }
         detachActiveRoomListener()
         notifyStatusAndUi()
         try { NovaFriendZone.schedulePresencePush() } catch (_: Throwable) {}
         getRoomsRootRef()?.child(code)?.removeValue()
+    }
+
+    /**
+     * Deletes/closes the active Live Room (or finds & deletes any active room hosted by the user / NovaAI)
+     * when requested via Nova AI chat!
+     */
+    fun deleteOrCloseRoomForAi(ctx: Context, onDone: (Boolean, String) -> Unit) {
+        val app = ctx.applicationContext
+        val myUid = resolveUserUid(app)
+        val isAdmin = try { NovaCloudHub.isCurrentUserAdmin() } catch (_: Throwable) { false }
+        val room = activeRoom
+        if (room != null) {
+            val rName = room.name.ifBlank { "Live Room ${room.code}" }
+            val rCode = room.code
+            val canDelete = room.hostUid == myUid || room.hostUid == AI_DJ_HOST_UID || isAdmin
+            if (canDelete) {
+                closeActiveRoom(app)
+                onDone(true, "Done! Live Room **$rName** (`$rCode`) delete kar diya gaya hai.")
+            } else {
+                leaveActiveRoom(app)
+                onDone(true, "Done! Tum **$rName** room se bahar aa gaye ho.")
+            }
+            return
+        }
+        val ref = getRoomsRootRef()
+        if (ref == null) {
+            onDone(false, "Abhi koi active Live Room nahi chal raha hai.")
+            return
+        }
+        ref.addListenerForSingleValueEvent(object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                var deletedName = ""
+                var deletedCode = ""
+                for (ch in snapshot.children) {
+                    val parsed = parseRoomSnapshot(ch) ?: continue
+                    val hostedByMe = parsed.hostUid == myUid
+                    val myAiRoom = parsed.hostUid == AI_DJ_HOST_UID && parsed.memberNames.isNotEmpty() &&
+                        ch.child("members").hasChild(myUid)
+                    if (hostedByMe || myAiRoom) {
+                        deletedName = parsed.name.ifBlank { "Live Room ${parsed.code}" }
+                        deletedCode = parsed.code
+                        try { ref.child(parsed.code).removeValue() } catch (_: Throwable) {}
+                        synchronized(aiDjLock) { aiDjQueue.clear() }
+                        break
+                    }
+                }
+                if (deletedCode.isNotBlank()) {
+                    try { NovaFriendZone.schedulePresencePush() } catch (_: Throwable) {}
+                    notifyStatusAndUi()
+                    onDone(true, "Done! Live Room **$deletedName** (`$deletedCode`) permanently delete kar diya gaya hai.")
+                } else {
+                    onDone(false, "Abhi koi active Live Room nahi mila jo delete kiya ja sake.")
+                }
+            }
+            override fun onCancelled(error: DatabaseError) {
+                onDone(false, "Room check nahi ho paya — internet check karke dobara bolo.")
+            }
+        })
     }
 
     private fun pushRoomPlaybackState(ctx: Context, code: String, track: NovaTrack, playing: Boolean, posMs: Long) {
@@ -3928,11 +3987,7 @@ object NovaLiveHub {
         val uid = NovaFriendZone.resolveMyUid(ctx)
         val code5 = NovaFriendZone.getMyFriendCode(ctx)
         val authorName = resolveUserName(ctx)
-        val authorPhoto = try {
-            val u = NovaCloudHub.getCurrentUser()
-            val pObj = u?.javaClass?.methods?.firstOrNull { it.name == "getPhotoUrl" }?.invoke(u)
-            pObj?.toString()?.takeIf { it.startsWith("http") }.orEmpty()
-        } catch (_: Throwable) { "" }
+        val authorPhoto = NovaFriendZone.resolveMyPhotoUrl(ctx)
         val planTier = NovaPremiumSystem.getMusicPlan(ctx)
         val now = System.currentTimeMillis()
         val expiresAt = now + 24L * 3_600_000L

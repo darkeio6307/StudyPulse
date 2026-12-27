@@ -1923,7 +1923,7 @@ internal object NovaChatEngine {
             "CHAT_FONT" -> {
                 val fontKey = map["fontKey"]?.toString()?.trim().orEmpty()
                 val fontLabel = map["fontName"]?.toString()?.trim().orEmpty()
-                    .ifBlank { loadAvailableChatFonts(app).firstOrNull { it.first == fontKey }?.second ?: "Default" }
+                    .ifBlank { formatChatFontDisplayLabel(app, fontKey) }
                 setChatFontKeyLocal(app, myUid, fromUid, fontKey)
                 val who = fromName.ifBlank { friendProfiles[fromUid]?.name ?: "Friend" }
                 val sysId = "sys_fnt_${now}_${(10..99).random()}"
@@ -3098,6 +3098,51 @@ internal object NovaChatEngine {
 
     // ================= SYNCED BOTH-SIDES CHAT FONT ENGINE (assets/fonts/ + Built-ins) =================
 
+    internal const val CHAT_FONT_PAIR_SEP = "||"
+    internal const val HI_DEFAULT_FONT_KEY = "builtin:hi_default"
+
+    internal fun isHindiAssetFontFile(fileName: String): Boolean {
+        val low = fileName.lowercase(Locale.ENGLISH)
+        return low.startsWith("hi_") || low.startsWith("hindi_") || low.startsWith("dev_") ||
+            low.contains("devanagari") || low.contains("hindi") ||
+            low.contains("kalam") || low.contains("amita") || low.contains("rozha") ||
+            low.contains("tillana") || low.contains("yatra") || low.contains("modak") ||
+            low.contains("mukta") || low.contains("tiro") || low.contains("hind") ||
+            low.contains("karma") || low.contains("gotu") || low.contains("baloo")
+    }
+
+    internal fun splitDualChatFontKey(rawKey: String): Pair<String, String> {
+        val clean = rawKey.trim()
+        if (clean.isBlank()) return "builtin:default" to HI_DEFAULT_FONT_KEY
+        if (clean.contains(CHAT_FONT_PAIR_SEP)) {
+            val parts = clean.split(CHAT_FONT_PAIR_SEP, limit = 2)
+            val lat = parts.getOrNull(0)?.trim().orEmpty().ifBlank { "builtin:default" }
+            val hi = parts.getOrNull(1)?.trim().orEmpty().ifBlank { HI_DEFAULT_FONT_KEY }
+            return lat to hi
+        }
+        if (clean.startsWith("asset:") && isHindiAssetFontFile(clean.removePrefix("asset:"))) {
+            return "builtin:default" to clean
+        }
+        return clean to HI_DEFAULT_FONT_KEY
+    }
+
+    internal fun combineDualChatFontKey(latinKey: String, hindiKey: String): String {
+        val lat = latinKey.trim().ifBlank { "builtin:default" }
+        val hi = hindiKey.trim().ifBlank { HI_DEFAULT_FONT_KEY }
+        return if (hi == HI_DEFAULT_FONT_KEY) lat else "$lat$CHAT_FONT_PAIR_SEP$hi"
+    }
+
+    private fun formatAssetFontNiceName(fn: String): String {
+        val base = fn.substringBeforeLast('.')
+            .removePrefix("hi_").removePrefix("HI_")
+            .removePrefix("hindi_").removePrefix("dev_")
+            .replace('_', ' ').replace('-', ' ').trim()
+        return base.split(Regex("""\s+"""))
+            .filter { it.isNotBlank() }
+            .joinToString(" ") { w -> w.replaceFirstChar { it.uppercaseChar() } }
+            .take(22).ifBlank { "Custom Font" }
+    }
+
     internal fun loadAvailableChatFonts(ctx: Context): List<Triple<String, String, Typeface>> {
         val out = ArrayList<Triple<String, String, Typeface>>()
         out.add(Triple("builtin:default", "Default Clean", Typeface.DEFAULT))
@@ -3106,17 +3151,13 @@ internal object NovaChatEngine {
             for (fn in files) {
                 val low = fn.lowercase(Locale.ENGLISH)
                 if (!low.endsWith(".ttf") && !low.endsWith(".otf")) continue
+                if (isHindiAssetFontFile(fn)) continue
                 val key = "asset:$fn"
                 val tf = chatFontCache.getOrPut(key) {
                     try { Typeface.createFromAsset(ctx.applicationContext.assets, "fonts/$fn") }
                     catch (_: Throwable) { Typeface.DEFAULT }
                 }
-                val nice = fn.substringBeforeLast('.')
-                    .replace('_', ' ').replace('-', ' ').trim()
-                    .split(Regex("""\s+"""))
-                    .joinToString(" ") { w -> w.replaceFirstChar { it.uppercaseChar() } }
-                    .take(20).ifBlank { "Custom Font" }
-                out.add(Triple(key, nice, tf))
+                out.add(Triple(key, formatAssetFontNiceName(fn), tf))
             }
         } catch (_: Throwable) {}
         val builtins = listOf(
@@ -3132,9 +3173,37 @@ internal object NovaChatEngine {
         return out
     }
 
-    internal fun resolveChatTypeface(ctx: Context, fontKey: String): Typeface {
-        val k = fontKey.trim()
-        if (k.isBlank() || k == "builtin:default") return Typeface.DEFAULT
+    internal fun loadAvailableHindiChatFonts(ctx: Context): List<Triple<String, String, Typeface>> {
+        val out = ArrayList<Triple<String, String, Typeface>>()
+        out.add(Triple(HI_DEFAULT_FONT_KEY, "Default Hindi", Typeface.DEFAULT))
+        try {
+            val files = ctx.applicationContext.assets.list("fonts")?.sorted().orEmpty()
+            for (fn in files) {
+                val low = fn.lowercase(Locale.ENGLISH)
+                if (!low.endsWith(".ttf") && !low.endsWith(".otf")) continue
+                if (!isHindiAssetFontFile(fn)) continue
+                val key = "asset:$fn"
+                val tf = chatFontCache.getOrPut(key) {
+                    try { Typeface.createFromAsset(ctx.applicationContext.assets, "fonts/$fn") }
+                    catch (_: Throwable) { Typeface.DEFAULT }
+                }
+                out.add(Triple(key, formatAssetFontNiceName(fn), tf))
+            }
+        } catch (_: Throwable) {}
+        return out
+    }
+
+    internal fun formatChatFontDisplayLabel(ctx: Context, rawKey: String): String {
+        val (latKey, hiKey) = splitDualChatFontKey(rawKey)
+        val latName = loadAvailableChatFonts(ctx).firstOrNull { it.first == latKey }?.second ?: "Default Clean"
+        if (hiKey == HI_DEFAULT_FONT_KEY) return latName
+        val hiName = loadAvailableHindiChatFonts(ctx).firstOrNull { it.first == hiKey }?.second ?: "Hindi"
+        return if (latKey == "builtin:default") hiName else "$latName + $hiName"
+    }
+
+    private fun resolveSingleTypeface(ctx: Context, key: String): Typeface {
+        val k = key.trim()
+        if (k.isBlank() || k == "builtin:default" || k == HI_DEFAULT_FONT_KEY) return Typeface.DEFAULT
         chatFontCache[k]?.let { return it }
         if (k.startsWith("asset:")) {
             val fname = k.removePrefix("asset:")
@@ -3151,6 +3220,63 @@ internal object NovaChatEngine {
             "builtin:italic" -> Typeface.create(Typeface.SERIF, Typeface.ITALIC)
             else -> Typeface.DEFAULT
         }
+    }
+
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.Q)
+    private fun buildDualTypefaceApi29(ctx: Context, latinKey: String, hindiKey: String): Typeface? {
+        return try {
+            val am = ctx.applicationContext.assets
+            val latAsset = if (latinKey.startsWith("asset:")) latinKey.removePrefix("asset:") else null
+            val hiAsset = if (hindiKey.startsWith("asset:")) hindiKey.removePrefix("asset:") else null
+            if (latAsset != null && hiAsset != null) {
+                val latFam = android.graphics.fonts.FontFamily.Builder(
+                    android.graphics.fonts.Font.Builder(am, "fonts/$latAsset").build()
+                ).build()
+                val hiFam = android.graphics.fonts.FontFamily.Builder(
+                    android.graphics.fonts.Font.Builder(am, "fonts/$hiAsset").build()
+                ).build()
+                Typeface.CustomFallbackBuilder(latFam)
+                    .addCustomFallback(hiFam)
+                    .setSystemFallback("sans-serif")
+                    .build()
+            } else if (hiAsset != null) {
+                val hiFam = android.graphics.fonts.FontFamily.Builder(
+                    android.graphics.fonts.Font.Builder(am, "fonts/$hiAsset").build()
+                ).build()
+                val sysFallback = when (latinKey) {
+                    "builtin:serif", "builtin:italic" -> "serif"
+                    "builtin:mono" -> "monospace"
+                    "builtin:condensed" -> "sans-serif-condensed"
+                    else -> "sans-serif"
+                }
+                val builder = Typeface.CustomFallbackBuilder(hiFam)
+                    .setSystemFallback(sysFallback)
+                if (latinKey == "builtin:italic") {
+                    builder.setStyle(android.graphics.fonts.FontStyle(android.graphics.fonts.FontStyle.FONT_WEIGHT_NORMAL, android.graphics.fonts.FontStyle.FONT_SLANT_ITALIC))
+                }
+                builder.build()
+            } else null
+        } catch (_: Throwable) { null }
+    }
+
+    internal fun resolveChatTypeface(ctx: Context, fontKey: String): Typeface {
+        val k = fontKey.trim()
+        if (k.isBlank() || k == "builtin:default") return Typeface.DEFAULT
+        chatFontCache[k]?.let { return it }
+        val (latKey, hiKey) = splitDualChatFontKey(k)
+        if (hiKey == HI_DEFAULT_FONT_KEY) {
+            return resolveSingleTypeface(ctx, latKey)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val merged = buildDualTypefaceApi29(ctx, latKey, hiKey)
+            if (merged != null) {
+                chatFontCache[k] = merged
+                return merged
+            }
+        }
+        val fallback = if (latKey != "builtin:default") resolveSingleTypeface(ctx, latKey) else resolveSingleTypeface(ctx, hiKey)
+        chatFontCache[k] = fallback
+        return fallback
     }
 
     internal fun getChatFontKeyLocal(ctx: Context, myUid: String, friendUid: String): String {

@@ -51,7 +51,8 @@ object NovaIgBridge {
     data class IgMediaItem(
         val type: String, // "IMAGE" | "VIDEO"
         val url: String,
-        val thumbnailUrl: String = ""
+        val thumbnailUrl: String = "",
+        val sizeBytes: Long = 0L
     )
 
     data class IgResolveResult(
@@ -64,7 +65,7 @@ object NovaIgBridge {
     )
 
     data class IgApiConfig(
-        val endpointUrl: String = "https://ig-downloader-api.p.rapidapi.com/v2/download",
+        val endpointUrl: String = "https://ig-downloader-api.p.rapidapi.com/api/v2/instagram/links",
         val rapidApiHost: String = "ig-downloader-api.p.rapidapi.com",
         val apiKeys: List<String> = emptyList(),
         val enabled: Boolean = true
@@ -103,6 +104,46 @@ object NovaIgBridge {
         return trimmed.length <= hit.length + 12
     }
 
+    private val IG_SC_RX = Regex(
+        """/(?:reel|reels|p|tv|stories/[^/]+)/([A-Za-z0-9_-]{5,32})""",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun extractShortcodeKey(igUrl: String): String {
+        val m = IG_SC_RX.find(igUrl)
+        val raw = m?.groupValues?.getOrNull(1)?.trim().orEmpty()
+        if (raw.length >= 5) return raw.replace(Regex("[^A-Za-z0-9_-]"), "").take(28)
+        return try {
+            val md = java.security.MessageDigest.getInstance("SHA-256").digest(igUrl.toByteArray(Charsets.UTF_8))
+            md.take(8).joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+        } catch (_: Throwable) {
+            (igUrl.hashCode().toLong() and 0xFFFFFFFFL).toString(16)
+        }
+    }
+
+    private fun probeContentLengthBytes(urlStr: String): Long {
+        if (!urlStr.startsWith("http")) return 0L
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                requestMethod = "HEAD"
+                connectTimeout = 2_800
+                readTimeout = 2_800
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", "Mozilla/5.0")
+            }
+            val code = conn.responseCode
+            if (code in 200..299) {
+                val len = conn.contentLengthLong
+                if (len > 0L) len else (conn.getHeaderField("Content-Length")?.trim()?.toLongOrNull() ?: 0L)
+            } else 0L
+        } catch (_: Throwable) {
+            0L
+        } finally {
+            try { conn?.disconnect() } catch (_: Throwable) {}
+        }
+    }
+
     // ================= CONFIG & FIREBASE RTDB REMOTE SYNC =================
 
     private fun prefs(ctx: Context) =
@@ -111,8 +152,8 @@ object NovaIgBridge {
     fun getConfig(ctx: Context): IgApiConfig {
         cachedConfig?.let { return it }
         val sp = prefs(ctx)
-        val url = sp.getString("endpoint_url", "https://ig-downloader-api.p.rapidapi.com/v2/download")
-            .orEmpty().trim().ifBlank { "https://ig-downloader-api.p.rapidapi.com/v2/download" }
+        val url = sp.getString("endpoint_url", "https://ig-downloader-api.p.rapidapi.com/api/v2/instagram/links")
+            .orEmpty().trim().ifBlank { "https://ig-downloader-api.p.rapidapi.com/api/v2/instagram/links" }
         val host = sp.getString("rapid_host", "ig-downloader-api.p.rapidapi.com")
             .orEmpty().trim().ifBlank { extractHostFromUrl(url) }
         val keysRaw = sp.getString("api_keys_raw", "").orEmpty()
@@ -222,6 +263,7 @@ object NovaIgBridge {
     fun resolveInstagramMediaAsync(
         ctx: Context,
         igUrl: String,
+        maxAutoRetries: Int = 2,
         onResult: (IgResolveResult) -> Unit
     ) {
         val app = ctx.applicationContext
@@ -236,59 +278,79 @@ object NovaIgBridge {
         }
 
         igExec.execute {
-            val now = System.currentTimeMillis()
-            val orderedKeys = cfg.apiKeys.sortedBy { k ->
-                if ((keyCooldownUntil[k] ?: 0L) > now) 1 else 0
-            }
+            val totalRounds = (1 + maxAutoRetries.coerceIn(0, 2))
+            val retryDelaysMs = longArrayOf(650L, 1400L)
             var lastErr = "Could not fetch media"
 
-            for (apiKey in orderedKeys) {
-                var conn: HttpURLConnection? = null
-                try {
-                    val bodyJson = JSONObject().put("url", igUrl).toString()
-                    conn = (URL(cfg.endpointUrl).openConnection() as HttpURLConnection).apply {
-                        requestMethod = "POST"
-                        connectTimeout = 10_000
-                        readTimeout = 20_000
-                        doOutput = true
-                        setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                        setRequestProperty("x-rapidapi-key", apiKey)
-                        if (cfg.rapidApiHost.isNotBlank()) {
-                            setRequestProperty("x-rapidapi-host", cfg.rapidApiHost)
-                        }
-                    }
-                    OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use {
-                        it.write(bodyJson)
-                        it.flush()
-                    }
-                    val code = conn.responseCode
-                    val respText = try {
-                        (if (code in 200..299) conn.inputStream else conn.errorStream)
-                            ?.bufferedReader()?.use { it.readText() }.orEmpty()
-                    } catch (_: Throwable) { "" }
-
-                    if (code == 429 || code == 403 || code == 401) {
-                        keyCooldownUntil[apiKey] = System.currentTimeMillis() + 6L * 3_600_000L
-                        lastErr = "Key limit/auth ($code), rotating..."
-                        continue
-                    }
-                    if (code in 200..299 && respText.isNotBlank()) {
-                        val parsed = parseUniversalIgJson(respText)
-                        if (parsed.ok && parsed.items.isNotEmpty()) {
-                            keyCooldownUntil.remove(apiKey)
-                            mainHandler.post { onResult(parsed) }
-                            return@execute
-                        } else {
-                            lastErr = parsed.error.ifBlank { "No media found in response" }
-                        }
-                    } else {
-                        lastErr = "HTTP $code"
-                    }
-                } catch (e: Throwable) {
-                    lastErr = e.message ?: "Network error"
-                } finally {
-                    try { conn?.disconnect() } catch (_: Throwable) {}
+            for (round in 0 until totalRounds) {
+                if (round > 0) {
+                    try { Thread.sleep(retryDelaysMs.getOrElse(round - 1) { 1200L }) } catch (_: Throwable) {}
                 }
+                val now = System.currentTimeMillis()
+                val orderedKeys = cfg.apiKeys.sortedBy { k ->
+                    if ((keyCooldownUntil[k] ?: 0L) > now) 1 else 0
+                }
+                var allKeysBlocked = true
+
+                for (apiKey in orderedKeys) {
+                    var conn: HttpURLConnection? = null
+                    try {
+                        val bodyJson = JSONObject().put("url", igUrl).toString()
+                        conn = (URL(cfg.endpointUrl).openConnection() as HttpURLConnection).apply {
+                            requestMethod = "POST"
+                            connectTimeout = 10_000
+                            readTimeout = 20_000
+                            doOutput = true
+                            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                            setRequestProperty("x-rapidapi-key", apiKey)
+                            if (cfg.rapidApiHost.isNotBlank()) {
+                                setRequestProperty("x-rapidapi-host", cfg.rapidApiHost)
+                            }
+                        }
+                        OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use {
+                            it.write(bodyJson)
+                            it.flush()
+                        }
+                        val code = conn.responseCode
+                        val respText = try {
+                            (if (code in 200..299) conn.inputStream else conn.errorStream)
+                                ?.bufferedReader()?.use { it.readText() }.orEmpty()
+                        } catch (_: Throwable) { "" }
+
+                        if (code == 429 || code == 403 || code == 401) {
+                            keyCooldownUntil[apiKey] = System.currentTimeMillis() + 6L * 3_600_000L
+                            lastErr = "Key limit/auth ($code), rotating..."
+                            continue
+                        }
+                        allKeysBlocked = false
+                        if (code in 200..299 && respText.isNotBlank()) {
+                            val parsed = parseUniversalIgJson(respText)
+                            if (parsed.ok && parsed.items.isNotEmpty()) {
+                                keyCooldownUntil.remove(apiKey)
+                                // Fill real file size (via lightweight HEAD Content-Length) when API omits video/photo size
+                                val enrichedItems = parsed.items.mapIndexed { idx, item ->
+                                    if (item.sizeBytes <= 0L && idx < 4) {
+                                        val probed = probeContentLengthBytes(item.url)
+                                        if (probed > 0L) item.copy(sizeBytes = probed) else item
+                                    } else item
+                                }
+                                val finalRes = parsed.copy(items = enrichedItems)
+                                mainHandler.post { onResult(finalRes) }
+                                return@execute
+                            } else {
+                                lastErr = parsed.error.ifBlank { "No media found in response" }
+                            }
+                        } else {
+                            lastErr = "HTTP $code"
+                        }
+                    } catch (e: Throwable) {
+                        allKeysBlocked = false
+                        lastErr = e.message ?: "Network error"
+                    } finally {
+                        try { conn?.disconnect() } catch (_: Throwable) {}
+                    }
+                }
+                if (allKeysBlocked) break
             }
             mainHandler.post { onResult(IgResolveResult(false, error = lastErr)) }
         }
@@ -303,7 +365,7 @@ object NovaIgBridge {
 
             val caption = resultObj.optString("caption", "")
                 .ifBlank { resultObj.optString("title", "") }
-                .trim().take(240)
+                .trim().take(600)
             val author = resultObj.optJSONObject("owner")?.optString("username", "")
                 ?.ifBlank { resultObj.optString("username", "") }
                 .orEmpty().trim()
@@ -326,7 +388,12 @@ object NovaIgBridge {
                         .ifBlank { o.optString("thumbnail", "") }
                         .ifBlank { o.optString("thumb", "") }
                         .trim()
-                    items.add(IgMediaItem(if (isVid) "VIDEO" else "IMAGE", u, thumb))
+                    val sz = o.optLong("size", 0L)
+                        .takeIf { it > 0L }
+                        ?: o.optLong("sizeBytes", 0L)
+                        .takeIf { it > 0L }
+                        ?: 0L
+                    items.add(IgMediaItem(if (isVid) "VIDEO" else "IMAGE", u, thumb, sz))
                 }
             }
 

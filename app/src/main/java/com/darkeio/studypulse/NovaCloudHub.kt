@@ -702,7 +702,7 @@ object NovaCloudHub {
                 "uid" to user.uid,
                 "name" to (user.displayName ?: email.substringBefore("@").ifBlank { "Student" }),
                 "email" to email,
-                "photoUrl" to (user.photoUrl?.toString() ?: ""),
+                "photoUrl" to (NovaFriendZone.resolveMyPhotoUrl(appCtx).ifBlank { user.photoUrl?.toString() ?: "" }),
                 "lastSeenMs" to System.currentTimeMillis(),
                 "isAdmin" to isAdmin,
                 "appVersion" to installedVer,

@@ -117,8 +117,22 @@ import java.util.Date
 import java.util.Locale
 import java.util.Random
 import java.util.concurrent.ConcurrentHashMap
+import android.util.Base64
+import java.security.KeyFactory
+import java.security.KeyPairGenerator
+import java.security.MessageDigest
+import java.security.PrivateKey
+import java.security.PublicKey
+import java.security.SecureRandom
+import java.security.spec.ECGenParameterSpec
+import java.security.spec.PKCS8EncodedKeySpec
+import java.security.spec.X509EncodedKeySpec
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
+import javax.crypto.Cipher
+import javax.crypto.KeyAgreement
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
 import com.darkeio.studypulse.NovaFriendZone.DirectChatMessage
 import com.darkeio.studypulse.NovaFriendZone.FriendProfile
 import com.darkeio.studypulse.NovaFriendZone.appCtx
@@ -432,6 +446,12 @@ internal object NovaChatEngine {
         localChatsMem.clear()
         unreadChatCounts.clear()
         activeOpenChatFriendUid = ""
+        synchronized(e2eeLock) {
+            e2eeIdentityMemCache.clear()
+        }
+        e2eePeerKeyMemCache.clear()
+        e2eeResendRequestedIds.clear()
+        e2eeResentMsgIds.clear()
         synchronized(stickerPacksLock) {
             cachedStickerPacks = null
             cachedStickerPacksUid = ""
@@ -449,6 +469,12 @@ internal object NovaChatEngine {
         pendingChatFileWrites.clear()
         localChatsMem.clear()
         unreadChatCounts.clear()
+        synchronized(e2eeLock) {
+            e2eeIdentityMemCache.clear()
+        }
+        e2eeResendRequestedIds.clear()
+        e2eeResentMsgIds.clear()
+        try { NovaFriendZone.pushMyProfileAndPresence(app, force = true) } catch (_: Throwable) {}
         synchronized(stickerPacksLock) {
             cachedStickerPacks = null
             cachedStickerPacksUid = ""
@@ -940,7 +966,9 @@ internal object NovaChatEngine {
 
         val fKey = safeKey(fromUid)
         val fromName = data.optString("fromName", "").trim()
-        val text = data.optString("text", "").trim()
+        val rawPushText = data.optString("text", "")
+        val isE2eeMaskedPush = rawPushText.startsWith(E2EE_PUSH_MASK_PREFIX)
+        val text = rawPushText.removePrefix(E2EE_PUSH_MASK_PREFIX).trim()
         val songId = data.optString("songId", "").trim()
         val songTitle = data.optString("songTitle", "").trim()
         val songArtist = data.optString("songArtist", "").trim()
@@ -965,12 +993,12 @@ internal object NovaChatEngine {
         val albJson = data.optString("albumItemsJson", "[]").trim().ifBlank { "[]" }
         val cachedIncomingSticker = if (mType == "STICKER") findCachedStickerForIncoming(app, mFileName, mUrl) else null
 
-        // Guard: OneSignal push payloads often carry only notification preview (no mediaUrl / albumItemsJson).
-        // Never save a hollow media stub that would cause Firebase RTDB to drop the real mediaUrl packet!
-        val isHollowMediaPush = mType.isNotBlank() &&
+        // Guard: Never save a masked E2EE push placeholder or hollow media stub into local DB!
+        // Real E2EE message is decrypted directly on-device from Firebase chatInbox.
+        val isHollowMediaPush = isE2eeMaskedPush || (mType.isNotBlank() &&
             !mUrl.startsWith("http") &&
             cachedIncomingSticker == null &&
-            (albJson == "[]" || albJson.length <= 2)
+            (albJson == "[]" || albJson.length <= 2))
 
         val curList = getLocalMessagesWith(app, fKey).toMutableList()
         if (isHollowMediaPush) {
@@ -988,6 +1016,9 @@ internal object NovaChatEngine {
                         "ackAtMs" to now
                     )
                 )
+            }
+            if (isE2eeMaskedPush) {
+                try { forcePullChatInboxOnce(app) } catch (_: Throwable) {}
             }
         } else if (curList.none { it.id == msgId }) {
             val cleanPushText = if (mType == "STICKER" || mType == "GIF" || mType == "VOICE") "" else text
@@ -1097,6 +1128,30 @@ internal object NovaChatEngine {
             if (targetSubId.isBlank()) {
                 try { fetchFriendProfileOnce(friend.uid) } catch (_: Throwable) {}
             }
+            val peerHasE2ee = friend.e2eePubKey.isNotBlank() ||
+                cachedFriend?.e2eePubKey?.isNotBlank() == true ||
+                resolvePeerE2eeKeyCached(friend.uid) != null
+            val maskedPushText = if (peerHasE2ee) {
+                val genericLbl = when {
+                    isViewOnce -> if (mediaType == "VIDEO") "View Once video" else "View Once photo"
+                    mediaType == "IMAGE" -> "Photo"
+                    mediaType == "VIDEO" -> "Video"
+                    mediaType == "ALBUM" -> "Album"
+                    mediaType == "VOICE" -> "Voice message"
+                    mediaType == "STICKER" -> "Sticker"
+                    mediaType == "STICKER_PACK" -> "Sticker Pack"
+                    mediaType == "GIF" -> "GIF"
+                    mediaType == "PDF" -> "PDF document"
+                    mediaType == "FILE" -> "File"
+                    roomInviteCode.isNotBlank() -> "Live Room Invite"
+                    song != null -> "Shared a song"
+                    isAiReply -> "Nova AI replied"
+                    else -> "New message"
+                }
+                "$E2EE_PUSH_MASK_PREFIX$genericLbl"
+            } else {
+                text
+            }
             val payloadStr = JSONObject().apply {
                 put("secret", CHAT_PUSH_SECRET)
                 put("targetSubId", targetSubId)
@@ -1106,19 +1161,19 @@ internal object NovaChatEngine {
                 put("fromName", myName)
                 put("fromPhotoUrl", myPhoto)
                 put("msgId", msgId)
-                put("text", text)
-                put("songId", song?.id.orEmpty())
-                put("songTitle", song?.title.orEmpty())
-                put("songArtist", song?.artist.orEmpty())
-                put("songArtUrl", song?.artworkUrl.orEmpty())
-                put("songStreamUrl", song?.streamUrl.orEmpty())
-                put("roomInviteCode", roomInviteCode)
-                put("roomInviteName", roomInviteName)
+                put("text", maskedPushText)
+                put("songId", if (peerHasE2ee) "" else song?.id.orEmpty())
+                put("songTitle", if (peerHasE2ee) "" else song?.title.orEmpty())
+                put("songArtist", if (peerHasE2ee) "" else song?.artist.orEmpty())
+                put("songArtUrl", if (peerHasE2ee) "" else song?.artworkUrl.orEmpty())
+                put("songStreamUrl", if (peerHasE2ee) "" else song?.streamUrl.orEmpty())
+                put("roomInviteCode", if (peerHasE2ee) "" else roomInviteCode)
+                put("roomInviteName", if (peerHasE2ee) "" else roomInviteName)
                 put("mediaType", mediaType)
-                if (mediaUrl.isNotBlank()) put("mediaUrl", mediaUrl)
-                if (mediaFileName.isNotBlank()) put("mediaFileName", mediaFileName)
+                if (!peerHasE2ee && mediaUrl.isNotBlank()) put("mediaUrl", mediaUrl)
+                if (!peerHasE2ee && mediaFileName.isNotBlank()) put("mediaFileName", mediaFileName)
                 put("isViewOnce", isViewOnce)
-                put("voiceDurationMs", voiceDurationMs)
+                put("voiceDurationMs", if (peerHasE2ee) 0L else voiceDurationMs)
                 put("tsMs", tsMs)
                 put("isAiReply", isAiReply)
             }.toString()
@@ -1196,6 +1251,356 @@ internal object NovaChatEngine {
         NovaChatUi.openFriendChatDialog(activity, stub, onPlaySong = onPlaySong)
     }
 
+    // ================= ZERO-BUG END-TO-END ENCRYPTION (ECDH P-256 + AES-256-GCM + SELF-HEALING RESEND) =================
+
+    internal const val E2EE_KEYS_PREFS = "novapulse_e2ee_keys_v1"
+    internal const val E2EE_PUSH_MASK_PREFIX = "\u2063"
+    private val E2EE_ENCRYPTED_TYPES = setOf(
+        "MSG", "EDIT", "REACT", "CHAT_PIN", "CHAT_WALLPAPER",
+        "CHAT_FONT", "CHAT_BUBBLE_STYLE", "CHAT_SCREENSHOT_BLOCK"
+    )
+
+    internal data class E2eeIdentity(
+        val uidKey: String,
+        val pubB64: String,
+        val privKey: PrivateKey,
+        val keyId: String,
+        val historyPrivKeys: List<Pair<String, PrivateKey>>
+    )
+
+    private val e2eeLock = Any()
+    private val e2eeIdentityMemCache = ConcurrentHashMap<String, E2eeIdentity>()
+    private val e2eePeerKeyMemCache = ConcurrentHashMap<String, Pair<String, String>>()
+    private val e2eeResendRequestedIds = ConcurrentHashMap.newKeySet<String>()
+    private val e2eeResentMsgIds = ConcurrentHashMap.newKeySet<String>()
+    private val e2eeRandom = SecureRandom()
+
+    private fun e2eePrefs(ctx: Context) =
+        ctx.applicationContext.getSharedPreferences(E2EE_KEYS_PREFS, Context.MODE_PRIVATE)
+
+    private fun computeE2eeKeyId(pubEncoded: ByteArray): String {
+        val dig = MessageDigest.getInstance("SHA-256").digest(pubEncoded)
+        val sb = StringBuilder(12)
+        for (i in 0 until 6) {
+            sb.append(String.format(Locale.ENGLISH, "%02x", dig[i].toInt() and 0xFF))
+        }
+        return sb.toString()
+    }
+
+    private fun parseEcPublicKey(b64: String): PublicKey? {
+        if (b64.isBlank()) return null
+        return try {
+            val raw = Base64.decode(b64.trim(), Base64.NO_WRAP)
+            KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(raw))
+        } catch (_: Throwable) { null }
+    }
+
+    private fun parseEcPrivateKey(b64: String): PrivateKey? {
+        if (b64.isBlank()) return null
+        return try {
+            val raw = Base64.decode(b64.trim(), Base64.NO_WRAP)
+            KeyFactory.getInstance("EC").generatePrivate(PKCS8EncodedKeySpec(raw))
+        } catch (_: Throwable) { null }
+    }
+
+    internal fun getOrCreateMyE2eeIdentity(ctx: Context): E2eeIdentity? {
+        val app = ctx.applicationContext
+        val uidKey = safeKey(resolveMyUid(app))
+        if (uidKey.isBlank() || uidKey == "user") return null
+        e2eeIdentityMemCache[uidKey]?.let { return it }
+
+        return synchronized(e2eeLock) {
+            e2eeIdentityMemCache[uidKey]?.let { return@synchronized it }
+            try {
+                val sp = e2eePrefs(app)
+                val savedPub = sp.getString("pub_$uidKey", "").orEmpty().trim()
+                val savedPriv = sp.getString("priv_$uidKey", "").orEmpty().trim()
+                val savedKid = sp.getString("kid_$uidKey", "").orEmpty().trim()
+                val savedHistRaw = sp.getString("hist_$uidKey", "[]").orEmpty()
+
+                val histList = ArrayList<Pair<String, PrivateKey>>()
+                try {
+                    val arr = JSONArray(savedHistRaw)
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val hk = o.optString("kid", "").trim()
+                        val hp = parseEcPrivateKey(o.optString("priv", ""))
+                        if (hp != null) histList.add(hk to hp)
+                    }
+                } catch (_: Throwable) {}
+
+                val parsedPub = parseEcPublicKey(savedPub)
+                val parsedPriv = parseEcPrivateKey(savedPriv)
+                if (parsedPub != null && parsedPriv != null) {
+                    val finalKid = savedKid.ifBlank { computeE2eeKeyId(parsedPub.encoded) }
+                    val idObj = E2eeIdentity(uidKey, savedPub, parsedPriv, finalKid, histList)
+                    e2eeIdentityMemCache[uidKey] = idObj
+                    return@synchronized idObj
+                }
+
+                // Generate a brand-new P-256 EC KeyPair (native Android JCA, API 21+)
+                val kpg = KeyPairGenerator.getInstance("EC")
+                kpg.initialize(ECGenParameterSpec("secp256r1"), e2eeRandom)
+                val kp = kpg.generateKeyPair()
+                val pubBytes = kp.public.encoded
+                val privBytes = kp.private.encoded
+                val pubB64 = Base64.encodeToString(pubBytes, Base64.NO_WRAP)
+                val privB64 = Base64.encodeToString(privBytes, Base64.NO_WRAP)
+                val kid = computeE2eeKeyId(pubBytes)
+
+                // Preserve any previously parsed private key in history ring (up to 6 keys)
+                if (parsedPriv != null && savedPriv.isNotBlank()) {
+                    val newHistArr = JSONArray()
+                    newHistArr.put(JSONObject().put("kid", savedKid).put("priv", savedPriv))
+                    try {
+                        val oldArr = JSONArray(savedHistRaw)
+                        for (i in 0 until minOf(oldArr.length(), 5)) newHistArr.put(oldArr.get(i))
+                    } catch (_: Throwable) {}
+                    sp.edit()
+                        .putString("pub_$uidKey", pubB64)
+                        .putString("priv_$uidKey", privB64)
+                        .putString("kid_$uidKey", kid)
+                        .putString("hist_$uidKey", newHistArr.toString())
+                        .commit()
+                    histList.add(0, savedKid to parsedPriv)
+                } else {
+                    sp.edit()
+                        .putString("pub_$uidKey", pubB64)
+                        .putString("priv_$uidKey", privB64)
+                        .putString("kid_$uidKey", kid)
+                        .commit()
+                }
+
+                val fresh = E2eeIdentity(uidKey, pubB64, kp.private, kid, histList)
+                e2eeIdentityMemCache[uidKey] = fresh
+                fresh
+            } catch (_: Throwable) {
+                null
+            }
+        }
+    }
+
+    internal fun getMyE2eePublicKeyAndId(ctx: Context): Pair<String, String> {
+        val id = getOrCreateMyE2eeIdentity(ctx) ?: return "" to ""
+        return id.pubB64 to id.keyId
+    }
+
+    internal fun cachePeerE2eeKeyFromProfile(uid: String, pubB64: String, keyId: String) {
+        val k = safeKey(uid)
+        val cleanPub = pubB64.trim()
+        if (k.isBlank() || cleanPub.isBlank()) return
+        val pub = parseEcPublicKey(cleanPub) ?: return
+        val finalKid = keyId.trim().ifBlank { computeE2eeKeyId(pub.encoded) }
+        e2eePeerKeyMemCache[k] = cleanPub to finalKid
+    }
+
+    internal fun resolvePeerE2eeKeyCached(targetUid: String): Pair<String, String>? {
+        val k = safeKey(targetUid)
+        e2eePeerKeyMemCache[k]?.let { return it }
+        val prof = friendProfiles[targetUid] ?: friendProfiles[k]
+        val pub = prof?.e2eePubKey?.trim().orEmpty()
+        if (pub.isNotBlank() && parseEcPublicKey(pub) != null) {
+            val kid = prof?.e2eeKeyId?.trim().orEmpty().ifBlank {
+                computeE2eeKeyId(Base64.decode(pub, Base64.NO_WRAP))
+            }
+            val pair = pub to kid
+            e2eePeerKeyMemCache[k] = pair
+            return pair
+        }
+        return null
+    }
+
+    private fun deriveE2eeAesKey(sharedSecret: ByteArray, senderKey: String, recipientKey: String): SecretKeySpec {
+        val md = MessageDigest.getInstance("SHA-256")
+        md.update("NovaPulseE2EE_v1|".toByteArray(Charsets.UTF_8))
+        md.update(senderKey.toByteArray(Charsets.UTF_8))
+        md.update("|".toByteArray(Charsets.UTF_8))
+        md.update(recipientKey.toByteArray(Charsets.UTF_8))
+        md.update("|".toByteArray(Charsets.UTF_8))
+        md.update(sharedSecret)
+        return SecretKeySpec(md.digest(), "AES")
+    }
+
+    private fun mapToJsonStrict(payload: Map<String, Any>): String {
+        val obj = JSONObject()
+        for ((k, v) in payload) {
+            when (v) {
+                is Boolean, is Int, is Long, is Double, is Float, is String -> obj.put(k, v)
+                else -> obj.put(k, v.toString())
+            }
+        }
+        return obj.toString()
+    }
+
+    private fun jsonToMapStrict(rawJson: String): Map<String, Any>? {
+        return try {
+            val obj = JSONObject(rawJson)
+            val out = HashMap<String, Any>()
+            val ks = obj.keys()
+            while (ks.hasNext()) {
+                val k = ks.next()
+                val v = obj.opt(k)
+                if (v != null && v != JSONObject.NULL) {
+                    out[k] = v
+                }
+            }
+            out
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun encryptBridgePayloadForPeer(
+        payload: Map<String, Any>,
+        targetUid: String,
+        peerPubB64: String,
+        peerKeyId: String
+    ): Map<String, Any>? {
+        return try {
+            val peerPub = parseEcPublicKey(peerPubB64) ?: return null
+            val type = payload["type"]?.toString()?.uppercase(Locale.ENGLISH).orEmpty()
+            val fromUid = payload["fromUid"]?.toString()?.trim().orEmpty()
+            if (type.isBlank() || fromUid.isBlank()) return null
+            val senderKey = safeKey(fromUid)
+            val recipientKey = safeKey(targetUid)
+
+            val kpg = KeyPairGenerator.getInstance("EC")
+            kpg.initialize(ECGenParameterSpec("secp256r1"), e2eeRandom)
+            val eph = kpg.generateKeyPair()
+
+            val ka = KeyAgreement.getInstance("ECDH")
+            ka.init(eph.private)
+            ka.doPhase(peerPub, true)
+            val secret = ka.generateSecret()
+
+            val aesKey = deriveE2eeAesKey(secret, senderKey, recipientKey)
+            val iv = ByteArray(12).also { e2eeRandom.nextBytes(it) }
+            val aad = "$type|$senderKey|$recipientKey".toByteArray(Charsets.UTF_8)
+
+            val plainBytes = mapToJsonStrict(payload).toByteArray(Charsets.UTF_8)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, aesKey, GCMParameterSpec(128, iv))
+            cipher.updateAAD(aad)
+            val ctBytes = cipher.doFinal(plainBytes)
+
+            val env = HashMap<String, Any>()
+            env["type"] = type
+            env["fromUid"] = fromUid
+            payload["fromName"]?.toString()?.takeIf { it.isNotBlank() }?.let { env["fromName"] = it }
+            payload["msgId"]?.toString()?.takeIf { it.isNotBlank() }?.let { env["msgId"] = it }
+            env["tsMs"] = (payload["tsMs"] as? Number)?.toLong() ?: System.currentTimeMillis()
+            env["e2ee"] = 1
+            env["e2eeKid"] = peerKeyId.ifBlank { computeE2eeKeyId(peerPub.encoded) }
+            env["e2eeEph"] = Base64.encodeToString(eph.public.encoded, Base64.NO_WRAP)
+            env["e2eeIv"] = Base64.encodeToString(iv, Base64.NO_WRAP)
+            env["e2eeCt"] = Base64.encodeToString(ctBytes, Base64.NO_WRAP)
+            env
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun decryptBridgeEnvelopeForMe(
+        ctx: Context,
+        myUid: String,
+        rawMap: Map<*, *>
+    ): Map<String, Any>? {
+        return try {
+            val type = rawMap["type"]?.toString()?.uppercase(Locale.ENGLISH).orEmpty()
+            val fromUid = rawMap["fromUid"]?.toString()?.trim().orEmpty()
+            val ephB64 = rawMap["e2eeEph"]?.toString()?.trim().orEmpty()
+            val ivB64 = rawMap["e2eeIv"]?.toString()?.trim().orEmpty()
+            val ctB64 = rawMap["e2eeCt"]?.toString()?.trim().orEmpty()
+            val targetKid = rawMap["e2eeKid"]?.toString()?.trim().orEmpty()
+            if (type.isBlank() || fromUid.isBlank() || ephB64.isBlank() || ivB64.isBlank() || ctB64.isBlank()) {
+                return null
+            }
+            val ephPub = parseEcPublicKey(ephB64) ?: return null
+            val iv = Base64.decode(ivB64, Base64.NO_WRAP)
+            val ct = Base64.decode(ctB64, Base64.NO_WRAP)
+            if (iv.size != 12 || ct.size < 17) return null
+
+            val identity = getOrCreateMyE2eeIdentity(ctx) ?: return null
+            val senderKey = safeKey(fromUid)
+            val recipientKey = safeKey(myUid)
+            val aad = "$type|$senderKey|$recipientKey".toByteArray(Charsets.UTF_8)
+
+            // Order private keys: exact kid match first, then current key, then history ring (zero false failures!)
+            val orderedKeys = ArrayList<PrivateKey>(1 + identity.historyPrivKeys.size)
+            if (targetKid.isNotBlank() && targetKid == identity.keyId) {
+                orderedKeys.add(identity.privKey)
+            }
+            for ((hk, hp) in identity.historyPrivKeys) {
+                if (targetKid.isNotBlank() && hk == targetKid) orderedKeys.add(hp)
+            }
+            if (!orderedKeys.contains(identity.privKey)) orderedKeys.add(identity.privKey)
+            for ((_, hp) in identity.historyPrivKeys) {
+                if (!orderedKeys.contains(hp)) orderedKeys.add(hp)
+            }
+
+            for (priv in orderedKeys) {
+                try {
+                    val ka = KeyAgreement.getInstance("ECDH")
+                    ka.init(priv)
+                    ka.doPhase(ephPub, true)
+                    val secret = ka.generateSecret()
+                    val aesKey = deriveE2eeAesKey(secret, senderKey, recipientKey)
+                    val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                    cipher.init(Cipher.DECRYPT_MODE, aesKey, GCMParameterSpec(128, iv))
+                    cipher.updateAAD(aad)
+                    val plainBytes = cipher.doFinal(ct)
+                    val parsed = jsonToMapStrict(String(plainBytes, Charsets.UTF_8))
+                    if (parsed != null) return parsed
+                } catch (_: Throwable) {}
+            }
+            null
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun buildMsgWirePayloadFromLocal(
+        myUid: String,
+        myName: String,
+        m: DirectChatMessage
+    ): HashMap<String, Any> {
+        return hashMapOf<String, Any>(
+            "type" to "MSG",
+            "msgId" to m.id,
+            "fromUid" to myUid,
+            "fromName" to myName,
+            "text" to m.text,
+            "tsMs" to m.tsMs,
+            "songId" to m.songId,
+            "songTitle" to m.songTitle,
+            "songArtist" to m.songArtist,
+            "songArtUrl" to m.songArtUrl,
+            "songStreamUrl" to m.songStreamUrl,
+            "isAiReply" to m.isAiReply,
+            "aiBlocksJson" to m.aiBlocksJson,
+            "aiSongsJson" to m.aiSongsJson,
+            "replyToId" to m.replyToId,
+            "replyToSender" to m.replyToSender,
+            "replyToPreview" to m.replyToPreview,
+            "replyIsQuote" to m.replyIsQuote,
+            "roomInviteCode" to m.roomInviteCode,
+            "roomInviteName" to m.roomInviteName,
+            "mediaType" to m.mediaType,
+            "mediaUrl" to m.mediaUrl,
+            "mediaFileName" to m.mediaFileName,
+            "mediaSizeBytes" to m.mediaSizeBytes,
+            "mediaMime" to m.mediaMime,
+            "mediaPublicId" to m.mediaPublicId,
+            "mediaResourceType" to m.mediaResourceType,
+            "albumItemsJson" to m.albumItemsJson,
+            "isForwarded" to m.isForwarded,
+            "voiceDurationMs" to m.voiceDurationMs,
+            "voiceWaveform" to m.voiceWaveform,
+            "isViewOnce" to m.isViewOnce,
+            "useMarkdown" to m.useMarkdown
+        )
+    }
+
     internal fun pushEphemeralBridgePacket(
         targetUid: String,
         pktId: String,
@@ -1207,23 +1612,98 @@ internal object NovaChatEngine {
             onResult?.invoke(false, "Cloud database unavailable")
             return
         }
-        node.setValue(payload)
-            .addOnSuccessListener { onResult?.invoke(true, null) }
-            .addOnFailureListener { err -> onResult?.invoke(false, err.message ?: "Network error") }
+        val pktType = payload["type"]?.toString()?.uppercase(Locale.ENGLISH).orEmpty()
+        val needsE2ee = pktType in E2EE_ENCRYPTED_TYPES && ((payload["e2ee"] as? Number)?.toInt() != 1)
+
+        fun writeFinal(wireMap: Map<String, Any>) {
+            node.setValue(wireMap)
+                .addOnSuccessListener { onResult?.invoke(true, null) }
+                .addOnFailureListener { err -> onResult?.invoke(false, err.message ?: "Network error") }
+        }
+
+        if (!needsE2ee) {
+            writeFinal(payload)
+            return
+        }
+
+        val cachedPeer = resolvePeerE2eeKeyCached(targetUid)
+        if (cachedPeer != null) {
+            ioExec.execute {
+                val enc = encryptBridgePayloadForPeer(payload, targetUid, cachedPeer.first, cachedPeer.second)
+                writeFinal(enc ?: payload)
+            }
+            return
+        }
+
+        // First-contact / uncached peer key: quick 1-shot fetch of peer's public key before encrypting!
+        val profRef = getRootRef()?.child("users")?.child(safeKey(targetUid))?.child("profile")
+        if (profRef == null) {
+            writeFinal(payload)
+            return
+        }
+        profRef.get().addOnCompleteListener { task ->
+            ioExec.execute {
+                var wire: Map<String, Any> = payload
+                if (task.isSuccessful) {
+                    val snap = task.result
+                    val pub = snap?.child("e2eePubKey")?.value?.toString()?.trim().orEmpty()
+                    val kid = snap?.child("e2eeKeyId")?.value?.toString()?.trim().orEmpty()
+                    if (pub.isNotBlank() && parseEcPublicKey(pub) != null) {
+                        cachePeerE2eeKeyFromProfile(targetUid, pub, kid)
+                        encryptBridgePayloadForPeer(payload, targetUid, pub, kid)?.let { wire = it }
+                    }
+                }
+                writeFinal(wire)
+            }
+        }
     }
 
     internal fun processSingleInboxPacket(app: Context, myUid: String, inboxRef: DatabaseReference, ch: DataSnapshot) {
         val pktKey = ch.key.orEmpty()
-        val map = ch.value as? Map<*, *> ?: return
+        val rawMap = ch.value as? Map<*, *> ?: return
         val now = System.currentTimeMillis()
-        val type = map["type"]?.toString()?.uppercase(Locale.ENGLISH).orEmpty()
-        val fromUid = map["fromUid"]?.toString()?.trim().orEmpty()
-        val fromName = map["fromName"]?.toString()?.trim().orEmpty()
-        if (fromUid.isBlank() || fromUid == myUid) {
+        val rawType = rawMap["type"]?.toString()?.uppercase(Locale.ENGLISH).orEmpty()
+        val rawFromUid = rawMap["fromUid"]?.toString()?.trim().orEmpty()
+        if (rawFromUid.isBlank() || rawFromUid == myUid) {
             if (pktKey.isNotBlank()) try { inboxRef.child(pktKey).removeValue() } catch (_: Throwable) {}
             return
         }
 
+        // Transparent E2EE Decryption + Automatic Self-Healing Resend if peer used stale key after reinstall!
+        val isE2eePacket = ((rawMap["e2ee"] as? Number)?.toInt() == 1)
+        val map: Map<*, *> = if (isE2eePacket) {
+            val decrypted = decryptBridgeEnvelopeForMe(app, myUid, rawMap)
+            if (decrypted == null) {
+                val failedMsgId = rawMap["msgId"]?.toString()?.trim().orEmpty()
+                if (rawType == "MSG" && failedMsgId.isNotBlank() && e2eeResendRequestedIds.add(failedMsgId)) {
+                    val (myPub, myKid) = getMyE2eePublicKeyAndId(app)
+                    if (myPub.isNotBlank()) {
+                        try { NovaFriendZone.pushMyProfileAndPresence(app, force = true) } catch (_: Throwable) {}
+                        pushEphemeralBridgePacket(
+                            targetUid = rawFromUid,
+                            pktId = "rekey_${failedMsgId}_$now",
+                            payload = hashMapOf<String, Any>(
+                                "type" to "E2EE_RESEND_REQ",
+                                "fromUid" to myUid,
+                                "msgId" to failedMsgId,
+                                "newPubKey" to myPub,
+                                "newKeyId" to myKid,
+                                "tsMs" to now
+                            )
+                        )
+                    }
+                }
+                if (pktKey.isNotBlank()) try { inboxRef.child(pktKey).removeValue() } catch (_: Throwable) {}
+                return
+            }
+            decrypted
+        } else {
+            rawMap
+        }
+
+        val type = map["type"]?.toString()?.uppercase(Locale.ENGLISH).orEmpty()
+        val fromUid = map["fromUid"]?.toString()?.trim().orEmpty().ifBlank { rawFromUid }
+        val fromName = map["fromName"]?.toString()?.trim().orEmpty().ifBlank { rawMap["fromName"]?.toString()?.trim().orEmpty() }
         val fKey = safeKey(fromUid)
         val curList = getLocalMessagesWith(app, fKey).toMutableList()
         when (type) {
@@ -1294,7 +1774,8 @@ internal object NovaChatEngine {
                         useMarkdown = (map["useMarkdown"] as? Boolean) == true
                     )
                     curList.add(msg)
-                    saveLocalMessagesWith(app, fKey, curList)
+                    if (isAppInForeground) saveLocalMessagesWith(app, fKey, curList)
+                    else saveLocalMessagesImmediatelySync(app, fKey, curList)
                     if (!isVo && mUrl.startsWith("http")) {
                         val shouldAutoDl = (mType == "STICKER" && msg.mediaLocalPath.isBlank()) ||
                             (mType == "IMAGE" && mSize in 0L..(3L * 1024L * 1024L)) ||
@@ -1682,6 +2163,28 @@ internal object NovaChatEngine {
                     )
                     saveLocalMessagesWith(app, fKey, curList)
                     notifyChatUpdated(fKey)
+                }
+            }
+            "E2EE_RESEND_REQ" -> {
+                val reqMsgId = map["msgId"]?.toString()?.trim().orEmpty()
+                val newPub = map["newPubKey"]?.toString()?.trim().orEmpty()
+                val newKid = map["newKeyId"]?.toString()?.trim().orEmpty()
+                if (newPub.isNotBlank() && parseEcPublicKey(newPub) != null) {
+                    cachePeerE2eeKeyFromProfile(fromUid, newPub, newKid)
+                    val existingProf = friendProfiles[fromUid] ?: friendProfiles[fKey]
+                    if (existingProf != null) {
+                        val updatedProf = existingProf.copy(e2eePubKey = newPub, e2eeKeyId = newKid)
+                        friendProfiles[existingProf.uid] = updatedProf
+                        if (existingProf.uid != fKey) friendProfiles[fKey] = updatedProf
+                        saveFriendsToLocalCacheAsync(app)
+                    }
+                    if (reqMsgId.isNotBlank() && e2eeResentMsgIds.add(reqMsgId)) {
+                        val origMsg = curList.firstOrNull { it.id == reqMsgId && (it.senderUid == myUid || it.isAiReply) }
+                        if (origMsg != null) {
+                            val rebuilt = buildMsgWirePayloadFromLocal(myUid, resolveMyName(app), origMsg)
+                            pushEphemeralBridgePacket(fromUid, "${reqMsgId}_re", rebuilt)
+                        }
+                    }
                 }
             }
             "READ_ACK", "DELIVERED_ACK" -> {

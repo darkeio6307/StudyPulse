@@ -1006,7 +1006,7 @@ object NovaLiveHub {
                 for (ch in snapshot.children) {
                     val parsed = parseRoomSnapshot(ch) ?: continue
                     val hostedByMe = parsed.hostUid == myUid
-                    val myAiRoom = parsed.hostUid == AI_DJ_HOST_UID && parsed.memberNames.isNotEmpty() &&
+                    val myAiRoom = parsed.hostUid == AI_DJ_HOST_UID && parsed.members.isNotEmpty() &&
                         ch.child("members").hasChild(myUid)
                     if (hostedByMe || myAiRoom) {
                         deletedName = parsed.name.ifBlank { "Live Room ${parsed.code}" }

@@ -5294,112 +5294,384 @@ internal object NovaChatEngine {
 
     internal class TelegramReactionBurstView(
         ctx: Context,
-        private val originX: Float,
-        private val originY: Float,
+        anchorView: View?,
+        hostView: View?,
+        private var originX: Float,
+        private var originY: Float,
         private val emojiStr: String,
         emojiTf: Typeface?
     ) : View(ctx) {
         private val d = ctx.resources.displayMetrics.density
         private val rnd = Random()
         private var frac = 0f
+        private val anchorRef = java.lang.ref.WeakReference(anchorView)
+        private val hostRef = java.lang.ref.WeakReference(hostView)
+        private val hostLoc = IntArray(2)
+        private val ancLoc = IntArray(2)
 
-        private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 2.2f * d
+            strokeJoin = Paint.Join.ROUND
+            strokeCap = Paint.Cap.ROUND
         }
-        private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
+        private val badgeTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD_ITALIC)
+        }
+        private val badgeStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.CENTER
+            style = Paint.Style.STROKE
+            strokeJoin = Paint.Join.ROUND
+            strokeWidth = 2.6f * d
+            color = Color.parseColor("#CC0A0F1C")
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD_ITALIC)
         }
         private val emojiPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textAlign = Paint.Align.CENTER
             if (emojiTf != null) typeface = emojiTf
         }
-        private val starPath = Path()
+        private val shapePath = Path()
+        private val tmpRect = RectF()
 
-        private val accentPalette: IntArray = when {
-            emojiStr.contains("❤") || emojiStr.contains("😍") || emojiStr.contains("🥰") || emojiStr.contains("😘") || emojiStr.contains("💘") || emojiStr.contains("💖") || emojiStr.contains("🩷") ->
-                intArrayOf(Color.parseColor("#FF2D55"), Color.parseColor("#FF6B8B"), Color.parseColor("#FFB3C6"), Color.parseColor("#FF3B30"))
-            emojiStr.contains("🔥") || emojiStr.contains("💥") || emojiStr.contains("⚡") || emojiStr.contains("🧡") ->
-                intArrayOf(Color.parseColor("#FF9500"), Color.parseColor("#FF5E3A"), Color.parseColor("#FFD60A"), Color.parseColor("#FFCC00"))
-            emojiStr.contains("😂") || emojiStr.contains("🤣") || emojiStr.contains("😊") || emojiStr.contains("✨") || emojiStr.contains("🎉") || emojiStr.contains("⭐") || emojiStr.contains("🥳") ->
-                intArrayOf(Color.parseColor("#FFD60A"), Color.parseColor("#38BDF8"), Color.parseColor("#F472B6"), Color.parseColor("#34D399"))
-            emojiStr.contains("👍") || emojiStr.contains("😢") || emojiStr.contains("😭") || emojiStr.contains("🥺") || emojiStr.contains("💙") ->
-                intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#60A5FA"), Color.parseColor("#93C5FD"), Color.parseColor("#818CF8"))
-            emojiStr.contains("💜") || emojiStr.contains("😈") || emojiStr.contains("🤩") || emojiStr.contains("🤯") ->
-                intArrayOf(Color.parseColor("#A855F7"), Color.parseColor("#EC4899"), Color.parseColor("#C084FC"), Color.parseColor("#38BDF8"))
-            else ->
-                intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#FACC15"), Color.parseColor("#FB7185"), Color.parseColor("#34D399"))
+        private val effectStyle: Int = when {
+            emojiStr.contains("😂") || emojiStr.contains("🤣") || emojiStr.contains("😁") ||
+                emojiStr.contains("😆") || emojiStr.contains("😄") || emojiStr.contains("😃") ||
+                emojiStr.contains("😹") -> 1 // TG Laugh: comic HA / lol + bouncing mini faces
+            emojiStr.contains("❤") || emojiStr.contains("😍") || emojiStr.contains("🥰") ||
+                emojiStr.contains("😘") || emojiStr.contains("💘") || emojiStr.contains("💖") ||
+                emojiStr.contains("🩷") || emojiStr.contains("💗") || emojiStr.contains("💕") ||
+                emojiStr.contains("💓") || emojiStr.contains("🫶") -> 2 // TG Love: glossy rising hearts
+            emojiStr.contains("🔥") || emojiStr.contains("💥") || emojiStr.contains("⚡") -> 3 // TG Fire: flame drops + embers
+            emojiStr.contains("👍") || emojiStr.contains("🎉") || emojiStr.contains("🥳") ||
+                emojiStr.contains("👏") || emojiStr.contains("🙌") || emojiStr.contains("✨") ||
+                emojiStr.contains("⭐") || emojiStr.contains("🤩") -> 4 // TG Party/Like: confetti + sparkles + mini-emojis
+            emojiStr.contains("😭") || emojiStr.contains("😢") || emojiStr.contains("🥺") ||
+                emojiStr.contains("🥹") || emojiStr.contains("💧") -> 5 // TG Cry/Plead: glossy teardrops + mini-emojis
+            emojiStr.contains("😡") || emojiStr.contains("😠") || emojiStr.contains("🤬") ||
+                emojiStr.contains("💀") || emojiStr.contains("😈") -> 6 // TG Rage/Skull: comic !/#/@ tags + mini-emojis
+            else -> 0 // Universal TG: tight expressive cluster of matching mini-emojis
         }
 
-        private class MiniEmojiParticle(
+        private class TightEmojiNode(
             val angle: Float,
             val dist: Float,
             val lift: Float,
+            val gravity: Float,
             val sizePx: Float,
             val rotStart: Float,
             val rotDelta: Float,
             val delay: Float
         )
-        private class SparkParticle(
+
+        private class ComicWordNode(
+            val word: String,
             val angle: Float,
             val dist: Float,
-            val radius: Float,
+            val lift: Float,
+            val sizePx: Float,
+            val rotDeg: Float,
             val color: Int,
-            val isStar: Boolean,
             val delay: Float
         )
 
-        private val miniEmojis: List<MiniEmojiParticle>
-        private val sparks: List<SparkParticle>
+        private class MotifParticle(
+            val kind: Int, // 0=heart, 1=flame, 2=confetti, 3=teardrop, 4=spark_dot
+            val angle: Float,
+            val dist: Float,
+            val lift: Float,
+            val gravity: Float,
+            val sizePx: Float,
+            val rotStart: Float,
+            val rotDelta: Float,
+            val color: Int,
+            val delay: Float
+        )
+
+        private val miniEmojis = ArrayList<TightEmojiNode>(6)
+        private val comicWords = ArrayList<ComicWordNode>(4)
+        private val motifs = ArrayList<MotifParticle>(9)
 
         init {
             isClickable = false
             isFocusable = false
-            ringPaint.color = accentPalette[0]
-            val eList = ArrayList<MiniEmojiParticle>(6)
-            for (k in 0 until 6) {
-                val baseAng = (k * (360f / 6f)) + (rnd.nextFloat() * 28f - 14f)
-                eList.add(
-                    MiniEmojiParticle(
-                        angle = Math.toRadians(baseAng.toDouble()).toFloat(),
-                        dist = (24f + rnd.nextFloat() * 24f) * d,
-                        lift = (8f + rnd.nextFloat() * 14f) * d,
-                        sizePx = (10.5f + rnd.nextFloat() * 4.5f) * d,
-                        rotStart = (rnd.nextFloat() * 34f - 17f),
-                        rotDelta = (rnd.nextFloat() * 44f - 22f),
-                        delay = rnd.nextFloat() * 0.08f
-                    )
-                )
-            }
-            miniEmojis = eList
 
-            val sList = ArrayList<SparkParticle>(12)
-            for (k in 0 until 12) {
-                val baseAng = (k * (360f / 12f)) + (rnd.nextFloat() * 18f - 9f)
-                sList.add(
-                    SparkParticle(
-                        angle = Math.toRadians(baseAng.toDouble()).toFloat(),
-                        dist = (18f + rnd.nextFloat() * 26f) * d,
-                        radius = (2.0f + rnd.nextFloat() * 2.2f) * d,
-                        color = accentPalette[k % accentPalette.size],
-                        isStar = k % 3 == 0,
-                        delay = rnd.nextFloat() * 0.06f
+            when (effectStyle) {
+                1 -> { // TG Laugh (EXACT Telegram style: colorful "HA" / "lol" + tight bouncing mini laughing faces!)
+                    val words = listOf(
+                        Triple("lol", -132f, Color.parseColor("#FF5A5F")),
+                        Triple("HA", -96f, Color.parseColor("#FACC15")),
+                        Triple("HA", -52f, Color.parseColor("#38BDF8")),
+                        Triple("HA", 158f, Color.parseColor("#FB7185"))
                     )
-                )
+                    words.forEachIndexed { idx, (w, deg, col) ->
+                        val ang = Math.toRadians((deg + (rnd.nextFloat() * 14f - 7f)).toDouble()).toFloat()
+                        comicWords.add(
+                            ComicWordNode(
+                                word = w,
+                                angle = ang,
+                                dist = (21f + rnd.nextFloat() * 11f) * d,
+                                lift = (5f + rnd.nextFloat() * 6f) * d,
+                                sizePx = (if (w == "lol") 9.2f else 9.8f + rnd.nextFloat() * 1.4f) * d,
+                                rotDeg = (rnd.nextFloat() * 34f - 17f),
+                                color = col,
+                                delay = idx * 0.045f
+                            )
+                        )
+                    }
+                    val eDegs = floatArrayOf(-152f, -35f, 22f, 118f, 174f)
+                    eDegs.forEachIndexed { idx, deg ->
+                        val ang = Math.toRadians((deg + (rnd.nextFloat() * 18f - 9f)).toDouble()).toFloat()
+                        miniEmojis.add(
+                            TightEmojiNode(
+                                angle = ang,
+                                dist = (17f + rnd.nextFloat() * 13f) * d,
+                                lift = (4f + rnd.nextFloat() * 7f) * d,
+                                gravity = (7f + rnd.nextFloat() * 4f) * d,
+                                sizePx = (10.5f + rnd.nextFloat() * 4.5f) * d,
+                                rotStart = (rnd.nextFloat() * 28f - 14f),
+                                rotDelta = (rnd.nextFloat() * 34f - 17f),
+                                delay = 0.02f + idx * 0.035f
+                            )
+                        )
+                    }
+                }
+                2 -> { // TG Love: tight cluster of glossy hearts hugging the reaction pill
+                    val cols = intArrayOf(
+                        Color.parseColor("#FF2D55"),
+                        Color.parseColor("#FF5C8A"),
+                        Color.parseColor("#FF85A1"),
+                        Color.parseColor("#FB7185"),
+                        Color.parseColor("#FF3B30")
+                    )
+                    val degs = floatArrayOf(-155f, -118f, -84f, -48f, -14f, 34f, 152f)
+                    degs.forEachIndexed { idx, deg ->
+                        val ang = Math.toRadians((deg + (rnd.nextFloat() * 14f - 7f)).toDouble()).toFloat()
+                        motifs.add(
+                            MotifParticle(
+                                kind = 0,
+                                angle = ang,
+                                dist = (17f + rnd.nextFloat() * 14f) * d,
+                                lift = (9f + rnd.nextFloat() * 9f) * d,
+                                gravity = 0f,
+                                sizePx = (5.4f + rnd.nextFloat() * 3.4f) * d,
+                                rotStart = (rnd.nextFloat() * 30f - 15f),
+                                rotDelta = (rnd.nextFloat() * 24f - 12f),
+                                color = cols[idx % cols.size],
+                                delay = idx * 0.03f
+                            )
+                        )
+                    }
+                    // 2 tiny matching emojis inside the tight heart halo
+                    for (k in 0 until 2) {
+                        val deg = if (k == 0) -134f else -36f
+                        miniEmojis.add(
+                            TightEmojiNode(
+                                angle = Math.toRadians(deg.toDouble()).toFloat(),
+                                dist = (19f + rnd.nextFloat() * 7f) * d,
+                                lift = (6f + rnd.nextFloat() * 5f) * d,
+                                gravity = 2f * d,
+                                sizePx = (10.5f + rnd.nextFloat() * 2.5f) * d,
+                                rotStart = -10f + k * 20f,
+                                rotDelta = 12f - k * 24f,
+                                delay = 0.05f + k * 0.05f
+                            )
+                        )
+                    }
+                }
+                3 -> { // TG Fire: rising mini flame tongues + hot gold sparks tightly around emoji
+                    val cols = intArrayOf(
+                        Color.parseColor("#FF5E3A"),
+                        Color.parseColor("#FF9500"),
+                        Color.parseColor("#FFD60A"),
+                        Color.parseColor("#FF3B30")
+                    )
+                    val degs = floatArrayOf(-145f, -112f, -88f, -62f, -32f, -125f, -45f)
+                    degs.forEachIndexed { idx, deg ->
+                        val ang = Math.toRadians((deg + (rnd.nextFloat() * 14f - 7f)).toDouble()).toFloat()
+                        motifs.add(
+                            MotifParticle(
+                                kind = if (idx < 5) 1 else 4,
+                                angle = ang,
+                                dist = (16f + rnd.nextFloat() * 14f) * d,
+                                lift = (11f + rnd.nextFloat() * 10f) * d,
+                                gravity = 0f,
+                                sizePx = (if (idx < 5) 5.5f + rnd.nextFloat() * 2.8f else 2.6f + rnd.nextFloat() * 1.4f) * d,
+                                rotStart = (rnd.nextFloat() * 20f - 10f),
+                                rotDelta = (rnd.nextFloat() * 18f - 9f),
+                                color = cols[idx % cols.size],
+                                delay = idx * 0.03f
+                            )
+                        )
+                    }
+                    for (k in 0 until 2) {
+                        miniEmojis.add(
+                            TightEmojiNode(
+                                angle = Math.toRadians((if (k == 0) -148.0 else -24.0)).toFloat(),
+                                dist = (18f + rnd.nextFloat() * 8f) * d,
+                                lift = (8f + rnd.nextFloat() * 6f) * d,
+                                gravity = 0f,
+                                sizePx = (10.5f + rnd.nextFloat() * 2.5f) * d,
+                                rotStart = -8f + k * 16f,
+                                rotDelta = 10f,
+                                delay = 0.04f + k * 0.04f
+                            )
+                        )
+                    }
+                }
+                4 -> { // TG Party / Thumbs Up / Sparkle: tight colorful confetti ribbons + mini-emojis
+                    val cols = intArrayOf(
+                        Color.parseColor("#38BDF8"),
+                        Color.parseColor("#FACC15"),
+                        Color.parseColor("#34D399"),
+                        Color.parseColor("#F472B6"),
+                        Color.parseColor("#A78BFA")
+                    )
+                    for (k in 0 until 8) {
+                        val deg = (k * 45f) - 165f + (rnd.nextFloat() * 16f - 8f)
+                        motifs.add(
+                            MotifParticle(
+                                kind = if (k % 3 == 0) 4 else 2,
+                                angle = Math.toRadians(deg.toDouble()).toFloat(),
+                                dist = (18f + rnd.nextFloat() * 14f) * d,
+                                lift = (7f + rnd.nextFloat() * 8f) * d,
+                                gravity = (7f + rnd.nextFloat() * 4f) * d,
+                                sizePx = (4.2f + rnd.nextFloat() * 2.4f) * d,
+                                rotStart = rnd.nextFloat() * 180f,
+                                rotDelta = (rnd.nextFloat() * 140f - 70f),
+                                color = cols[k % cols.size],
+                                delay = k * 0.024f
+                            )
+                        )
+                    }
+                    val eDegs = floatArrayOf(-135f, -52f, 30f, 145f)
+                    eDegs.forEachIndexed { idx, deg ->
+                        miniEmojis.add(
+                            TightEmojiNode(
+                                angle = Math.toRadians((deg + (rnd.nextFloat() * 16f - 8f)).toDouble()).toFloat(),
+                                dist = (17f + rnd.nextFloat() * 11f) * d,
+                                lift = (5f + rnd.nextFloat() * 6f) * d,
+                                gravity = 5f * d,
+                                sizePx = (10f + rnd.nextFloat() * 3.5f) * d,
+                                rotStart = (rnd.nextFloat() * 24f - 12f),
+                                rotDelta = (rnd.nextFloat() * 28f - 14f),
+                                delay = 0.03f + idx * 0.035f
+                            )
+                        )
+                    }
+                }
+                5 -> { // TG Cry / Pleading: glossy cyan teardrops + mini-emojis
+                    val cols = intArrayOf(
+                        Color.parseColor("#38BDF8"),
+                        Color.parseColor("#7DD3FC"),
+                        Color.parseColor("#60A5FA")
+                    )
+                    val degs = floatArrayOf(-150f, -112f, -68f, -30f, 28f, 152f)
+                    degs.forEachIndexed { idx, deg ->
+                        motifs.add(
+                            MotifParticle(
+                                kind = 3,
+                                angle = Math.toRadians((deg + (rnd.nextFloat() * 12f - 6f)).toDouble()).toFloat(),
+                                dist = (16f + rnd.nextFloat() * 13f) * d,
+                                lift = (3f + rnd.nextFloat() * 5f) * d,
+                                gravity = (11f + rnd.nextFloat() * 5f) * d,
+                                sizePx = (4.6f + rnd.nextFloat() * 2.2f) * d,
+                                rotStart = (rnd.nextFloat() * 24f - 12f),
+                                rotDelta = (rnd.nextFloat() * 18f - 9f),
+                                color = cols[idx % cols.size],
+                                delay = idx * 0.035f
+                            )
+                        )
+                    }
+                    for (k in 0 until 3) {
+                        val deg = -140f + k * 105f
+                        miniEmojis.add(
+                            TightEmojiNode(
+                                angle = Math.toRadians(deg.toDouble()).toFloat(),
+                                dist = (17f + rnd.nextFloat() * 9f) * d,
+                                lift = 4f * d,
+                                gravity = 8f * d,
+                                sizePx = (10.5f + rnd.nextFloat() * 3f) * d,
+                                rotStart = -10f + k * 10f,
+                                rotDelta = 12f,
+                                delay = 0.04f + k * 0.04f
+                            )
+                        )
+                    }
+                }
+                6 -> { // TG Rage / Skull: comic ! / # / @ + mini-emojis
+                    val tags = listOf(
+                        Triple("!", -128f, Color.parseColor("#EF4444")),
+                        Triple("#", -82f, Color.parseColor("#F97316")),
+                        Triple("@", -42f, Color.parseColor("#FACC15"))
+                    )
+                    tags.forEachIndexed { idx, (w, deg, col) ->
+                        comicWords.add(
+                            ComicWordNode(
+                                word = w,
+                                angle = Math.toRadians(deg.toDouble()).toFloat(),
+                                dist = (19f + rnd.nextFloat() * 10f) * d,
+                                lift = (5f + rnd.nextFloat() * 5f) * d,
+                                sizePx = (11f + rnd.nextFloat() * 2f) * d,
+                                rotDeg = (rnd.nextFloat() * 30f - 15f),
+                                color = col,
+                                delay = idx * 0.04f
+                            )
+                        )
+                    }
+                    val eDegs = floatArrayOf(-156f, -18f, 45f, 138f)
+                    eDegs.forEachIndexed { idx, deg ->
+                        miniEmojis.add(
+                            TightEmojiNode(
+                                angle = Math.toRadians(deg.toDouble()).toFloat(),
+                                dist = (17f + rnd.nextFloat() * 11f) * d,
+                                lift = 4f * d,
+                                gravity = 6f * d,
+                                sizePx = (10.5f + rnd.nextFloat() * 3.5f) * d,
+                                rotStart = -14f + idx * 9f,
+                                rotDelta = 22f - idx * 10f,
+                                delay = 0.02f + idx * 0.035f
+                            )
+                        )
+                    }
+                }
+                else -> { // Universal TG: tight expressive cluster of 6 mini-emojis hugging the pill!
+                    val degs = floatArrayOf(-150f, -104f, -54f, -12f, 44f, 146f)
+                    degs.forEachIndexed { idx, deg ->
+                        miniEmojis.add(
+                            TightEmojiNode(
+                                angle = Math.toRadians((deg + (rnd.nextFloat() * 16f - 8f)).toDouble()).toFloat(),
+                                dist = (16f + rnd.nextFloat() * 13f) * d,
+                                lift = (5f + rnd.nextFloat() * 7f) * d,
+                                gravity = (6f + rnd.nextFloat() * 4f) * d,
+                                sizePx = (10f + rnd.nextFloat() * 4.2f) * d,
+                                rotStart = (rnd.nextFloat() * 28f - 14f),
+                                rotDelta = (rnd.nextFloat() * 32f - 16f),
+                                delay = idx * 0.03f
+                            )
+                        )
+                    }
+                }
             }
-            sparks = sList
+        }
+
+        private fun syncOriginToAnchor() {
+            val anc = anchorRef.get() ?: return
+            val host = hostRef.get() ?: return
+            if (!anc.isAttachedToWindow || !host.isAttachedToWindow || anc.width <= 0 || anc.height <= 0) return
+            host.getLocationInWindow(hostLoc)
+            anc.getLocationInWindow(ancLoc)
+            originX = ancLoc[0] - hostLoc[0] + anc.width * 0.5f
+            originY = ancLoc[1] - hostLoc[1] + anc.height * 0.5f
         }
 
         fun startAndCleanup(parent: ViewGroup) {
-            if (!NovaMotionEngine.isParticlesEnabled()) {
-                try { parent.removeView(this) } catch (_: Throwable) {}
-                return
-            }
             ValueAnimator.ofFloat(0f, 1f).apply {
-                duration = 560L
+                duration = 760L
                 interpolator = android.view.animation.LinearInterpolator()
                 addUpdateListener { a ->
                     frac = a.animatedValue as Float
+                    syncOriginToAnchor()
                     postInvalidateOnAnimation()
                 }
                 addListener(object : android.animation.AnimatorListenerAdapter() {
@@ -5411,68 +5683,131 @@ internal object NovaChatEngine {
             }
         }
 
+        private fun easeOutBack(t: Float): Float {
+            val c1 = 1.45f
+            val c3 = c1 + 1f
+            val x = t - 1f
+            return 1f + c3 * x * x * x + c1 * x * x
+        }
+
         override fun onDraw(canvas: Canvas) {
-            if (frac < 0.48f) {
-                val rt = (frac / 0.48f).coerceIn(0f, 1f)
-                val ease = 1f - (1f - rt) * (1f - rt) * (1f - rt)
-                val rad = (10f + 26f * ease) * d
-                ringPaint.alpha = ((1f - rt) * 175f).toInt().coerceIn(0, 255)
-                ringPaint.strokeWidth = (2.6f * (1f - rt * 0.65f)) * d
-                canvas.drawCircle(originX, originY, rad, ringPaint)
-            }
-
-            for (sp in sparks) {
-                val t = ((frac - sp.delay) / (0.82f - sp.delay)).coerceIn(0f, 1f)
+            // 1. Draw Emoji-Specific Vector Motifs (Hearts / Flames / Confetti / Teardrops)
+            for (m in motifs) {
+                val t = ((frac - m.delay) / (0.90f - m.delay)).coerceIn(0f, 1f)
                 if (t <= 0f || t >= 1f) continue
-                val easeOut = 1f - (1f - t) * (1f - t) * (1f - t)
-                val px = originX + kotlin.math.cos(sp.angle) * sp.dist * easeOut
-                val py = originY + kotlin.math.sin(sp.angle) * sp.dist * easeOut - (4f * d * easeOut)
-                val scale = if (t < 0.22f) (t / 0.22f) else (1f - ((t - 0.22f) / 0.78f))
-                val rr = sp.radius * scale.coerceAtLeast(0f)
-                if (rr <= 0.3f) continue
-                dotPaint.color = sp.color
-                dotPaint.alpha = ((1f - t * t) * 235f).toInt().coerceIn(0, 255)
-                if (sp.isStar) {
-                    val arm = rr * 1.65f
-                    val mid = rr * 0.48f
-                    starPath.reset()
-                    starPath.moveTo(px, py - arm)
-                    starPath.lineTo(px + mid, py - mid)
-                    starPath.lineTo(px + arm, py)
-                    starPath.lineTo(px + mid, py + mid)
-                    starPath.lineTo(px, py + arm)
-                    starPath.lineTo(px - mid, py + mid)
-                    starPath.lineTo(px - arm, py)
-                    starPath.lineTo(px - mid, py - mid)
-                    starPath.close()
-                    canvas.drawPath(starPath, dotPaint)
-                } else {
-                    canvas.drawCircle(px, py, rr, dotPaint)
-                }
-            }
-
-            for (me in miniEmojis) {
-                val t = ((frac - me.delay) / (1f - me.delay)).coerceIn(0f, 1f)
-                if (t <= 0f || t >= 1f) continue
-                val easeOut = 1f - (1f - t) * (1f - t) * (1f - t)
-                val px = originX + kotlin.math.cos(me.angle) * me.dist * easeOut
-                val py = originY + kotlin.math.sin(me.angle) * me.dist * easeOut - me.lift * easeOut + (10f * d * t * t)
+                val ease = 1f - (1f - t) * (1f - t) * (1f - t)
+                val px = originX + kotlin.math.cos(m.angle) * m.dist * ease
+                val py = originY + kotlin.math.sin(m.angle) * m.dist * ease - m.lift * ease + m.gravity * t * t
                 val sc = when {
-                    t < 0.18f -> (t / 0.18f) * 1.12f
-                    t < 0.55f -> 1.12f - ((t - 0.18f) / 0.37f) * 0.16f
-                    else -> (0.96f * (1f - (t - 0.55f) / 0.45f)).coerceAtLeast(0f)
+                    t < 0.22f -> easeOutBack((t / 0.22f).coerceIn(0f, 1f))
+                    t < 0.68f -> 1f
+                    else -> (1f - (t - 0.68f) / 0.32f).coerceAtLeast(0f)
+                }
+                if (sc <= 0.04f) continue
+                val alpha = if (t < 0.64f) 248 else (((1f - t) / 0.36f) * 248f).toInt().coerceIn(0, 255)
+                fillPaint.color = m.color
+                fillPaint.alpha = alpha
+
+                canvas.save()
+                canvas.translate(px, py)
+                canvas.rotate(m.rotStart + m.rotDelta * ease)
+                canvas.scale(sc, sc)
+                val s = m.sizePx
+                when (m.kind) {
+                    0 -> { // Glossy Vector Heart
+                        shapePath.reset()
+                        shapePath.moveTo(0f, s * 0.85f)
+                        shapePath.cubicTo(-s * 1.25f, s * 0.05f, -s * 0.95f, -s * 1.05f, 0f, -s * 0.32f)
+                        shapePath.cubicTo(s * 0.95f, -s * 1.05f, s * 1.25f, s * 0.05f, 0f, s * 0.85f)
+                        shapePath.close()
+                        canvas.drawPath(shapePath, fillPaint)
+                        fillPaint.color = Color.WHITE
+                        fillPaint.alpha = (alpha * 0.45f).toInt()
+                        canvas.drawCircle(-s * 0.32f, -s * 0.28f, s * 0.16f, fillPaint)
+                    }
+                    1 -> { // Stylized Rising Flame Droplet
+                        shapePath.reset()
+                        shapePath.moveTo(0f, -s * 1.05f)
+                        shapePath.cubicTo(s * 0.85f, -s * 0.15f, s * 0.72f, s * 0.88f, 0f, s * 0.88f)
+                        shapePath.cubicTo(-s * 0.72f, s * 0.88f, -s * 0.85f, -s * 0.15f, 0f, -s * 1.05f)
+                        shapePath.close()
+                        canvas.drawPath(shapePath, fillPaint)
+                    }
+                    2 -> { // Tilted Confetti Ribbon
+                        tmpRect.set(-s * 0.85f, -s * 0.36f, s * 0.85f, s * 0.36f)
+                        canvas.drawRoundRect(tmpRect, s * 0.24f, s * 0.24f, fillPaint)
+                    }
+                    3 -> { // Glossy Teardrop
+                        shapePath.reset()
+                        shapePath.moveTo(0f, -s * 1.0f)
+                        shapePath.cubicTo(s * 0.78f, 0f, s * 0.72f, s * 0.92f, 0f, s * 0.92f)
+                        shapePath.cubicTo(-s * 0.72f, s * 0.92f, -s * 0.78f, 0f, 0f, -s * 1.0f)
+                        shapePath.close()
+                        canvas.drawPath(shapePath, fillPaint)
+                        fillPaint.color = Color.WHITE
+                        fillPaint.alpha = (alpha * 0.50f).toInt()
+                        canvas.drawCircle(-s * 0.20f, s * 0.20f, s * 0.15f, fillPaint)
+                    }
+                    else -> {
+                        canvas.drawCircle(0f, 0f, s, fillPaint)
+                    }
+                }
+                canvas.restore()
+            }
+
+            // 2. Draw Tight Bouncing Mini-Emojis Hugging the Reaction Pill
+            for (me in miniEmojis) {
+                val t = ((frac - me.delay) / (0.94f - me.delay)).coerceIn(0f, 1f)
+                if (t <= 0f || t >= 1f) continue
+                val ease = 1f - (1f - t) * (1f - t) * (1f - t)
+                val px = originX + kotlin.math.cos(me.angle) * me.dist * ease
+                val py = originY + kotlin.math.sin(me.angle) * me.dist * ease - me.lift * ease + me.gravity * t * t
+                val sc = when {
+                    t < 0.24f -> easeOutBack((t / 0.24f).coerceIn(0f, 1f))
+                    t < 0.68f -> 1f - ((t - 0.24f) / 0.44f) * 0.08f
+                    else -> (0.92f * (1f - (t - 0.68f) / 0.32f)).coerceAtLeast(0f)
                 }
                 if (sc <= 0.05f) continue
-                val alpha = if (t < 0.62f) 255 else (((1f - t) / 0.38f) * 255f).toInt().coerceIn(0, 255)
+                val alpha = if (t < 0.66f) 255 else (((1f - t) / 0.34f) * 255f).toInt().coerceIn(0, 255)
                 emojiPaint.textSize = me.sizePx
                 emojiPaint.alpha = alpha
                 val fm = emojiPaint.fontMetrics
                 val baseY = -(fm.ascent + fm.descent) * 0.5f
                 canvas.save()
                 canvas.translate(px, py)
-                canvas.rotate(me.rotStart + me.rotDelta * easeOut)
+                canvas.rotate(me.rotStart + me.rotDelta * ease)
                 canvas.scale(sc, sc)
                 canvas.drawText(emojiStr, 0f, baseY, emojiPaint)
+                canvas.restore()
+            }
+
+            // 3. Draw Telegram-Signature Comic Words ("HA", "lol", "!") tightly around the reaction!
+            for (cw in comicWords) {
+                val t = ((frac - cw.delay) / (0.92f - cw.delay)).coerceIn(0f, 1f)
+                if (t <= 0f || t >= 1f) continue
+                val ease = 1f - (1f - t) * (1f - t) * (1f - t)
+                val px = originX + kotlin.math.cos(cw.angle) * cw.dist * ease
+                val py = originY + kotlin.math.sin(cw.angle) * cw.dist * ease - cw.lift * ease
+                val sc = when {
+                    t < 0.24f -> easeOutBack((t / 0.24f).coerceIn(0f, 1f))
+                    t < 0.68f -> 1f
+                    else -> (1f - (t - 0.68f) / 0.32f).coerceAtLeast(0f)
+                }
+                if (sc <= 0.05f) continue
+                val alpha = if (t < 0.66f) 255 else (((1f - t) / 0.34f) * 255f).toInt().coerceIn(0, 255)
+                badgeTextPaint.textSize = cw.sizePx
+                badgeTextPaint.color = cw.color
+                badgeTextPaint.alpha = alpha
+                badgeStrokePaint.textSize = cw.sizePx
+                badgeStrokePaint.alpha = (alpha * 0.85f).toInt()
+                val fm = badgeTextPaint.fontMetrics
+                val baseY = -(fm.ascent + fm.descent) * 0.5f
+                canvas.save()
+                canvas.translate(px, py)
+                canvas.rotate(cw.rotDeg)
+                canvas.scale(sc, sc)
+                canvas.drawText(cw.word, 0f, baseY, badgeStrokePaint)
+                canvas.drawText(cw.word, 0f, baseY, badgeTextPaint)
                 canvas.restore()
             }
         }
@@ -8822,6 +9157,7 @@ internal object NovaChatEngine {
     @Volatile internal var tgsExtractionStarted = false
     @Volatile internal var tgsPackReady = false
     internal val tgsEmojiFilesMap = ConcurrentHashMap<String, java.io.File>()
+    internal val tgsReactionEffectByHexMap = ConcurrentHashMap<String, java.io.File>()
     internal val tgsReactionBurstFiles = CopyOnWriteArrayList<java.io.File>()
 
     internal fun getTgsCacheDir(ctx: Context): java.io.File {
@@ -8874,6 +9210,10 @@ internal object NovaChatEngine {
             if (bursts.isNotEmpty()) {
                 tgsReactionBurstFiles.clear()
                 tgsReactionBurstFiles.addAll(bursts)
+                for (bf in bursts) {
+                    val hk = parseHexKeyFromTgsFilename(bf.name)
+                    if (hk.isNotBlank()) tgsReactionEffectByHexMap[hk] = bf
+                }
             }
         }
         tgsPackReady = tgsEmojiFilesMap.isNotEmpty()
@@ -8963,6 +9303,19 @@ internal object NovaChatEngine {
         val hk = emojiToNormalizedHexKey(rawEmoji)
         if (hk.isBlank()) return null
         return tgsEmojiFilesMap[hk]
+    }
+
+    internal fun resolveTgsReactionEffectForEmoji(ctx: Context, rawEmoji: String): java.io.File? {
+        if (!tgsPackReady) {
+            ensureTgsPackExtractedAsync(ctx)
+            val dir = getTgsCacheDir(ctx)
+            if (java.io.File(dir, ".pack_sig").exists() && tgsReactionEffectByHexMap.isEmpty()) {
+                indexExtractedTgsDir(dir)
+            }
+        }
+        val hk = emojiToNormalizedHexKey(rawEmoji)
+        if (hk.isBlank()) return null
+        return tgsReactionEffectByHexMap[hk]
     }
 
     internal fun getRandomTgsReactionBurstFile(ctx: Context): java.io.File? {

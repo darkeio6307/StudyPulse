@@ -222,6 +222,10 @@ import com.darkeio.studypulse.NovaChatEngine.isFriendChatLocked
 import com.darkeio.studypulse.NovaChatEngine.isFriendChatMuted
 import com.darkeio.studypulse.NovaChatEngine.isPureShortEmojiMessage
 import com.darkeio.studypulse.NovaChatEngine.loadAvailableChatFonts
+import com.darkeio.studypulse.NovaChatEngine.loadAvailableHindiChatFonts
+import com.darkeio.studypulse.NovaChatEngine.splitDualChatFontKey
+import com.darkeio.studypulse.NovaChatEngine.combineDualChatFontKey
+import com.darkeio.studypulse.NovaChatEngine.formatChatFontDisplayLabel
 import com.darkeio.studypulse.NovaChatEngine.markChatReadWith
 import com.darkeio.studypulse.NovaChatEngine.mediaPickerLauncherHook
 import com.darkeio.studypulse.NovaChatEngine.mediaProgressListeners
@@ -12336,9 +12340,15 @@ internal object NovaChatUi {
             bDlg.show()
         }
 
-        // SYNCED BOTH-SIDES CHAT FONT PICKER SHEET (assets/fonts/ + Built-ins)
+        // SYNCED BOTH-SIDES DUAL CHAT FONT PICKER SHEET (English Latin + हिंदी Devanagari Simultaneously!)
         openChatFontPickerSheet = {
-            val fonts = loadAvailableChatFonts(activity)
+            val latinFonts = loadAvailableChatFonts(activity)
+            val hindiFonts = loadAvailableHindiChatFonts(activity)
+            val (initLat, initHi) = splitDualChatFontKey(activeChatFontKey)
+            var selLatKey = initLat
+            var selHiKey = initHi
+            var fontTab = 0 // 0 = English (Latin), 1 = हिंदी (Devanagari)
+
             val fDlg = Dialog(activity)
             fDlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
             val sheet = LinearLayout(activity).apply {
@@ -12359,64 +12369,166 @@ internal object NovaChatUi {
                 background = GradientDrawable().apply { cornerRadius = dp(2).toFloat(); setColor(Color.parseColor("#8B5CF6")) }
             })
             sheet.addView(TextView(activity).apply {
-                text = "Chat Font (Syncs Both Sides)"
-                setTextColor(colTextPrimary()); textSize = 16f; setTypeface(null, Typeface.BOLD)
+                text = "Dual Chat Font (English + हिंदी)"
+                setTextColor(colTextPrimary()); textSize = 16.2f; setTypeface(null, Typeface.BOLD)
             })
             sheet.addView(TextView(activity).apply {
-                text = "Changing font here updates the chat font for both you and ${friend.name}."
-                setTextColor(colTextSub()); textSize = 11.4f; setPadding(0, dp(3), 0, dp(12))
+                text = "Pick English & Hindi fonts together — both stay active at once & sync for ${friend.name}."
+                setTextColor(colTextSub()); textSize = 11.2f; setPadding(0, dp(3), 0, dp(10))
             })
+
+            // Live Bilingual Preview Card
+            val prevCard = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(16).toFloat()
+                    setColor(colIconPillBg())
+                    setStroke(dp(1), Color.parseColor("#553B82F6"))
+                }
+                setPadding(dp(13), dp(10), dp(13), dp(10))
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) }
+            }
+            val tvPrevPairTitle = TextView(activity).apply {
+                textSize = 10.6f; setTypeface(null, Typeface.BOLD); setTextColor(ACCENT_SKY)
+            }
+            val tvPrevSample = TextView(activity).apply {
+                text = "Hey ${friend.name}, कल मिलते हैं भाई! ✨"
+                setTextColor(colTextPrimary()); textSize = 15f
+                setPadding(0, dp(4), 0, 0)
+            }
+            prevCard.addView(tvPrevPairTitle); prevCard.addView(tvPrevSample)
+            sheet.addView(prevCard)
+
+            // Dual Script Tabs: English (Latin) | हिंदी (Devanagari)
+            val tabRow = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) }
+            }
+            val btnTabEng = TextView(activity).apply {
+                text = "English (Latin)"; gravity = Gravity.CENTER; textSize = 12f; setTypeface(null, Typeface.BOLD)
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
+            }
+            val btnTabHi = TextView(activity).apply {
+                text = "हिंदी (Devanagari)"; gravity = Gravity.CENTER; textSize = 12f; setTypeface(null, Typeface.BOLD)
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            tabRow.addView(btnTabEng); tabRow.addView(btnTabHi)
+            sheet.addView(tabRow)
+
             val sc = ScrollView(activity).apply {
                 isVerticalScrollBarEnabled = false
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(300))
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(260)).apply { bottomMargin = dp(12) }
             }
             val listCol = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-            for ((fk, fName, tf) in fonts) {
-                val isSel = fk == activeChatFontKey
-                val row = LinearLayout(activity).apply {
-                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                    background = GradientDrawable().apply {
-                        cornerRadius = dp(15).toFloat()
-                        setColor(if (isSel) Color.argb(30, 59, 130, 246) else colIconPillBg())
-                        setStroke(dp(1), if (isSel) ACCENT_SKY else colHeaderStroke())
-                    }
-                    setPadding(dp(13), dp(11), dp(13), dp(11))
-                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
-                    setOnClickListener {
-                        fDlg.dismiss()
-                        activeChatFontKey = fk
-                        activeChatTypeface = tf
-                        etMsg.typeface = tf
-                        changeAndSyncChatFont(activity, friend.uid, fk, fName)
-                        hasCompletedInitialRender = false
-                        renderChatMessages(false)
-                        Toast.makeText(activity, "Chat font set to $fName (synced!)", Toast.LENGTH_SHORT).show()
-                    }
-                }
-                val colT = LinearLayout(activity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                }
-                colT.addView(TextView(activity).apply {
-                    text = fName; typeface = tf
-                    setTextColor(if (isSel) ACCENT_SKY else colTextPrimary()); textSize = 14.5f
-                })
-                colT.addView(TextView(activity).apply {
-                    text = "Hey ${friend.name}, kaise ho? ✨"; typeface = tf
-                    setTextColor(colTextSub()); textSize = 12f; setPadding(0, dp(2), 0, 0)
-                })
-                row.addView(colT)
-                if (isSel) {
-                    row.addView(ImageView(activity).apply {
-                        layoutParams = LinearLayout.LayoutParams(dp(18), dp(18))
-                        setImageDrawable(FzGlyph("check", ACCENT_SKY))
-                    })
-                }
-                springTap(row, 0.96f)
-                listCol.addView(row)
-            }
             sc.addView(listCol)
             sheet.addView(sc)
+
+            fun updateDualPreview() {
+                val combined = combineDualChatFontKey(selLatKey, selHiKey)
+                val mergedTf = resolveChatTypeface(activity, combined)
+                tvPrevPairTitle.text = "ACTIVE PAIR: ${formatChatFontDisplayLabel(activity, combined)}"
+                tvPrevSample.typeface = mergedTf
+            }
+
+            fun renderFontRows() {
+                btnTabEng.setTextColor(if (fontTab == 0) Color.WHITE else colTextSub())
+                btnTabEng.background = GradientDrawable().apply {
+                    cornerRadius = dp(13).toFloat()
+                    setColor(if (fontTab == 0) ACCENT_BLUE else colIconPillBg())
+                    if (fontTab != 0) setStroke(dp(1), colHeaderStroke())
+                }
+                btnTabHi.setTextColor(if (fontTab == 1) Color.WHITE else colTextSub())
+                btnTabHi.background = GradientDrawable().apply {
+                    cornerRadius = dp(13).toFloat()
+                    setColor(if (fontTab == 1) Color.parseColor("#8B5CF6") else colIconPillBg())
+                    if (fontTab != 1) setStroke(dp(1), colHeaderStroke())
+                }
+                listCol.removeAllViews()
+                val items = if (fontTab == 0) latinFonts else hindiFonts
+                val activeSel = if (fontTab == 0) selLatKey else selHiKey
+                for ((fk, fName, tf) in items) {
+                    val isSel = fk == activeSel
+                    val row = LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(15).toFloat()
+                            setColor(if (isSel) Color.argb(30, 59, 130, 246) else colIconPillBg())
+                            setStroke(dp(1), if (isSel) ACCENT_SKY else colHeaderStroke())
+                        }
+                        setPadding(dp(13), dp(10), dp(13), dp(10))
+                        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
+                        setOnClickListener {
+                            if (fontTab == 0) selLatKey = fk else selHiKey = fk
+                            updateDualPreview()
+                            renderFontRows()
+                        }
+                    }
+                    val colT = LinearLayout(activity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    }
+                    colT.addView(TextView(activity).apply {
+                        text = fName; typeface = tf
+                        setTextColor(if (isSel) ACCENT_SKY else colTextPrimary()); textSize = 14.2f
+                    })
+                    colT.addView(TextView(activity).apply {
+                        text = if (fontTab == 0) "Hey ${friend.name}, kaise ho? ✨" else "नमस्ते ${friend.name}, आज का दिन मस्त है! ✨"
+                        typeface = tf
+                        setTextColor(colTextSub()); textSize = 12f; setPadding(0, dp(2), 0, 0)
+                    })
+                    row.addView(colT)
+                    if (isSel) {
+                        row.addView(ImageView(activity).apply {
+                            layoutParams = LinearLayout.LayoutParams(dp(18), dp(18))
+                            setImageDrawable(FzGlyph("check", ACCENT_SKY))
+                        })
+                    }
+                    springTap(row, 0.96f)
+                    listCol.addView(row)
+                }
+                if (fontTab == 1 && hindiFonts.size <= 1) {
+                    listCol.addView(TextView(activity).apply {
+                        text = "Tip: Add Hindi .ttf fonts (like hi_kalam.ttf, hi_rozha.ttf, hi_amita.ttf) in app/src/main/assets/fonts/ and they will appear here automatically!"
+                        setTextColor(colTextSub()); textSize = 11f
+                        setPadding(dp(6), dp(4), dp(6), dp(6))
+                    })
+                }
+            }
+
+            btnTabEng.setOnClickListener { fontTab = 0; renderFontRows() }
+            btnTabHi.setOnClickListener { fontTab = 1; renderFontRows() }
+            updateDualPreview()
+            renderFontRows()
+
+            val btnApplyFonts = TextView(activity).apply {
+                text = "Apply & Sync Font (Both Sides)"
+                gravity = Gravity.CENTER; setTextColor(Color.WHITE); textSize = 13.6f; setTypeface(null, Typeface.BOLD)
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.LEFT_RIGHT,
+                    intArrayOf(Color.parseColor("#8B5CF6"), ACCENT_BLUE)
+                ).apply { cornerRadius = dp(16).toFloat() }
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                setOnClickListener {
+                    fDlg.dismiss()
+                    val finalKey = combineDualChatFontKey(selLatKey, selHiKey)
+                    val finalLabel = formatChatFontDisplayLabel(activity, finalKey)
+                    val finalTf = resolveChatTypeface(activity, finalKey)
+                    activeChatFontKey = finalKey
+                    activeChatTypeface = finalTf
+                    etMsg.typeface = finalTf
+                    roomLyricsKineticView.setTypeface(finalTf)
+                    changeAndSyncChatFont(activity, friend.uid, finalKey, finalLabel)
+                    rowViewCache.evictAll()
+                    hasCompletedInitialRender = false
+                    renderChatMessages(false)
+                    Toast.makeText(activity, "Chat font set to $finalLabel (synced!)", Toast.LENGTH_SHORT).show()
+                }
+            }
+            springTap(btnApplyFonts, 0.96f)
+            sheet.addView(btnApplyFonts)
+
             fDlg.setContentView(sheet)
             fDlg.window?.apply {
                 setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
@@ -13671,7 +13783,7 @@ internal object NovaChatUi {
                 soundRowSub.text = if (soundsOnNow) "Play send & receive tones inside chat" else "In-chat tones muted"
             }
 
-            val curFontNice = loadAvailableChatFonts(activity).firstOrNull { it.first == activeChatFontKey }?.second ?: "Default Clean"
+            val curFontNice = formatChatFontDisplayLabel(activity, activeChatFontKey)
             addSettingsRow(
                 iconKind = "font",
                 iconTint = Color.parseColor("#8B5CF6"),

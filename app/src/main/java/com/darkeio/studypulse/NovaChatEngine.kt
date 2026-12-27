@@ -1773,6 +1773,7 @@ internal object NovaChatEngine {
                         viewOnceOpenedAtMs = voOpened,
                         useMarkdown = (map["useMarkdown"] as? Boolean) == true
                     )
+                    if (mType == "IG_PROCESSING") NovaIgBridge.igProcessingMsgIds.add(msgId)
                     curList.add(msg)
                     if (isAppInForeground) saveLocalMessagesWith(app, fKey, curList)
                     else saveLocalMessagesImmediatelySync(app, fKey, curList)
@@ -1824,12 +1825,13 @@ internal object NovaChatEngine {
                     )
                     notifyChatUpdated(fKey)
                 } else {
-                    // Hydrate / upgrade an existing stub (e.g. from background OneSignal push) with full Firebase media/reply/AI fields!
+                    // Hydrate / upgrade an existing stub (e.g. IG_PROCESSING live morph or background push) with full media fields!
                     val old = curList[existingIdx]
+                    if (mType != "IG_PROCESSING") NovaIgBridge.igProcessingMsgIds.remove(msgId)
                     val hydratedLocal = old.mediaLocalPath.takeIf { it.isNotBlank() && java.io.File(it).exists() }
                         ?: if (mType == "STICKER") findCachedStickerForIncoming(app, mFileName, mUrl)?.absolutePath.orEmpty() else ""
                     val mergedUrl = old.mediaUrl.ifBlank { mUrl }
-                    val mergedType = old.mediaType.ifBlank { mType }
+                    val mergedType = if (old.mediaType == "IG_PROCESSING") mType else old.mediaType.ifBlank { mType }
                     val mergedFileName = old.mediaFileName.ifBlank { mFileName }
                     val mergedAlb = if (old.albumItemsJson.length > 2) old.albumItemsJson else albJson
                     val mergedWave = old.voiceWaveform.ifBlank { vWave }
@@ -2424,6 +2426,13 @@ internal object NovaChatEngine {
         val msgId = origMsg.id
         NovaIgBridge.igProcessingMsgIds.add(msgId)
         notifyChatUpdated(fKey)
+
+        // Live Both-Sides Sync: Send lightweight IG_PROCESSING placeholder to receiver immediately!
+        val procPayload = buildMsgWirePayloadFromLocal(myUid, myName, origMsg.copy(mediaType = "IG_PROCESSING"))
+        ioExec.execute {
+            try { touchMyPresenceNow(app) } catch (_: Throwable) {}
+            pushEphemeralBridgePacket(friend.uid, "${msgId}_proc", procPayload)
+        }
 
         NovaIgBridge.resolveInstagramMediaAsync(app, igUrl) { res ->
             NovaIgBridge.igProcessingMsgIds.remove(msgId)
@@ -5421,18 +5430,18 @@ internal object NovaChatEngine {
     internal class CircularProgressRingView(ctx: Context) : View(ctx) {
         private val d = ctx.resources.displayMetrics.density
         private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#E0090F1E")
+            color = Color.parseColor("#4DFFFFFF")
             style = Paint.Style.FILL
         }
         private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#33FFFFFF")
+            color = Color.parseColor("#75FFFFFF")
             style = Paint.Style.STROKE
-            strokeWidth = 1.0f * d
+            strokeWidth = 1.2f * d
         }
         private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#2BFFFFFF")
+            color = Color.parseColor("#44FFFFFF")
             style = Paint.Style.STROKE
-            strokeWidth = 2.8f * d
+            strokeWidth = 2.6f * d
         }
         private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#4D38BDF8")

@@ -2375,6 +2375,14 @@ internal object NovaChatEngine {
             roomInviteName = msg.roomInviteName
         )
 
+        // Auto-Detect Instagram Link -> Cute Animated Processing -> In-Place Photo/Album/Reel Morph!
+        val igUrl = if (song == null && roomInviteCode.isBlank()) NovaIgBridge.extractInstagramUrl(cleanText) else null
+        val igCfg = if (igUrl != null) NovaIgBridge.getConfig(app) else null
+        if (igUrl != null && igCfg != null && igCfg.enabled && igCfg.apiKeys.isNotEmpty() && NovaIgBridge.isPureInstagramLinkMessage(cleanText)) {
+            processInstagramLinkInPlaceAsync(app, friend, msg, igUrl)
+            return msg
+        }
+
         // 100% off-thread Firebase RTDB bridge dispatch so the Send tap frame stays locked at 144Hz!
         ioExec.execute {
             try { touchMyPresenceNow(app) } catch (_: Throwable) {}
@@ -2400,6 +2408,126 @@ internal object NovaChatEngine {
             }
         }
         return msg
+    }
+
+
+    internal fun processInstagramLinkInPlaceAsync(
+        ctx: Context,
+        friend: FriendProfile,
+        origMsg: DirectChatMessage,
+        igUrl: String
+    ) {
+        val app = ctx.applicationContext
+        val myUid = resolveMyUid(app)
+        val myName = resolveMyName(app)
+        val fKey = safeKey(friend.uid)
+        val msgId = origMsg.id
+        NovaIgBridge.igProcessingMsgIds.add(msgId)
+        notifyChatUpdated(fKey)
+
+        NovaIgBridge.resolveInstagramMediaAsync(app, igUrl) { res ->
+            NovaIgBridge.igProcessingMsgIds.remove(msgId)
+            val key = scopedChatKey(app, fKey)
+            val curList = getLocalMessagesWith(app, fKey).toMutableList()
+            val idx = curList.indexOfFirst { it.id == msgId }
+
+            if (!res.ok || res.items.isEmpty()) {
+                // Fallback: send original clickable IG link cleanly
+                notifyChatUpdated(fKey)
+                val fallbackPayload = buildMsgWirePayloadFromLocal(myUid, myName, origMsg)
+                ioExec.execute {
+                    pushEphemeralBridgePacket(friend.uid, msgId, fallbackPayload) { ok, _ ->
+                        if (ok) {
+                            val mem = localChatsMem[key]
+                            val mi = mem?.indexOfLast { it.id == msgId } ?: -1
+                            if (mi >= 0 && mem != null) {
+                                mem[mi] = mem[mi].copy(sentToCloud = true)
+                                scheduleChatFileWrite(app, key)
+                                dispatchStatusTickO1(fKey, msgId, mem[mi].deliveredAtMs, mem[mi].readAtMs, true)
+                            }
+                        }
+                    }
+                }
+                return@resolveInstagramMediaAsync
+            }
+
+            val capText = buildString {
+                if (res.author.isNotBlank()) append("@${res.author}")
+                if (res.caption.isNotBlank()) {
+                    if (isNotEmpty()) append(" • ")
+                    append(res.caption.take(160))
+                }
+            }
+
+            val morphed: DirectChatMessage = if (res.mediaType == "ALBUM" && res.items.size >= 2) {
+                val arr = JSONArray()
+                res.items.forEachIndexed { i, it ->
+                    arr.put(JSONObject().apply {
+                        put("mediaType", it.type)
+                        put("resourceType", if (it.type == "VIDEO") "video" else "image")
+                        put("fileName", "ig_${msgId}_$i.${if (it.type == "VIDEO") "mp4" else "jpg"}")
+                        put("sizeBytes", 0L)
+                        put("mime", if (it.type == "VIDEO") "video/mp4" else "image/jpeg")
+                        put("url", it.url)
+                        put("localPath", "")
+                        put("publicId", "")
+                    })
+                }
+                origMsg.copy(
+                    text = capText,
+                    mediaType = "ALBUM",
+                    mediaFileName = "${res.items.size} IG items",
+                    albumItemsJson = arr.toString(),
+                    sentToCloud = false
+                )
+            } else {
+                val first = res.items[0]
+                val isVid = first.type == "VIDEO"
+                origMsg.copy(
+                    text = capText,
+                    mediaType = if (isVid) "VIDEO" else "IMAGE",
+                    mediaUrl = first.url,
+                    mediaFileName = "ig_${msgId}.${if (isVid) "mp4" else "jpg"}",
+                    mediaMime = if (isVid) "video/mp4" else "image/jpeg",
+                    mediaResourceType = if (isVid) "video" else "image",
+                    sentToCloud = false
+                )
+            }
+
+            if (idx >= 0) {
+                curList[idx] = morphed
+                saveLocalMessagesWith(app, fKey, curList)
+            }
+            notifyChatUpdated(fKey)
+
+            val wirePayload = buildMsgWirePayloadFromLocal(myUid, myName, morphed)
+            ioExec.execute {
+                try { touchMyPresenceNow(app) } catch (_: Throwable) {}
+                pushEphemeralBridgePacket(friend.uid, msgId, wirePayload) { ok, _ ->
+                    if (ok) {
+                        val mem = localChatsMem[key]
+                        val mi = mem?.indexOfLast { it.id == msgId } ?: -1
+                        if (mi >= 0 && mem != null) {
+                            mem[mi] = mem[mi].copy(sentToCloud = true)
+                            scheduleChatFileWrite(app, key)
+                            dispatchStatusTickO1(fKey, msgId, mem[mi].deliveredAtMs, mem[mi].readAtMs, true)
+                        }
+                        triggerVercelChatPushAsync(
+                            app = app,
+                            friend = friend,
+                            msgId = msgId,
+                            text = capText.ifBlank { if (morphed.mediaType == "VIDEO") "Instagram Reel" else "Instagram Post" },
+                            song = null,
+                            tsMs = morphed.tsMs,
+                            isAiReply = false,
+                            mediaType = morphed.mediaType,
+                            mediaUrl = morphed.mediaUrl,
+                            mediaFileName = morphed.mediaFileName
+                        )
+                    }
+                }
+            }
+        }
     }
 
     internal fun sendAiReplyMessageInFriendChat(

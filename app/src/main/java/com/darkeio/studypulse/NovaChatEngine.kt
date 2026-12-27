@@ -209,6 +209,48 @@ internal object NovaChatEngine {
     internal val mediaTransferIsDownload = ConcurrentHashMap<String, Boolean>()
     internal val mediaTransferErrors = ConcurrentHashMap<String, String>()
     internal val cancelledMediaTransfers = ConcurrentHashMap.newKeySet<String>()
+    internal val activeMediaTransferConns = ConcurrentHashMap<String, MutableSet<HttpURLConnection>>()
+
+    internal fun registerTransferConn(msgId: String, conn: HttpURLConnection) {
+        if (msgId.isBlank()) return
+        activeMediaTransferConns.computeIfAbsent(msgId) { ConcurrentHashMap.newKeySet() }.add(conn)
+    }
+
+    internal fun unregisterTransferConn(msgId: String, conn: HttpURLConnection?) {
+        if (msgId.isBlank() || conn == null) return
+        activeMediaTransferConns[msgId]?.remove(conn)
+    }
+
+    internal fun cancelMediaTransferNow(ctx: Context, friendUid: String, msgId: String) {
+        if (msgId.isBlank()) return
+        val app = ctx.applicationContext
+        val fKey = safeKey(friendUid)
+        cancelledMediaTransfers.add(msgId)
+        val wasDownload = mediaTransferIsDownload.remove(msgId) == true
+        mediaTransferProgress.remove(msgId)
+        mediaTransferLabel.remove(msgId)
+        mediaTransferErrors.remove(msgId)
+
+        val conns = activeMediaTransferConns.remove(msgId)?.toList().orEmpty()
+        if (conns.isNotEmpty()) {
+            ioExec.execute {
+                for (c in conns) {
+                    try { c.disconnect() } catch (_: Throwable) {}
+                }
+            }
+        }
+
+        // If this was an outgoing upload that hasn't been sent yet, remove the unsent placeholder cleanly!
+        if (!wasDownload) {
+            val cur = getLocalMessagesWith(app, fKey).toMutableList()
+            val idx = cur.indexOfFirst { it.id == msgId && !it.sentToCloud }
+            if (idx >= 0) {
+                cur.removeAt(idx)
+                saveLocalMessagesWith(app, fKey, cur)
+            }
+        }
+        notifyChatUpdated(fKey)
+    }
     internal val mediaProgressListeners = CopyOnWriteArrayList<(String, Int, String) -> Unit>()
     internal val chatFontCache = ConcurrentHashMap<String, Typeface>()
     internal val chatFontChangeListeners = CopyOnWriteArrayList<(String, String) -> Unit>()
@@ -3844,6 +3886,430 @@ internal object NovaChatEngine {
         }
     }
 
+    internal data class VideoMetaInfo(
+        val width: Int,
+        val height: Int,
+        val durationMs: Long
+    )
+
+    internal val videoMetaCache = ConcurrentHashMap<String, VideoMetaInfo>()
+    private val videoMetaPendingKeys = ConcurrentHashMap.newKeySet<String>()
+
+    internal fun formatVideoDurationShort(ms: Long): String {
+        if (ms <= 0L) return ""
+        val totalSec = ((ms + 500L) / 1000L).coerceAtLeast(1L)
+        val mins = totalSec / 60L
+        val secs = totalSec % 60L
+        return String.format(Locale.ENGLISH, "%d:%02d", mins, secs)
+    }
+
+    internal fun resolveLocalVideoMeta(path: String): VideoMetaInfo? {
+        if (path.isBlank()) return null
+        videoMetaCache[path]?.let { return it }
+        val f = java.io.File(path)
+        if (!f.exists() || f.length() < 256L) return null
+        val mmr = android.media.MediaMetadataRetriever()
+        return try {
+            mmr.setDataSource(path)
+            var w = mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+            var h = mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+            val rot = mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+            val dur = mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+            if (rot == 90 || rot == 270) {
+                val t = w; w = h; h = t
+            }
+            if (w > 0 && h > 0) {
+                VideoMetaInfo(w, h, dur).also { videoMetaCache[path] = it }
+            } else if (dur > 0L) {
+                VideoMetaInfo(0, 0, dur).also { videoMetaCache[path] = it }
+            } else null
+        } catch (_: Throwable) {
+            null
+        } finally {
+            try { mmr.release() } catch (_: Throwable) {}
+        }
+    }
+
+    internal fun resolveVideoMetaAsync(
+        cacheKey: String,
+        localPath: String,
+        remoteUrl: String,
+        onReady: (VideoMetaInfo) -> Unit
+    ) {
+        val hit = (if (localPath.isNotBlank()) videoMetaCache[localPath] else null)
+            ?: videoMetaCache[cacheKey]
+            ?: (if (remoteUrl.startsWith("http")) videoMetaCache[remoteUrl] else null)
+        if (hit != null) {
+            mainHandler.post { onReady(hit) }
+            return
+        }
+        val keyLock = cacheKey.ifBlank { localPath.ifBlank { remoteUrl } }
+        if (keyLock.isBlank() || !videoMetaPendingKeys.add(keyLock)) return
+        mediaIoExec.execute {
+            var res: VideoMetaInfo? = null
+            try {
+                if (localPath.isNotBlank() && java.io.File(localPath).exists()) {
+                    res = resolveLocalVideoMeta(localPath)
+                }
+                if (res == null && remoteUrl.startsWith("http")) {
+                    val mmr = android.media.MediaMetadataRetriever()
+                    try {
+                        mmr.setDataSource(remoteUrl, hashMapOf("User-Agent" to "Mozilla/5.0"))
+                        var w = mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+                        var h = mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+                        val rot = mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+                        val dur = mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                        if (rot == 90 || rot == 270) {
+                            val t = w; w = h; h = t
+                        }
+                        if (w > 0 && h > 0) res = VideoMetaInfo(w, h, dur)
+                        else if (dur > 0L) res = VideoMetaInfo(0, 0, dur)
+                    } catch (_: Throwable) {
+                    } finally {
+                        try { mmr.release() } catch (_: Throwable) {}
+                    }
+                }
+                res?.let { v ->
+                    if (cacheKey.isNotBlank()) videoMetaCache[cacheKey] = v
+                    if (localPath.isNotBlank()) videoMetaCache[localPath] = v
+                    if (remoteUrl.startsWith("http")) videoMetaCache[remoteUrl] = v
+                }
+            } finally {
+                videoMetaPendingKeys.remove(keyLock)
+            }
+            val finalMeta = res
+            if (finalMeta != null) {
+                mainHandler.post { onReady(finalMeta) }
+            }
+        }
+    }
+
+    internal data class GalleryMediaItem(
+        val uri: Uri,
+        val isVideo: Boolean,
+        val durationMs: Long,
+        val dateAddedSec: Long
+    )
+
+    internal fun hasGalleryReadPermission(ctx: Context): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED ||
+                ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED
+        } else {
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+        }
+    }
+
+    internal fun queryRecentGalleryMediaAsync(
+        ctx: Context,
+        limit: Int = 120,
+        onLoaded: (List<GalleryMediaItem>) -> Unit
+    ) {
+        val app = ctx.applicationContext
+        ioExec.execute {
+            val out = ArrayList<GalleryMediaItem>(limit)
+            try {
+                val imgProj = arrayOf(
+                    android.provider.MediaStore.Images.Media._ID,
+                    android.provider.MediaStore.Images.Media.DATE_ADDED
+                )
+                app.contentResolver.query(
+                    android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                    imgProj, null, null,
+                    "${android.provider.MediaStore.Images.Media.DATE_ADDED} DESC"
+                )?.use { c ->
+                    val idCol = c.getColumnIndexOrThrow(android.provider.MediaStore.Images.Media._ID)
+                    val dtCol = c.getColumnIndexOrThrow(android.provider.MediaStore.Images.Media.DATE_ADDED)
+                    var n = 0
+                    while (c.moveToNext() && n < limit) {
+                        val id = c.getLong(idCol)
+                        val dt = c.getLong(dtCol)
+                        val u = android.content.ContentUris.withAppendedId(
+                            android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id
+                        )
+                        out.add(GalleryMediaItem(u, isVideo = false, durationMs = 0L, dateAddedSec = dt))
+                        n++
+                    }
+                }
+            } catch (_: Throwable) {}
+            try {
+                val vidProj = arrayOf(
+                    android.provider.MediaStore.Video.Media._ID,
+                    android.provider.MediaStore.Video.Media.DATE_ADDED,
+                    android.provider.MediaStore.Video.Media.DURATION
+                )
+                app.contentResolver.query(
+                    android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                    vidProj, null, null,
+                    "${android.provider.MediaStore.Video.Media.DATE_ADDED} DESC"
+                )?.use { c ->
+                    val idCol = c.getColumnIndexOrThrow(android.provider.MediaStore.Video.Media._ID)
+                    val dtCol = c.getColumnIndexOrThrow(android.provider.MediaStore.Video.Media.DATE_ADDED)
+                    val durCol = c.getColumnIndexOrThrow(android.provider.MediaStore.Video.Media.DURATION)
+                    var n = 0
+                    while (c.moveToNext() && n < (limit / 2).coerceAtLeast(30)) {
+                        val id = c.getLong(idCol)
+                        val dt = c.getLong(dtCol)
+                        val dur = c.getLong(durCol)
+                        val u = android.content.ContentUris.withAppendedId(
+                            android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id
+                        )
+                        out.add(GalleryMediaItem(u, isVideo = true, durationMs = dur, dateAddedSec = dt))
+                        n++
+                    }
+                }
+            } catch (_: Throwable) {}
+            val sorted = out.sortedByDescending { it.dateAddedSec }.take(limit)
+            mainHandler.post { onLoaded(sorted) }
+        }
+    }
+
+    /**
+     * Native Zero-Dependency Camera2 Live Preview + Still Capture View (for Telegram Attach Grid Tile & Full-Screen Camera!)
+     */
+    internal class LiveCameraPreviewView(ctx: Context, private val enableCapture: Boolean = false) : android.view.TextureView(ctx) {
+        private var cameraDevice: android.hardware.camera2.CameraDevice? = null
+        private var captureSession: android.hardware.camera2.CameraCaptureSession? = null
+        private var previewBuilder: android.hardware.camera2.CaptureRequest.Builder? = null
+        private var imageReader: android.media.ImageReader? = null
+        private var bgThread: android.os.HandlerThread? = null
+        private var bgHandler: Handler? = null
+        private var previewSizeW = 1280
+        private var previewSizeH = 720
+        private var sensorOrientation = 90
+        private var pendingCaptureFile: java.io.File? = null
+        private var pendingCaptureCb: ((java.io.File?) -> Unit)? = null
+
+        var lensFacing: Int = android.hardware.camera2.CameraCharacteristics.LENS_FACING_BACK
+            private set
+        var flashEnabled: Boolean = false
+            private set
+        @Volatile private var started = false
+
+        init {
+            surfaceTextureListener = object : SurfaceTextureListener {
+                override fun onSurfaceTextureAvailable(surface: android.graphics.SurfaceTexture, w: Int, h: Int) {
+                    if (started) openCameraInternal(w, h)
+                }
+                override fun onSurfaceTextureSizeChanged(surface: android.graphics.SurfaceTexture, w: Int, h: Int) {
+                    applyCenterCropMatrix(w, h)
+                }
+                override fun onSurfaceTextureDestroyed(surface: android.graphics.SurfaceTexture): Boolean {
+                    closeCameraInternal()
+                    return true
+                }
+                override fun onSurfaceTextureUpdated(surface: android.graphics.SurfaceTexture) {}
+            }
+        }
+
+        fun startCamera(facing: Int = lensFacing) {
+            lensFacing = facing
+            started = true
+            if (isAvailable) {
+                openCameraInternal(width.coerceAtLeast(320), height.coerceAtLeast(320))
+            }
+        }
+
+        fun stopCamera() {
+            started = false
+            closeCameraInternal()
+        }
+
+        fun switchCamera() {
+            val next = if (lensFacing == android.hardware.camera2.CameraCharacteristics.LENS_FACING_BACK)
+                android.hardware.camera2.CameraCharacteristics.LENS_FACING_FRONT
+            else android.hardware.camera2.CameraCharacteristics.LENS_FACING_BACK
+            closeCameraInternal()
+            startCamera(next)
+        }
+
+        fun toggleFlash(): Boolean {
+            flashEnabled = !flashEnabled
+            try {
+                previewBuilder?.set(
+                    android.hardware.camera2.CaptureRequest.FLASH_MODE,
+                    if (flashEnabled) android.hardware.camera2.CaptureRequest.FLASH_MODE_TORCH
+                    else android.hardware.camera2.CaptureRequest.FLASH_MODE_OFF
+                )
+                previewBuilder?.build()?.let { req ->
+                    captureSession?.setRepeatingRequest(req, null, bgHandler)
+                }
+            } catch (_: Throwable) {}
+            return flashEnabled
+        }
+
+        fun capturePhotoToFile(dstFile: java.io.File, onCaptured: (java.io.File?) -> Unit) {
+            val dev = cameraDevice
+            val sess = captureSession
+            val ir = imageReader
+            if (dev == null || sess == null || ir == null) {
+                mainHandler.post { onCaptured(null) }
+                return
+            }
+            pendingCaptureFile = dstFile
+            pendingCaptureCb = onCaptured
+            try {
+                val capReq = dev.createCaptureRequest(android.hardware.camera2.CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
+                    addTarget(ir.surface)
+                    set(
+                        android.hardware.camera2.CaptureRequest.CONTROL_AF_MODE,
+                        android.hardware.camera2.CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE
+                    )
+                    set(
+                        android.hardware.camera2.CaptureRequest.FLASH_MODE,
+                        if (flashEnabled) android.hardware.camera2.CaptureRequest.FLASH_MODE_SINGLE
+                        else android.hardware.camera2.CaptureRequest.FLASH_MODE_OFF
+                    )
+                    set(android.hardware.camera2.CaptureRequest.JPEG_ORIENTATION, sensorOrientation)
+                }
+                sess.capture(capReq.build(), null, bgHandler)
+            } catch (_: Throwable) {
+                val cb = pendingCaptureCb
+                pendingCaptureCb = null
+                pendingCaptureFile = null
+                mainHandler.post { cb?.invoke(null) }
+            }
+        }
+
+        private fun applyCenterCropMatrix(viewW: Int, viewH: Int) {
+            if (viewW <= 0 || viewH <= 0 || previewSizeW <= 0 || previewSizeH <= 0) return
+            val bufW = if (sensorOrientation == 90 || sensorOrientation == 270) previewSizeH.toFloat() else previewSizeW.toFloat()
+            val bufH = if (sensorOrientation == 90 || sensorOrientation == 270) previewSizeW.toFloat() else previewSizeH.toFloat()
+            val scaleX = viewW.toFloat() / bufW
+            val scaleY = viewH.toFloat() / bufH
+            val scale = maxOf(scaleX, scaleY)
+            val mx = android.graphics.Matrix()
+            mx.setScale((bufW * scale) / viewW.toFloat(), (bufH * scale) / viewH.toFloat(), viewW * 0.5f, viewH * 0.5f)
+            post { setTransform(mx) }
+        }
+
+        @SuppressLint("MissingPermission")
+        private fun openCameraInternal(viewW: Int, viewH: Int) {
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return
+            closeCameraInternal()
+            try {
+                val cm = context.getSystemService(Context.CAMERA_SERVICE) as? android.hardware.camera2.CameraManager ?: return
+                var chosenId: String? = null
+                for (cid in cm.cameraIdList) {
+                    val ch = cm.getCameraCharacteristics(cid)
+                    val fac = ch.get(android.hardware.camera2.CameraCharacteristics.LENS_FACING)
+                    if (fac == lensFacing) { chosenId = cid; break }
+                }
+                if (chosenId == null) chosenId = cm.cameraIdList.firstOrNull() ?: return
+                val chars = cm.getCameraCharacteristics(chosenId)
+                sensorOrientation = chars.get(android.hardware.camera2.CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
+                val map = chars.get(android.hardware.camera2.CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+                val sizes = map?.getOutputSizes(android.graphics.SurfaceTexture::class.java).orEmpty()
+                val bestPrev = sizes.filter { it.width <= 1600 && it.height <= 1200 }
+                    .maxByOrNull { it.width * it.height } ?: sizes.firstOrNull()
+                if (bestPrev != null) {
+                    previewSizeW = bestPrev.width
+                    previewSizeH = bestPrev.height
+                }
+
+                val th = android.os.HandlerThread("NovaLiveCam_${System.nanoTime()}").apply { start() }
+                bgThread = th
+                val h = Handler(th.looper)
+                bgHandler = h
+
+                if (enableCapture) {
+                    val jpegSizes = map?.getOutputSizes(android.graphics.ImageFormat.JPEG).orEmpty()
+                    val bestCap = jpegSizes.filter { it.width <= 2400 && it.height <= 2400 }
+                        .maxByOrNull { it.width * it.height } ?: jpegSizes.firstOrNull()
+                    val cw = bestCap?.width ?: 1920
+                    val ch = bestCap?.height ?: 1080
+                    imageReader = android.media.ImageReader.newInstance(cw, ch, android.graphics.ImageFormat.JPEG, 2).apply {
+                        setOnImageAvailableListener({ reader ->
+                            var img: android.media.Image? = null
+                            var outF: java.io.File? = null
+                            try {
+                                img = reader.acquireLatestImage()
+                                val dst = pendingCaptureFile
+                                if (img != null && dst != null) {
+                                    val buf = img.planes[0].buffer
+                                    val bytes = ByteArray(buf.remaining())
+                                    buf.get(bytes)
+                                    java.io.FileOutputStream(dst).use { fos -> fos.write(bytes) }
+                                    if (dst.exists() && dst.length() > 512L) outF = dst
+                                }
+                            } catch (_: Throwable) {
+                            } finally {
+                                try { img?.close() } catch (_: Throwable) {}
+                            }
+                            val cb = pendingCaptureCb
+                            pendingCaptureCb = null
+                            pendingCaptureFile = null
+                            mainHandler.post { cb?.invoke(outF) }
+                        }, h)
+                    }
+                }
+
+                cm.openCamera(chosenId, object : android.hardware.camera2.CameraDevice.StateCallback() {
+                    override fun onOpened(camera: android.hardware.camera2.CameraDevice) {
+                        if (!started || !isAvailable) {
+                            try { camera.close() } catch (_: Throwable) {}
+                            return
+                        }
+                        cameraDevice = camera
+                        try {
+                            val st = surfaceTexture ?: return
+                            st.setDefaultBufferSize(previewSizeW, previewSizeH)
+                            applyCenterCropMatrix(width.coerceAtLeast(viewW), height.coerceAtLeast(viewH))
+                            val prevSurface = android.view.Surface(st)
+                            val surfaces = ArrayList<android.view.Surface>().apply {
+                                add(prevSurface)
+                                imageReader?.surface?.let { add(it) }
+                            }
+                            val builder = camera.createCaptureRequest(android.hardware.camera2.CameraDevice.TEMPLATE_PREVIEW).apply {
+                                addTarget(prevSurface)
+                                set(
+                                    android.hardware.camera2.CaptureRequest.CONTROL_AF_MODE,
+                                    android.hardware.camera2.CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE
+                                )
+                            }
+                            previewBuilder = builder
+                            @Suppress("DEPRECATION")
+                            camera.createCaptureSession(surfaces, object : android.hardware.camera2.CameraCaptureSession.StateCallback() {
+                                override fun onConfigured(session: android.hardware.camera2.CameraCaptureSession) {
+                                    if (!started || cameraDevice == null) return
+                                    captureSession = session
+                                    try { session.setRepeatingRequest(builder.build(), null, bgHandler) } catch (_: Throwable) {}
+                                }
+                                override fun onConfigureFailed(session: android.hardware.camera2.CameraCaptureSession) {}
+                            }, h)
+                        } catch (_: Throwable) {}
+                    }
+                    override fun onDisconnected(camera: android.hardware.camera2.CameraDevice) {
+                        try { camera.close() } catch (_: Throwable) {}
+                        if (cameraDevice === camera) cameraDevice = null
+                    }
+                    override fun onError(camera: android.hardware.camera2.CameraDevice, error: Int) {
+                        try { camera.close() } catch (_: Throwable) {}
+                        if (cameraDevice === camera) cameraDevice = null
+                    }
+                }, h)
+            } catch (_: Throwable) {}
+        }
+
+        private fun closeCameraInternal() {
+            try { captureSession?.close() } catch (_: Throwable) {}
+            captureSession = null
+            try { cameraDevice?.close() } catch (_: Throwable) {}
+            cameraDevice = null
+            try { imageReader?.close() } catch (_: Throwable) {}
+            imageReader = null
+            previewBuilder = null
+            try { bgThread?.quitSafely() } catch (_: Throwable) {}
+            bgThread = null
+            bgHandler = null
+        }
+
+        override fun onDetachedFromWindow() {
+            stopCamera()
+            super.onDetachedFromWindow()
+        }
+    }
+
     internal fun inferMimeFromFileName(fileName: String): String {
         val ext = fileName.substringAfterLast('.', "").lowercase(Locale.ENGLISH)
         return when (ext) {
@@ -3914,6 +4380,7 @@ internal object NovaChatEngine {
         origName: String,
         mediaType: String,
         expectedBytes: Long = -1L,
+        forceOriginalHd: Boolean = false,
         onPrepProgress: ((Int) -> Unit)? = null
     ): java.io.File? {
         val dir = getChatMediaDir(ctx)
@@ -3957,20 +4424,25 @@ internal object NovaChatEngine {
             }
             if (!targetFile.exists() || targetFile.length() <= 0L) return null
 
-            // Fast-path: Non-images or already-lightweight photos (<= 1.6MB) or animated GIF/WebP/PNG stay 100% untouched!
-            val isAnimImg = safeBase.endsWith(".gif", true) || safeBase.endsWith(".webp", true) || safeBase.endsWith(".png", true)
-            if (mediaType != "IMAGE" || (isAnimImg && targetFile.length() <= CHAT_IMAGE_COMPRESS_THRESHOLD_BYTES) || targetFile.length() <= 1_650_000L) {
+            // Fast-path: Non-images, animated GIF/WebP, or small photos stay untouched!
+            val isAnimImg = safeBase.endsWith(".gif", true) || safeBase.endsWith(".webp", true)
+            val skipThreshold = if (forceOriginalHd) 2_400_000L else 320_000L
+            if (mediaType != "IMAGE" || isAnimImg || targetFile.length() <= skipThreshold) {
                 return targetFile
             }
 
-            // Ultra-Fast Crisp HD Optimize (> 1.6MB photos -> crisp 2048px JPEG q=86 -> ~400KB, uploads 10x faster!)
+            // Ultra-Fast Telegram-Style Optimize:
+            // Standard mode: 1600px crisp JPEG q=82 (~180-280KB -> uploads 10x faster on mobile!)
+            // HD toggle ON: 2400px crisp JPEG q=90 (high-detail original!)
+            val maxDimTarget = if (forceOriginalHd) 2400 else 1600
+            val maxBytesTarget = if (forceOriginalHd) 3_200_000L else 620_000L
             val optsBounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(targetFile.absolutePath, optsBounds)
             val bw = optsBounds.outWidth; val bh = optsBounds.outHeight
             if (bw > 0 && bh > 0) {
                 var sample = 1
                 val maxEdge = maxOf(bw, bh)
-                while (maxEdge / sample > 2200) sample *= 2
+                while (maxEdge / sample > maxDimTarget + 200) sample *= 2
                 var decoded = BitmapFactory.decodeFile(targetFile.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample })
                 if (decoded != null) {
                     try {
@@ -3989,18 +4461,19 @@ internal object NovaChatEngine {
                         }
                     } catch (_: Throwable) {}
                     val curMax = maxOf(decoded.width, decoded.height)
-                    if (curMax > 2048) {
-                        val sc = 2048f / curMax.toFloat()
+                    if (curMax > maxDimTarget) {
+                        val sc = maxDimTarget.toFloat() / curMax.toFloat()
                         val scaled = Bitmap.createScaledBitmap(decoded, (decoded.width * sc).toInt().coerceAtLeast(16), (decoded.height * sc).toInt().coerceAtLeast(16), true)
                         if (scaled !== decoded) { decoded.recycle(); decoded = scaled }
                     }
                     val jpgOut = java.io.File(dir, "${msgId}_hd_${safeBase.substringBeforeLast('.')}.jpg")
-                    var quality = 86
-                    while (quality >= 68) {
+                    var quality = if (forceOriginalHd) 90 else 82
+                    val minQ = if (forceOriginalHd) 78 else 66
+                    while (quality >= minQ) {
                         java.io.BufferedOutputStream(java.io.FileOutputStream(jpgOut), 64 * 1024).use { bos ->
                             decoded.compress(Bitmap.CompressFormat.JPEG, quality, bos)
                         }
-                        if (jpgOut.length() <= 2_400_000L || targetFile.length() <= CHAT_IMAGE_COMPRESS_THRESHOLD_BYTES) break
+                        if (jpgOut.length() <= maxBytesTarget) break
                         quality -= 8
                     }
                     try { decoded.recycle() } catch (_: Throwable) {}
@@ -4055,6 +4528,7 @@ internal object NovaChatEngine {
                         conn = (URL(u).openConnection() as HttpURLConnection).apply {
                             connectTimeout = 15_000; readTimeout = 90_000; instanceFollowRedirects = true
                         }
+                        registerTransferConn(msg.id, conn)
                         if (conn.responseCode in 200..299) {
                             val itemLen = conn.contentLengthLong.takeIf { it > 0L } ?: item.optLong("sizeBytes", 0L).coerceAtLeast(1L)
                             conn.inputStream.use { ins ->
@@ -4086,6 +4560,7 @@ internal object NovaChatEngine {
                         }
                     } catch (_: Throwable) {
                     } finally {
+                        unregisterTransferConn(msg.id, conn)
                         try { conn?.disconnect() } catch (_: Throwable) {}
                     }
                 }
@@ -4116,6 +4591,7 @@ internal object NovaChatEngine {
         file: java.io.File,
         resourceType: String,
         mimeType: String,
+        cancelMsgId: String = "",
         onProgress: (Int) -> Unit
     ): Triple<String, String, String>? {
         val boundary = "----NovaPulseBoundary${System.currentTimeMillis()}"
@@ -4134,19 +4610,21 @@ internal object NovaChatEngine {
         val tailBytes = "\r\n--$boundary--\r\n".toByteArray(Charsets.UTF_8)
         val fileBytesLen = file.length().coerceAtLeast(1L)
         val exactContentLen = headBytes.size.toLong() + fileBytesLen + tailBytes.size.toLong()
-        val chunkSize = when {
-            fileBytesLen <= 256L * 1024L -> 32 * 1024
-            fileBytesLen <= 3L * 1024L * 1024L -> 64 * 1024
-            else -> 128 * 1024
-        }
+        val chunkSize = if (fileBytesLen <= 256L * 1024L) 64 * 1024 else 128 * 1024
 
         var lastErr: Throwable? = null
         for (attempt in 0..1) {
+            if (cancelMsgId.isNotBlank() && cancelledMediaTransfers.contains(cancelMsgId)) {
+                throw java.util.concurrent.CancellationException("Cancelled")
+            }
             var conn: HttpURLConnection? = null
             var keepAliveOk = false
             try {
                 if (attempt > 0) {
                     try { Thread.sleep(350L) } catch (_: Throwable) {}
+                    if (cancelMsgId.isNotBlank() && cancelledMediaTransfers.contains(cancelMsgId)) {
+                        throw java.util.concurrent.CancellationException("Cancelled")
+                    }
                 }
                 onProgress(12)
                 conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
@@ -4160,7 +4638,8 @@ internal object NovaChatEngine {
                     setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
                     setRequestProperty("Connection", "keep-alive")
                 }
-                java.io.BufferedOutputStream(conn.outputStream, 64 * 1024).use { out ->
+                registerTransferConn(cancelMsgId, conn)
+                java.io.BufferedOutputStream(conn.outputStream, 128 * 1024).use { out ->
                     onProgress(16)
                     out.write(headBytes)
                     java.io.BufferedInputStream(java.io.FileInputStream(file), chunkSize).use { fis ->
@@ -4168,6 +4647,9 @@ internal object NovaChatEngine {
                         var sent = 0L
                         var lastPct = 16
                         while (true) {
+                            if (cancelMsgId.isNotBlank() && cancelledMediaTransfers.contains(cancelMsgId)) {
+                                throw java.util.concurrent.CancellationException("Cancelled")
+                            }
                             val r = fis.read(buf)
                             if (r <= 0) break
                             out.write(buf, 0, r)
@@ -4179,8 +4661,14 @@ internal object NovaChatEngine {
                             }
                         }
                     }
+                    if (cancelMsgId.isNotBlank() && cancelledMediaTransfers.contains(cancelMsgId)) {
+                        throw java.util.concurrent.CancellationException("Cancelled")
+                    }
                     out.write(tailBytes)
                     out.flush()
+                }
+                if (cancelMsgId.isNotBlank() && cancelledMediaTransfers.contains(cancelMsgId)) {
+                    throw java.util.concurrent.CancellationException("Cancelled")
                 }
                 onProgress(96)
                 val code = conn.responseCode
@@ -4206,13 +4694,19 @@ internal object NovaChatEngine {
                     }
                     throw RuntimeException(errMsg.ifBlank { "Upload failed (HTTP $code)" })
                 }
+            } catch (e: java.util.concurrent.CancellationException) {
+                throw e
             } catch (e: Throwable) {
+                if (cancelMsgId.isNotBlank() && cancelledMediaTransfers.contains(cancelMsgId)) {
+                    throw java.util.concurrent.CancellationException("Cancelled")
+                }
                 lastErr = e
                 if (attempt == 0 && (e is java.io.IOException || e is java.net.SocketTimeoutException)) {
                     continue
                 }
                 throw e
             } finally {
+                unregisterTransferConn(cancelMsgId, conn)
                 if (!keepAliveOk) {
                     try { conn?.disconnect() } catch (_: Throwable) {}
                 }
@@ -4394,6 +4888,7 @@ internal object NovaChatEngine {
                     readTimeout = 90_000
                     instanceFollowRedirects = true
                 }
+                registerTransferConn(msg.id, conn)
                 if (conn.responseCode in 200..299) {
                     val total = conn.contentLengthLong.takeIf { it > 0L } ?: msg.mediaSizeBytes.coerceAtLeast(1L)
                     conn.inputStream.use { ins ->
@@ -4439,6 +4934,7 @@ internal object NovaChatEngine {
                 }
             } catch (_: Throwable) {
             } finally {
+                unregisterTransferConn(msg.id, conn)
                 try { conn?.disconnect() } catch (_: Throwable) {}
                 mediaTransferProgress.remove(msg.id)
                 mediaTransferLabel.remove(msg.id)
@@ -4476,7 +4972,8 @@ internal object NovaChatEngine {
         replyToSender: String = "",
         replyToPreview: String = "",
         replyIsQuote: Boolean = false,
-        isViewOnce: Boolean = false
+        isViewOnce: Boolean = false,
+        forceOriginalHd: Boolean = false
     ) {
         val app = activity.applicationContext
         val myUid = resolveMyUid(app)
@@ -4542,7 +5039,8 @@ internal object NovaChatEngine {
                 try {
                     dispatchMediaProgressInPlace(msgId, 4, "Preparing 0/$nItems")
                     visualBatch.forEachIndexed { i, (u, meta, types) ->
-                        val localF = prepareLocalMediaFileForSend(app, u, "${msgId}_$i", meta.first, types.first, meta.second)
+                        if (cancelledMediaTransfers.contains(msgId)) throw java.util.concurrent.CancellationException("Cancelled")
+                        val localF = prepareLocalMediaFileForSend(app, u, "${msgId}_$i", meta.first, types.first, meta.second, forceOriginalHd = forceOriginalHd)
                             ?: throw RuntimeException("\"${meta.first}\" exceeds limit")
                         dispatchMediaProgressInPlace(msgId, (5 + ((i + 1) * 10) / nItems).coerceAtMost(15), "Ready ${i + 1}/$nItems")
                         totalActual += localF.length()
@@ -4570,7 +5068,7 @@ internal object NovaChatEngine {
                     val doneCnt = java.util.concurrent.atomic.AtomicInteger(0)
                     val failRef = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
                     val latch = java.util.concurrent.CountDownLatch(nItems)
-                    val sem = java.util.concurrent.Semaphore(3)
+                    val sem = java.util.concurrent.Semaphore(4)
                     val totalSizeLbl = formatMediaSizeShort(totalActual)
                     for (i in 0 until nItems) {
                         val obj = finalArr.getJSONObject(i)
@@ -4580,8 +5078,8 @@ internal object NovaChatEngine {
                         mediaUploadExec.execute {
                             try {
                                 sem.acquire()
-                                if (failRef.get() != null) return@execute
-                                val uploaded = uploadFileToCloudinaryStreaming(f, resT, mm) { itemPct ->
+                                if (failRef.get() != null || cancelledMediaTransfers.contains(msgId)) return@execute
+                                val uploaded = uploadFileToCloudinaryStreaming(f, resT, mm, cancelMsgId = msgId) { itemPct ->
                                     itemPcts.set(i, itemPct)
                                     var sum = 0
                                     for (k in 0 until nItems) sum += itemPcts.get(k)
@@ -4608,6 +5106,7 @@ internal object NovaChatEngine {
                         }
                     }
                     latch.await()
+                    if (cancelledMediaTransfers.contains(msgId)) throw java.util.concurrent.CancellationException("Cancelled")
                     failRef.get()?.let { throw it }
 
                     mediaTransferProgress.remove(msgId)
@@ -4664,9 +5163,12 @@ internal object NovaChatEngine {
                 } catch (e: Throwable) {
                     mediaTransferProgress.remove(msgId)
                     mediaTransferLabel.remove(msgId)
-                    mediaTransferErrors[msgId] = e.message ?: "Upload failed"
+                    val wasCan = (e is java.util.concurrent.CancellationException) || cancelledMediaTransfers.remove(msgId)
+                    if (!wasCan) {
+                        mediaTransferErrors[msgId] = e.message ?: "Upload failed"
+                        mainHandler.post { Toast.makeText(app, "Album upload failed: ${e.message ?: "Error"}", Toast.LENGTH_LONG).show() }
+                    }
                     notifyChatUpdated(fKey)
-                    mainHandler.post { Toast.makeText(app, "Album upload failed: ${e.message ?: "Error"}", Toast.LENGTH_LONG).show() }
                 }
             }
         }
@@ -4714,9 +5216,17 @@ internal object NovaChatEngine {
             touchMyPresenceNow(app)
 
             mediaUploadExec.execute {
+                if (cancelledMediaTransfers.contains(msgId)) {
+                    cancelledMediaTransfers.remove(msgId)
+                    return@execute
+                }
                 val estSizeLbl = formatMediaSizeShort(rawSize.coerceAtLeast(0L))
-                val localFile = prepareLocalMediaFileForSend(app, uri, msgId, origName, mType, rawSize) { pp ->
-                    dispatchMediaProgressInPlace(msgId, pp, estSizeLbl)
+                val localFile = prepareLocalMediaFileForSend(app, uri, msgId, origName, mType, rawSize, forceOriginalHd = forceOriginalHd) { pp ->
+                    if (!cancelledMediaTransfers.contains(msgId)) dispatchMediaProgressInPlace(msgId, pp, estSizeLbl)
+                }
+                if (cancelledMediaTransfers.contains(msgId)) {
+                    cancelledMediaTransfers.remove(msgId)
+                    return@execute
                 }
                 if (localFile == null || !localFile.exists()) {
                     mediaTransferProgress.remove(msgId)
@@ -4745,7 +5255,8 @@ internal object NovaChatEngine {
                     val uploaded = uploadFileToCloudinaryStreaming(
                         file = localFile,
                         resourceType = resType,
-                        mimeType = mime
+                        mimeType = mime,
+                        cancelMsgId = msgId
                     ) { pct ->
                         dispatchMediaProgressInPlace(msgId, pct, sizeStr)
                     }
@@ -4805,11 +5316,14 @@ internal object NovaChatEngine {
                 } catch (e: Throwable) {
                     mediaTransferProgress.remove(msgId)
                     mediaTransferLabel.remove(msgId)
-                    mediaTransferErrors[msgId] = e.message ?: "Upload failed"
-                    notifyChatUpdated(fKey)
-                    mainHandler.post {
-                        Toast.makeText(app, "Upload failed: ${e.message ?: "Network / size limit"}", Toast.LENGTH_LONG).show()
+                    val wasCan = (e is java.util.concurrent.CancellationException) || cancelledMediaTransfers.remove(msgId)
+                    if (!wasCan) {
+                        mediaTransferErrors[msgId] = e.message ?: "Upload failed"
+                        mainHandler.post {
+                            Toast.makeText(app, "Upload failed: ${e.message ?: "Network / size limit"}", Toast.LENGTH_LONG).show()
+                        }
                     }
+                    notifyChatUpdated(fKey)
                 }
             }
         }
@@ -18910,6 +19424,87 @@ internal class FzGlyph(private val kind: String, tint: Int) : Drawable() {
                 canvas.drawLine(3.8f, 9.2f, 19.0f, 9.2f, stroke)
                 canvas.drawCircle(16.2f, 16.4f, 3.2f, stroke)
                 canvas.drawLine(18.6f, 18.8f, 21.2f, 21.4f, stroke)
+            }
+            "camera" -> {
+                canvas.drawPath(Path().apply {
+                    moveTo(3.2f, 8.2f)
+                    quadTo(3.2f, 6.2f, 5.2f, 6.2f)
+                    lineTo(7.8f, 6.2f)
+                    lineTo(9.2f, 4.2f)
+                    lineTo(14.8f, 4.2f)
+                    lineTo(16.2f, 6.2f)
+                    lineTo(18.8f, 6.2f)
+                    quadTo(20.8f, 6.2f, 20.8f, 8.2f)
+                    lineTo(20.8f, 17.6f)
+                    quadTo(20.8f, 19.6f, 18.8f, 19.6f)
+                    lineTo(5.2f, 19.6f)
+                    quadTo(3.2f, 19.6f, 3.2f, 17.6f)
+                    close()
+                }, stroke)
+                canvas.drawCircle(12.0f, 12.8f, 3.4f, stroke)
+            }
+            "camera_plus" -> {
+                canvas.drawPath(Path().apply {
+                    moveTo(2.8f, 8.2f)
+                    quadTo(2.8f, 6.4f, 4.6f, 6.4f)
+                    lineTo(7.0f, 6.4f)
+                    lineTo(8.3f, 4.4f)
+                    lineTo(13.5f, 4.4f)
+                    lineTo(14.8f, 6.4f)
+                    lineTo(17.2f, 6.4f)
+                    quadTo(19.0f, 6.4f, 19.0f, 8.2f)
+                    lineTo(19.0f, 12.4f)
+                    moveTo(13.2f, 18.8f)
+                    lineTo(4.6f, 18.8f)
+                    quadTo(2.8f, 18.8f, 2.8f, 17.0f)
+                    lineTo(2.8f, 8.2f)
+                }, stroke)
+                canvas.drawCircle(10.9f, 12.6f, 2.9f, stroke)
+                canvas.drawLine(18.4f, 14.6f, 18.4f, 20.6f, stroke)
+                canvas.drawLine(15.4f, 17.6f, 21.4f, 17.6f, stroke)
+            }
+            "video_cam" -> {
+                canvas.drawRoundRect(RectF(2.8f, 6.6f, 15.6f, 17.4f), 2.8f, 2.8f, fill)
+                canvas.drawPath(Path().apply {
+                    moveTo(16.0f, 10.2f)
+                    lineTo(21.2f, 7.2f)
+                    lineTo(21.2f, 16.8f)
+                    lineTo(16.0f, 13.8f)
+                    close()
+                }, fill)
+            }
+            "camera_flip" -> {
+                canvas.drawArc(RectF(4.2f, 4.2f, 19.8f, 19.8f), -150f, 130f, false, stroke)
+                canvas.drawPath(Path().apply {
+                    moveTo(17.2f, 5.0f); lineTo(19.8f, 7.8f); lineTo(16.0f, 8.6f)
+                }, stroke)
+                canvas.drawArc(RectF(4.2f, 4.2f, 19.8f, 19.8f), 30f, 130f, false, stroke)
+                canvas.drawPath(Path().apply {
+                    moveTo(6.8f, 19.0f); lineTo(4.2f, 16.2f); lineTo(8.0f, 15.4f)
+                }, stroke)
+            }
+            "flash_on" -> {
+                canvas.drawPath(Path().apply {
+                    moveTo(13.8f, 2.8f)
+                    lineTo(6.0f, 13.2f)
+                    lineTo(11.6f, 13.2f)
+                    lineTo(10.2f, 21.2f)
+                    lineTo(18.0f, 10.8f)
+                    lineTo(12.4f, 10.8f)
+                    close()
+                }, fill)
+            }
+            "flash_off" -> {
+                canvas.drawPath(Path().apply {
+                    moveTo(13.8f, 3.2f)
+                    lineTo(10.2f, 8.0f)
+                    moveTo(8.0f, 11.0f)
+                    lineTo(6.2f, 13.2f)
+                    lineTo(11.6f, 13.2f)
+                    lineTo(10.4f, 20.6f)
+                    lineTo(15.6f, 13.8f)
+                }, stroke)
+                canvas.drawLine(3.6f, 3.6f, 20.4f, 20.4f, stroke)
             }
         }
         canvas.restore()

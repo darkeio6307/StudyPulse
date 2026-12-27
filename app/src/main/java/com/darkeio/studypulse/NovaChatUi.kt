@@ -231,6 +231,7 @@ import com.darkeio.studypulse.NovaChatEngine.mediaPickerLauncherHook
 import com.darkeio.studypulse.NovaChatEngine.mediaProgressListeners
 import com.darkeio.studypulse.NovaChatEngine.mediaTransferErrors
 import com.darkeio.studypulse.NovaChatEngine.mediaTransferLabel
+import com.darkeio.studypulse.NovaChatEngine.mediaTransferIsDownload
 import com.darkeio.studypulse.NovaChatEngine.mediaTransferProgress
 import com.darkeio.studypulse.NovaChatEngine.openAlbumGalleryViewer
 import com.darkeio.studypulse.NovaChatEngine.openChatMediaViewer
@@ -9622,8 +9623,9 @@ internal object NovaChatUi {
                             maxLines = 1
                             ellipsize = TextUtils.TruncateAt.END
                         }
+                        val isDownloadNow = mediaTransferIsDownload[m.id] == true || !isMine || (m.mediaUrl.startsWith("http") && m.sentToCloud)
                         val tvModeSub = TextView(activity).apply {
-                            text = if (isMine) "Uploading" else "Downloading"
+                            text = if (isDownloadNow) "Downloading" else "Uploading"
                             setTextColor(Color.parseColor("#7DD3FC"))
                             textSize = 8.8f
                             setTypeface(null, Typeface.BOLD)
@@ -9645,10 +9647,10 @@ internal object NovaChatUi {
                             elevation = dp(5).toFloat()
                             background = GradientDrawable(
                                 GradientDrawable.Orientation.TL_BR,
-                                intArrayOf(Color.parseColor("#EB0B1224"), Color.parseColor("#E8070B16"))
+                                intArrayOf(Color.parseColor("#7A1E293B"), Color.parseColor("#660F172A"))
                             ).apply {
                                 cornerRadius = dp(22).toFloat()
-                                setStroke(dp(1), Color.parseColor("#5538BDF8"))
+                                setStroke(dp(1), Color.parseColor("#66FFFFFF"))
                             }
                             setPadding(dp(6), dp(6), dp(12), dp(6))
                             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply {
@@ -9668,15 +9670,21 @@ internal object NovaChatUi {
                                 setImageDrawable(FzGlyph("download_arrow", Color.WHITE))
                             })
                         })
-                        val szLbl = formatMediaSizeShort(m.mediaSizeBytes).ifBlank { if (m.mediaType == "VIDEO") "Video" else "HD" }
+                        val rawSz = formatMediaSizeShort(m.mediaSizeBytes)
+                        val topTitle = when {
+                            rawSz.isNotBlank() && m.mediaType == "VIDEO" -> "Video • $rawSz"
+                            rawSz.isNotBlank() -> "HD • $rawSz"
+                            m.mediaType == "VIDEO" -> "HD Video"
+                            else -> "HD Photo"
+                        }
                         val dlCol = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
                         dlCol.addView(TextView(activity).apply {
-                            text = szLbl
-                            setTextColor(Color.WHITE); textSize = 11f; setTypeface(null, Typeface.BOLD)
+                            text = topTitle
+                            setTextColor(Color.WHITE); textSize = 10.8f; setTypeface(null, Typeface.BOLD)
                         })
                         dlCol.addView(TextView(activity).apply {
-                            text = if (m.mediaType == "VIDEO") "Tap to download" else "HD Photo"
-                            setTextColor(Color.parseColor("#7DD3FC")); textSize = 8.8f; setTypeface(null, Typeface.BOLD)
+                            text = "Tap to download"
+                            setTextColor(Color.parseColor("#BAE6FD")); textSize = 8.8f; setTypeface(null, Typeface.BOLD)
                         })
                         dlPill.addView(dlCol)
                         host.addView(dlPill)
@@ -10869,6 +10877,32 @@ internal object NovaChatUi {
                             renderedSelectableTvs[m.id] = bodyTv to m
                             renderedMessageTextViews.getOrPut(m.id) { ArrayList() }.add(bodyTv)
                             bubble.addView(bodyTv)
+                            if (m.mediaType.isBlank() && !NovaIgBridge.igProcessingMsgIds.contains(m.id) &&
+                                NovaIgBridge.extractInstagramUrl(m.text) != null && NovaIgBridge.getConfig(activity).enabled
+                            ) {
+                                val btnRetryIg = TextView(activity).apply {
+                                    text = "↻ Retry IG Media"
+                                    setTextColor(if (onDarkBubble) Color.WHITE else ACCENT_BLUE)
+                                    textSize = 11.4f
+                                    setTypeface(null, Typeface.BOLD)
+                                    background = GradientDrawable().apply {
+                                        cornerRadius = dp(12).toFloat()
+                                        setColor(if (onDarkBubble) Color.parseColor("#33FFFFFF") else Color.parseColor("#1A2563EB"))
+                                        setStroke(dp(1), if (onDarkBubble) Color.parseColor("#55FFFFFF") else Color.parseColor("#442563EB"))
+                                    }
+                                    setPadding(dp(10), dp(5), dp(10), dp(5))
+                                    layoutParams = LinearLayout.LayoutParams(
+                                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                                        ViewGroup.LayoutParams.WRAP_CONTENT
+                                    ).apply { topMargin = dp(7) }
+                                    setOnClickListener {
+                                        it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                                        NovaChatEngine.retryInstagramLinkInPlace(activity, friend, m.id)
+                                    }
+                                }
+                                springTap(btnRetryIg, 0.92f)
+                                bubble.addView(btnRetryIg)
+                            }
                         }
                         val normFooterRow = LinearLayout(activity).apply {
                             orientation = LinearLayout.HORIZONTAL
@@ -10954,7 +10988,7 @@ internal object NovaChatUi {
             val err = mediaTransferErrors[m.id].orEmpty()
             val hasRx = if (m.reactionsJson.length > 2) 1 else 0
             val igProc = NovaIgBridge.igProcessingMsgIds.contains(m.id) || m.mediaType == "IG_PROCESSING"
-            return "${m.text}|${m.useMarkdown}|${m.editedAtMs}|${m.songId}|${m.songTitle}|${m.isAiReply}|${m.aiBlocksJson.length}|${m.replyToId}|${m.replyIsQuote}|${m.roomInviteCode}|${m.mediaType}|${m.mediaUrl}|${m.mediaLocalPath}|${m.albumItemsJson.length}|${m.isForwarded}|${m.isViewOnce}|${m.viewOnceOpenedAtMs}|${m.voiceDurationMs}|$uploading|$err|$hasRx|$activeChatFontKey|${activeChatBubbleCfg.styleId}|${activeChatBubbleCfg.customMineColor}|${activeChatBubbleCfg.customPeerColor}|${activeChatBubbleCfg.customQuoteColor}|${activeChatBubbleCfg.quoteThemeId}|${activeChatBubbleCfg.quoteIconId}|$igProc|$activeSearchQueryText"
+            return "${m.text}|${m.useMarkdown}|${m.editedAtMs}|${m.songId}|${m.songTitle}|${m.isAiReply}|${m.aiBlocksJson.length}|${m.replyToId}|${m.replyIsQuote}|${m.roomInviteCode}|${m.mediaType}|${m.mediaUrl}|${m.mediaLocalPath}|${m.mediaSizeBytes}|${m.albumItemsJson.length}|${m.isForwarded}|${m.isViewOnce}|${m.viewOnceOpenedAtMs}|${m.voiceDurationMs}|$uploading|$err|$hasRx|$activeChatFontKey|${activeChatBubbleCfg.styleId}|${activeChatBubbleCfg.customMineColor}|${activeChatBubbleCfg.customPeerColor}|${activeChatBubbleCfg.customQuoteColor}|${activeChatBubbleCfg.quoteThemeId}|${activeChatBubbleCfg.quoteIconId}|$igProc|$activeSearchQueryText"
         }
 
         val smoothMsgCurve = PathInterpolator(0.20f, 0.95f, 0.25f, 1f)

@@ -206,6 +206,7 @@ internal object NovaChatEngine {
     }
     internal val mediaTransferProgress = ConcurrentHashMap<String, Int>()
     internal val mediaTransferLabel = ConcurrentHashMap<String, String>()
+    internal val mediaTransferIsDownload = ConcurrentHashMap<String, Boolean>()
     internal val mediaTransferErrors = ConcurrentHashMap<String, String>()
     internal val cancelledMediaTransfers = ConcurrentHashMap.newKeySet<String>()
     internal val mediaProgressListeners = CopyOnWriteArrayList<(String, Int, String) -> Unit>()
@@ -1758,13 +1759,17 @@ internal object NovaChatEngine {
                         roomInviteName = rInvName,
                         mediaType = mType,
                         mediaUrl = mUrl,
-                        mediaLocalPath = if (mType == "STICKER") findCachedStickerForIncoming(app, mFileName, mUrl)?.absolutePath.orEmpty() else "",
+                        mediaLocalPath = when {
+                            mType == "STICKER" -> findCachedStickerForIncoming(app, mFileName, mUrl)?.absolutePath.orEmpty()
+                            mFileName.startsWith("igc_") -> findCachedIgMediaFile(app, mFileName)?.absolutePath.orEmpty()
+                            else -> ""
+                        },
                         mediaFileName = mFileName,
                         mediaSizeBytes = mSize,
                         mediaMime = mMime,
                         mediaPublicId = mPubId,
                         mediaResourceType = mResType,
-                        albumItemsJson = albJson,
+                        albumItemsJson = if (mType == "ALBUM") hydrateCachedIgAlbumJson(app, albJson) else albJson,
                         isSystemMsg = isSys,
                         isForwarded = isFwd,
                         voiceDurationMs = vDurMs,
@@ -1828,19 +1833,25 @@ internal object NovaChatEngine {
                     // Hydrate / upgrade an existing stub (e.g. IG_PROCESSING live morph or background push) with full media fields!
                     val old = curList[existingIdx]
                     if (mType != "IG_PROCESSING") NovaIgBridge.igProcessingMsgIds.remove(msgId)
+                    val wasIgProc = old.mediaType == "IG_PROCESSING"
                     val hydratedLocal = old.mediaLocalPath.takeIf { it.isNotBlank() && java.io.File(it).exists() }
-                        ?: if (mType == "STICKER") findCachedStickerForIncoming(app, mFileName, mUrl)?.absolutePath.orEmpty() else ""
-                    val mergedUrl = old.mediaUrl.ifBlank { mUrl }
-                    val mergedType = if (old.mediaType == "IG_PROCESSING") mType else old.mediaType.ifBlank { mType }
-                    val mergedFileName = old.mediaFileName.ifBlank { mFileName }
-                    val mergedAlb = if (old.albumItemsJson.length > 2) old.albumItemsJson else albJson
+                        ?: when {
+                            mType == "STICKER" -> findCachedStickerForIncoming(app, mFileName, mUrl)?.absolutePath.orEmpty()
+                            mFileName.startsWith("igc_") -> findCachedIgMediaFile(app, mFileName)?.absolutePath.orEmpty()
+                            else -> ""
+                        }
+                    val mergedUrl = if (wasIgProc) mUrl else old.mediaUrl.ifBlank { mUrl }
+                    val mergedType = if (wasIgProc) mType else old.mediaType.ifBlank { mType }
+                    val mergedFileName = if (wasIgProc) mFileName else old.mediaFileName.ifBlank { mFileName }
+                    val mergedAlb = if (!wasIgProc && old.albumItemsJson.length > 2) old.albumItemsJson
+                        else if (mergedType == "ALBUM") hydrateCachedIgAlbumJson(app, albJson) else albJson
                     val mergedWave = old.voiceWaveform.ifBlank { vWave }
                     val mergedAiBlocks = if (old.aiBlocksJson.length > 2) old.aiBlocksJson else map["aiBlocksJson"]?.toString().orEmpty().ifBlank { "[]" }
                     val mergedAiSongs = if (old.aiSongsJson.length > 2) old.aiSongsJson else map["aiSongsJson"]?.toString().orEmpty().ifBlank { "[]" }
                     val mergedReplyId = old.replyToId.ifBlank { map["replyToId"]?.toString().orEmpty() }
                     val mergedReplySender = old.replyToSender.ifBlank { map["replyToSender"]?.toString().orEmpty() }
                     val mergedReplyPrev = old.replyToPreview.ifBlank { map["replyToPreview"]?.toString().orEmpty() }
-                    val mergedText = if (mergedType == "STICKER" || mergedType == "GIF" || mergedType == "VOICE") txt else old.text.ifBlank { txt }
+                    val mergedText = if (wasIgProc || mergedType == "STICKER" || mergedType == "GIF" || mergedType == "VOICE") txt else old.text.ifBlank { txt }
                     val patched = old.copy(
                         text = mergedText,
                         mediaType = mergedType,
@@ -2361,6 +2372,15 @@ internal object NovaChatEngine {
             "isForwarded" to msg.isForwarded,
             "useMarkdown" to msg.useMarkdown
         )
+        // Auto-Detect Instagram Link -> Auto-Retry (up to 2x) + Live Both-Sides Processing -> In-Place Photo/Album/Reel Morph!
+        val igUrl = if (song == null && roomInviteCode.isBlank()) NovaIgBridge.extractInstagramUrl(cleanText) else null
+        val igCfg = if (igUrl != null) NovaIgBridge.getConfig(app) else null
+        if (igUrl != null && igCfg != null && igCfg.enabled && igCfg.apiKeys.isNotEmpty()) {
+            val extraNote = cleanText.replace(igUrl, "").replace(Regex("(?i)^\\s*link\\s*:\\s*"), "").trim()
+            processInstagramLinkInPlaceAsync(app, friend, msg, igUrl, extraNote)
+            return msg
+        }
+
         // Fire High-Priority Push IMMEDIATELY in parallel on dedicated chatPushExec (ZERO wait behind Firebase WebSocket!)
         val pushPreviewText = cleanText.ifBlank {
             if (msg.roomInviteCode.isNotBlank()) "Live Room Invite: ${msg.roomInviteName.ifBlank { msg.roomInviteCode }}" else ""
@@ -2376,14 +2396,6 @@ internal object NovaChatEngine {
             roomInviteCode = msg.roomInviteCode,
             roomInviteName = msg.roomInviteName
         )
-
-        // Auto-Detect Instagram Link -> Cute Animated Processing -> In-Place Photo/Album/Reel Morph!
-        val igUrl = if (song == null && roomInviteCode.isBlank()) NovaIgBridge.extractInstagramUrl(cleanText) else null
-        val igCfg = if (igUrl != null) NovaIgBridge.getConfig(app) else null
-        if (igUrl != null && igCfg != null && igCfg.enabled && igCfg.apiKeys.isNotEmpty() && NovaIgBridge.isPureInstagramLinkMessage(cleanText)) {
-            processInstagramLinkInPlaceAsync(app, friend, msg, igUrl)
-            return msg
-        }
 
         // 100% off-thread Firebase RTDB bridge dispatch so the Send tap frame stays locked at 144Hz!
         ioExec.execute {
@@ -2413,17 +2425,64 @@ internal object NovaChatEngine {
     }
 
 
+    internal fun smartTruncateIgCaption(raw: String, maxLen: Int = 520): String {
+        val clean = raw.trim()
+        if (clean.length <= maxLen) return clean
+        val cut = clean.substring(0, maxLen)
+        val lastSpace = maxOf(cut.lastIndexOf(' '), cut.lastIndexOf('\n'))
+        val trimmed = if (lastSpace > maxLen / 2) cut.substring(0, lastSpace) else cut
+        return trimmed.trimEnd('.', ',', ':', '-', ' ') + "…"
+    }
+
+    internal fun findCachedIgMediaFile(ctx: Context, fileName: String): java.io.File? {
+        val safe = fileName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        if (!safe.startsWith("igc_")) return null
+        val f = java.io.File(getChatMediaDir(ctx), safe)
+        return if (f.exists() && f.length() > 512L) f else null
+    }
+
+    internal fun hydrateCachedIgAlbumJson(ctx: Context, albumJson: String): String {
+        if (albumJson.length <= 2) return albumJson
+        return try {
+            val arr = JSONArray(albumJson)
+            var changed = false
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val lp = o.optString("localPath", "")
+                if (lp.isNotBlank() && java.io.File(lp).exists()) continue
+                val fn = o.optString("fileName", "")
+                val cached = findCachedIgMediaFile(ctx, fn)
+                if (cached != null) {
+                    o.put("localPath", cached.absolutePath)
+                    if (o.optLong("sizeBytes", 0L) <= 0L) o.put("sizeBytes", cached.length())
+                    changed = true
+                }
+            }
+            if (changed) arr.toString() else albumJson
+        } catch (_: Throwable) { albumJson }
+    }
+
+    internal fun retryInstagramLinkInPlace(ctx: Context, friend: FriendProfile, msgId: String) {
+        val fKey = safeKey(friend.uid)
+        val cur = getLocalMessagesWith(ctx, fKey).firstOrNull { it.id == msgId } ?: return
+        val igUrl = NovaIgBridge.extractInstagramUrl(cur.text) ?: NovaIgBridge.extractInstagramUrl(cur.mediaUrl) ?: return
+        val extraNote = cur.text.replace(igUrl, "").replace(Regex("(?i)^\\s*link\\s*:\\s*"), "").trim()
+        processInstagramLinkInPlaceAsync(ctx, friend, cur, igUrl, extraNote)
+    }
+
     internal fun processInstagramLinkInPlaceAsync(
         ctx: Context,
         friend: FriendProfile,
         origMsg: DirectChatMessage,
-        igUrl: String
+        igUrl: String,
+        userNoteCaption: String = ""
     ) {
         val app = ctx.applicationContext
         val myUid = resolveMyUid(app)
         val myName = resolveMyName(app)
         val fKey = safeKey(friend.uid)
         val msgId = origMsg.id
+        val scKey = NovaIgBridge.extractShortcodeKey(igUrl)
         NovaIgBridge.igProcessingMsgIds.add(msgId)
         notifyChatUpdated(fKey)
 
@@ -2434,16 +2493,20 @@ internal object NovaChatEngine {
             pushEphemeralBridgePacket(friend.uid, "${msgId}_proc", procPayload)
         }
 
-        NovaIgBridge.resolveInstagramMediaAsync(app, igUrl) { res ->
+        NovaIgBridge.resolveInstagramMediaAsync(app, igUrl, maxAutoRetries = 2) { res ->
             NovaIgBridge.igProcessingMsgIds.remove(msgId)
             val key = scopedChatKey(app, fKey)
             val curList = getLocalMessagesWith(app, fKey).toMutableList()
             val idx = curList.indexOfFirst { it.id == msgId }
 
             if (!res.ok || res.items.isEmpty()) {
-                // Fallback: send original clickable IG link cleanly
+                // Keep original IG link + user note intact so 1-tap manual Retry works cleanly!
+                if (idx >= 0 && curList[idx].mediaType == "IG_PROCESSING") {
+                    curList[idx] = curList[idx].copy(mediaType = "")
+                    saveLocalMessagesWith(app, fKey, curList)
+                }
                 notifyChatUpdated(fKey)
-                val fallbackPayload = buildMsgWirePayloadFromLocal(myUid, myName, origMsg)
+                val fallbackPayload = buildMsgWirePayloadFromLocal(myUid, myName, origMsg.copy(mediaType = ""))
                 ioExec.execute {
                     pushEphemeralBridgePacket(friend.uid, msgId, fallbackPayload) { ok, _ ->
                         if (ok) {
@@ -2454,31 +2517,39 @@ internal object NovaChatEngine {
                                 scheduleChatFileWrite(app, key)
                                 dispatchStatusTickO1(fKey, msgId, mem[mi].deliveredAtMs, mem[mi].readAtMs, true)
                             }
+                            triggerVercelChatPushAsync(app, friend, msgId, origMsg.text.take(180), null, origMsg.tsMs, isAiReply = false)
                         }
                     }
                 }
                 return@resolveInstagramMediaAsync
             }
 
-            val capText = buildString {
+            val igCaption = buildString {
                 if (res.author.isNotBlank()) append("@${res.author}")
                 if (res.caption.isNotBlank()) {
                     if (isNotEmpty()) append(" • ")
-                    append(res.caption.take(160))
+                    append(smartTruncateIgCaption(res.caption, 520))
                 }
             }
+            val capText = if (userNoteCaption.isNotBlank()) userNoteCaption else igCaption
 
             val morphed: DirectChatMessage = if (res.mediaType == "ALBUM" && res.items.size >= 2) {
                 val arr = JSONArray()
+                var totalBytes = 0L
                 res.items.forEachIndexed { i, it ->
+                    val ext = if (it.type == "VIDEO") "mp4" else "jpg"
+                    val detName = "igc_${scKey}_$i.$ext"
+                    val cached = findCachedIgMediaFile(app, detName)
+                    val sz = if (cached != null) cached.length() else it.sizeBytes.coerceAtLeast(0L)
+                    totalBytes += sz
                     arr.put(JSONObject().apply {
                         put("mediaType", it.type)
                         put("resourceType", if (it.type == "VIDEO") "video" else "image")
-                        put("fileName", "ig_${msgId}_$i.${if (it.type == "VIDEO") "mp4" else "jpg"}")
-                        put("sizeBytes", 0L)
+                        put("fileName", detName)
+                        put("sizeBytes", sz)
                         put("mime", if (it.type == "VIDEO") "video/mp4" else "image/jpeg")
                         put("url", it.url)
-                        put("localPath", "")
+                        put("localPath", cached?.absolutePath.orEmpty())
                         put("publicId", "")
                     })
                 }
@@ -2486,17 +2557,23 @@ internal object NovaChatEngine {
                     text = capText,
                     mediaType = "ALBUM",
                     mediaFileName = "${res.items.size} IG items",
+                    mediaSizeBytes = totalBytes,
                     albumItemsJson = arr.toString(),
                     sentToCloud = false
                 )
             } else {
                 val first = res.items[0]
                 val isVid = first.type == "VIDEO"
+                val detName = "igc_${scKey}_0.${if (isVid) "mp4" else "jpg"}"
+                val cached = findCachedIgMediaFile(app, detName)
+                val sz = if (cached != null) cached.length() else first.sizeBytes.coerceAtLeast(0L)
                 origMsg.copy(
                     text = capText,
                     mediaType = if (isVid) "VIDEO" else "IMAGE",
                     mediaUrl = first.url,
-                    mediaFileName = "ig_${msgId}.${if (isVid) "mp4" else "jpg"}",
+                    mediaLocalPath = cached?.absolutePath.orEmpty(),
+                    mediaFileName = detName,
+                    mediaSizeBytes = sz,
                     mediaMime = if (isVid) "video/mp4" else "image/jpeg",
                     mediaResourceType = if (isVid) "video" else "image",
                     sentToCloud = false
@@ -3947,6 +4024,7 @@ internal object NovaChatEngine {
         val fKey = safeKey(friendUid)
         if (mediaTransferProgress.containsKey(msg.id)) return
         cancelledMediaTransfers.remove(msg.id)
+        mediaTransferIsDownload[msg.id] = true
         mediaTransferProgress[msg.id] = 3
         mediaTransferLabel[msg.id] = formatMediaSizeShort(msg.mediaSizeBytes)
         notifyChatUpdated(fKey)
@@ -3963,8 +4041,15 @@ internal object NovaChatEngine {
                     val u = item.optString("url", "")
                     if (!u.startsWith("http")) continue
                     val mType = item.optString("mediaType", "IMAGE")
-                    val fName = item.optString("fileName", "item_$i.jpg").replace(Regex("[^A-Za-z0-9._-]"), "_").takeLast(40)
-                    val dst = java.io.File(getChatMediaDir(app), "alb_${msg.id}_${i}_$fName")
+                    val fName = item.optString("fileName", "item_$i.jpg").replace(Regex("[^A-Za-z0-9._-]"), "_").takeLast(44)
+                    val dst = if (fName.startsWith("igc_")) java.io.File(getChatMediaDir(app), fName)
+                        else java.io.File(getChatMediaDir(app), "alb_${msg.id}_${i}_$fName")
+                    if (fName.startsWith("igc_") && dst.exists() && dst.length() > 512L) {
+                        item.put("localPath", dst.absolutePath)
+                        if (item.optLong("sizeBytes", 0L) <= 0L) item.put("sizeBytes", dst.length())
+                        changed = true
+                        continue
+                    }
                     var conn: HttpURLConnection? = null
                     try {
                         conn = (URL(u).openConnection() as HttpURLConnection).apply {
@@ -4006,6 +4091,7 @@ internal object NovaChatEngine {
                 }
                 mediaTransferProgress.remove(msg.id)
                 mediaTransferLabel.remove(msg.id)
+                mediaTransferIsDownload.remove(msg.id)
                 cancelledMediaTransfers.remove(msg.id)
                 if (changed) {
                     val cur = getLocalMessagesWith(app, fKey).toMutableList()
@@ -4019,6 +4105,7 @@ internal object NovaChatEngine {
             } catch (_: Throwable) {
                 mediaTransferProgress.remove(msg.id)
                 mediaTransferLabel.remove(msg.id)
+                mediaTransferIsDownload.remove(msg.id)
                 cancelledMediaTransfers.remove(msg.id)
                 notifyChatUpdated(fKey)
             }
@@ -4245,7 +4332,25 @@ internal object NovaChatEngine {
         }
         if (mediaTransferProgress.containsKey(msg.id)) return
         cancelledMediaTransfers.remove(msg.id)
+        if (msg.mediaFileName.startsWith("igc_")) {
+            val cachedIg = findCachedIgMediaFile(app, msg.mediaFileName)
+            if (cachedIg != null) {
+                val cur = getLocalMessagesWith(app, fKey).toMutableList()
+                val idx = cur.indexOfFirst { it.id == msg.id }
+                if (idx >= 0) {
+                    cur[idx] = cur[idx].copy(
+                        mediaLocalPath = cachedIg.absolutePath,
+                        mediaSizeBytes = if (cur[idx].mediaSizeBytes > 0L) cur[idx].mediaSizeBytes else cachedIg.length()
+                    )
+                    saveLocalMessagesWith(app, fKey, cur)
+                    notifyChatUpdated(fKey)
+                }
+                mainHandler.post { onReady?.invoke(cachedIg) }
+                return
+            }
+        }
         val totalLbl = formatMediaSizeShort(msg.mediaSizeBytes)
+        mediaTransferIsDownload[msg.id] = true
         mediaTransferProgress[msg.id] = 2
         mediaTransferLabel[msg.id] = totalLbl
         notifyChatUpdated(fKey)
@@ -4275,10 +4380,13 @@ internal object NovaChatEngine {
                         else -> "webp"
                     }
                 } else ""
-                val dst = if (msg.mediaType == "STICKER" && stickerHashKey.isNotBlank()) {
-                    java.io.File(getStickerCacheDir(app), "stkh_${stickerHashKey}.$stickerExt")
-                } else {
-                    java.io.File(getChatMediaDir(app), "dl_${msg.id}_$safeName")
+                val dst = when {
+                    msg.mediaType == "STICKER" && stickerHashKey.isNotBlank() ->
+                        java.io.File(getStickerCacheDir(app), "stkh_${stickerHashKey}.$stickerExt")
+                    safeName.startsWith("igc_") ->
+                        java.io.File(getChatMediaDir(app), safeName)
+                    else ->
+                        java.io.File(getChatMediaDir(app), "dl_${msg.id}_$safeName")
                 }
                 val tmp = java.io.File(dst.parentFile ?: getChatMediaDir(app), "tmp_${msg.id}_$safeName")
                 conn = (URL(msg.mediaUrl).openConnection() as HttpURLConnection).apply {
@@ -4334,6 +4442,7 @@ internal object NovaChatEngine {
                 try { conn?.disconnect() } catch (_: Throwable) {}
                 mediaTransferProgress.remove(msg.id)
                 mediaTransferLabel.remove(msg.id)
+                mediaTransferIsDownload.remove(msg.id)
                 cancelledMediaTransfers.remove(msg.id)
                 if (wasCancelled) notifyChatUpdated(fKey)
             }
@@ -4343,7 +4452,10 @@ internal object NovaChatEngine {
                 val cur = getLocalMessagesWith(app, fKey).toMutableList()
                 val idx = cur.indexOfFirst { it.id == msg.id }
                 if (idx >= 0) {
-                    cur[idx] = cur[idx].copy(mediaLocalPath = finalF.absolutePath)
+                    cur[idx] = cur[idx].copy(
+                        mediaLocalPath = finalF.absolutePath,
+                        mediaSizeBytes = if (cur[idx].mediaSizeBytes > 0L) cur[idx].mediaSizeBytes else finalF.length()
+                    )
                     saveLocalMessagesWith(app, fKey, cur)
                 }
                 if (msg.mediaPublicId.isNotBlank() && msg.mediaType != "STICKER") {

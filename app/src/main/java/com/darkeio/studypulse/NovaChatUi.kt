@@ -29,6 +29,7 @@ import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.text.SpannableStringBuilder
 import android.text.style.ImageSpan
 import android.util.LruCache
@@ -118,12 +119,20 @@ import com.darkeio.studypulse.NovaChatMediaEngine.formatChatWallpaperLabel
 import com.darkeio.studypulse.NovaChatMediaEngine.getChatWallpaperConfig
 import com.darkeio.studypulse.NovaChatMediaEngine.ChatBubbleConfig
 import com.darkeio.studypulse.NovaChatMediaEngine.CHAT_BUBBLE_STYLES
+import com.darkeio.studypulse.NovaChatMediaEngine.CHAT_CHROME_STYLES
+import com.darkeio.studypulse.NovaChatMediaEngine.ChatChromeOverlayDrawable
 import com.darkeio.studypulse.NovaChatMediaEngine.ChatBubbleColorWheelView
 import com.darkeio.studypulse.NovaChatMediaEngine.NovaChatBubbleDrawable
 import com.darkeio.studypulse.NovaChatMediaEngine.applyChatBubbleStyle
 import com.darkeio.studypulse.NovaChatEngine.chatBubbleStyleListeners
 import com.darkeio.studypulse.NovaChatMediaEngine.formatChatBubbleStyleLabel
+import com.darkeio.studypulse.NovaChatMediaEngine.formatChatChromeLabel
 import com.darkeio.studypulse.NovaChatMediaEngine.getChatBubbleConfig
+import com.darkeio.studypulse.NovaChatMediaEngine.normalizeChromeMode
+import com.darkeio.studypulse.NovaChatMediaEngine.normalizeChromeStyleId
+import com.darkeio.studypulse.NovaChatMediaEngine.resolveChatChromeStyle
+import com.darkeio.studypulse.NovaChatEngine.consumeUnreadReactionMsgId
+import com.darkeio.studypulse.NovaChatEngine.getUnreadReactionMsgIdsFor
 import com.darkeio.studypulse.NovaChatMediaEngine.resolveBubbleStylePalette
 import com.darkeio.studypulse.NovaChatMediaEngine.resolveQuoteGlassPalette
 import com.darkeio.studypulse.NovaChatMediaEngine.TG_QUOTE_THEMES
@@ -1374,6 +1383,13 @@ internal object NovaChatUi {
         headerMergedCard.addView(pinnedBanner)
         headerMergedCard.addView(roomLyricsBanner)
 
+        // Active Chat Font & Bubble/Chrome Style (Declared early so Header & Footer chrome stay in sync!)
+        var activeChatFontKey = getChatFontKeyLocal(activity, myUid, friend.uid)
+        var activeChatTypeface: Typeface = resolveChatTypeface(activity, activeChatFontKey)
+        var activeChatBubbleCfg: ChatBubbleConfig = getChatBubbleConfig(activity, myUid, friend.uid)
+        val chatHeaderChromeOverlay = ChatChromeOverlayDrawable(activity, isLight = isLight, isFooter = false)
+        val chatComposerChromeOverlay = ChatChromeOverlayDrawable(activity, isLight = isLight, isFooter = true)
+
         val chatFrostedHeader = LiveFrostedGlassDrawable(
             hostProvider = { headerMergedCard },
             backdropSources = { listOf(wallpaperView, chatList) },
@@ -1420,15 +1436,24 @@ internal object NovaChatUi {
             val lyricsVis = roomLyricsBanner.visibility == View.VISIBLE && !chatSearchActive && !multiSelectActive
             val pinVis = !lyricsVis && pinnedBanner.visibility == View.VISIBLE && !chatSearchActive && !multiSelectActive
             val anySubVis = lyricsVis || pinVis
+            val rc = resolveChatChromeStyle(activeChatBubbleCfg, isLight, hasSubBanner = anySubVis, focused = false)
             headerPinDivider.visibility = if (anySubVis) View.VISIBLE else View.GONE
-            headerPinDivider.setBackgroundColor(if (isLight) Color.parseColor("#180F172A") else Color.parseColor("#1EFFFFFF"))
+            headerPinDivider.setBackgroundColor(
+                if (rc.enabled) rc.dividerColor
+                else if (isLight) Color.parseColor("#180F172A") else Color.parseColor("#1EFFFFFF")
+            )
             chatFrostedHeader.updateStyle(
                 newCornerRadiusPx = dp(if (anySubVis) 22 else 29).toFloat(),
-                newTintColor = if (isLight) Color.parseColor("#80FFFFFF") else Color.parseColor("#7412192A"),
-                newStrokeColor = if (anySubVis) Color.parseColor("#4438BDF8") else colHeaderStroke(),
+                newTintColor = if (rc.enabled) rc.tintColor else if (isLight) Color.parseColor("#80FFFFFF") else Color.parseColor("#7412192A"),
+                newStrokeColor = if (rc.enabled) rc.strokeColor else if (anySubVis) Color.parseColor("#4438BDF8") else colHeaderStroke(),
                 newStrokeWidthPx = dp(1).toFloat()
             )
-            headerMergedCard.background = chatFrostedHeader
+            if (rc.enabled && rc.styleId != "DEFAULT") {
+                chatHeaderChromeOverlay.update(rc.styleId, rc.accentColor, isLight)
+                headerMergedCard.background = LayerDrawable(arrayOf(chatFrostedHeader, chatHeaderChromeOverlay))
+            } else {
+                headerMergedCard.background = chatFrostedHeader
+            }
             header.background = null
             pinnedBanner.background = null
             roomLyricsBanner.background = null
@@ -1651,10 +1676,7 @@ internal object NovaChatUi {
         }
         composerDock.addView(stickerSuggestCard)
 
-        // Active Chat Font & Bubble Style (Synced Both Sides or Only Me!)
-        var activeChatFontKey = getChatFontKeyLocal(activity, myUid, friend.uid)
-        var activeChatTypeface: Typeface = resolveChatTypeface(activity, activeChatFontKey)
-        var activeChatBubbleCfg: ChatBubbleConfig = getChatBubbleConfig(activity, myUid, friend.uid)
+        // Active Chat Font & Bubble/Chrome Style initialized above header chrome
 
         // Unified TG-Style Merged Footer Card (Reply / Quote / Inline Edit Message + Input Pill in ONE seamless glass card!)
         var activeReplyTarget: DirectChatMessage? = null
@@ -1861,33 +1883,47 @@ internal object NovaChatUi {
 
         fun syncComposerMergedChrome(focusedStroke: Boolean = false) {
             val stripVis = replyPreviewBar.visibility == View.VISIBLE
-            composerStripDivider.visibility = if (stripVis) View.VISIBLE else View.GONE
-            composerStripDivider.setBackgroundColor(if (isLight) Color.parseColor("#180F172A") else Color.parseColor("#1EFFFFFF"))
             val hasTxt = etMsg.text?.toString()?.isNotBlank() == true
+            val isFoc = focusedStroke || hasTxt
+            val rc = resolveChatChromeStyle(activeChatBubbleCfg, isLight, hasSubBanner = stripVis, focused = isFoc)
+            composerStripDivider.visibility = if (stripVis) View.VISIBLE else View.GONE
+            composerStripDivider.setBackgroundColor(
+                if (rc.enabled) rc.dividerColor
+                else if (isLight) Color.parseColor("#180F172A") else Color.parseColor("#1EFFFFFF")
+            )
             val strokeCol = when {
                 activeEditTarget != null -> Color.parseColor("#7738BDF8")
-                focusedStroke || hasTxt -> Color.parseColor("#663B82F6")
+                rc.enabled -> rc.strokeColor
+                isFoc -> Color.parseColor("#663B82F6")
                 else -> colHeaderStroke()
             }
             chatFrostedComposer.updateStyle(
                 newCornerRadiusPx = dp(if (stripVis) 22 else 28).toFloat(),
-                newTintColor = if (isLight) Color.parseColor("#84FFFFFF") else Color.parseColor("#7812192A"),
+                newTintColor = if (rc.enabled) rc.tintColor else if (isLight) Color.parseColor("#84FFFFFF") else Color.parseColor("#7812192A"),
                 newStrokeColor = strokeCol,
                 newStrokeWidthPx = dp(1).toFloat()
             )
-            composerUnifiedCard.background = chatFrostedComposer
+            if (rc.enabled && rc.styleId != "DEFAULT") {
+                chatComposerChromeOverlay.update(rc.styleId, rc.accentColor, isLight)
+                composerUnifiedCard.background = LayerDrawable(arrayOf(chatFrostedComposer, chatComposerChromeOverlay))
+            } else {
+                composerUnifiedCard.background = chatFrostedComposer
+            }
             composerPill.background = null
             replyPreviewBar.background = null
             chatFrostedComposer.scheduleRefresh(true)
         }
 
+        var lastComposerGlyphKind = ""
         fun syncComposerActionGlyph() {
-            if (activeEditTarget != null) {
-                ivSendOrMic.setImageDrawable(FzGlyph("check", Color.WHITE))
-                return
+            val nextKind = when {
+                activeEditTarget != null -> "check"
+                etMsg.text?.isNotBlank() == true -> "send"
+                else -> "mic"
             }
-            val hasText = etMsg.text?.toString()?.trim()?.isNotEmpty() == true
-            ivSendOrMic.setImageDrawable(FzGlyph(if (hasText) "send" else "mic", Color.WHITE))
+            if (nextKind == lastComposerGlyphKind) return
+            lastComposerGlyphKind = nextKind
+            ivSendOrMic.setImageDrawable(FzGlyph(nextKind, Color.WHITE))
         }
         composerPill.addView(btnEmojiToggle); composerPill.addView(btnAttachMedia); composerPill.addView(etMsg); composerPill.addView(btnSend)
         composerUnifiedCard.addView(replyPreviewBar)
@@ -1990,10 +2026,12 @@ internal object NovaChatUi {
             }
             addView(ivScrollToBottom)
         }
+        var syncUnreadReactFabHook: (() -> Unit)? = null
         fun setScrollDownFabVisible(show: Boolean) {
             val eff = show && !chatSearchActive && !multiSelectActive
             if (scrollDownFabVisible == eff) return
             scrollDownFabVisible = eff
+            syncUnreadReactFabHook?.invoke()
             btnScrollToBottom.animate().cancel()
             if (eff) {
                 btnScrollToBottom.visibility = View.VISIBLE
@@ -2034,6 +2072,101 @@ internal object NovaChatUi {
             }
         }
         rootFrame.addView(btnScrollToBottom)
+
+        // TELEGRAM-STYLE FLOATING UNREAD REACTIONS (♡) JUMP BUTTON
+        var unreadReactFabVisible = false
+        var jumpToUnreadReactedMsgCb: ((String) -> Unit)? = null
+        val ivUnreadReactHeart = ImageView(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(19), dp(19), Gravity.CENTER)
+            setImageDrawable(FzGlyph("heart_outline", Color.WHITE))
+        }
+        val tvUnreadReactBadge = TextView(activity).apply {
+            visibility = View.GONE
+            setTextColor(Color.WHITE)
+            textSize = 9.4f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            minWidth = dp(17)
+            setPadding(dp(4), dp(1), dp(4), dp(1))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(9).toFloat()
+                setColor(Color.parseColor("#0F172A"))
+                setStroke(dp(1), Color.parseColor("#FFF43F5E"))
+            }
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(17), Gravity.TOP or Gravity.END)
+        }
+        val btnUnreadReactCircle = FrameLayout(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(42), dp(42), Gravity.BOTTOM or Gravity.START)
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#F43F5E"), Color.parseColor("#EC4899"))
+            ).apply {
+                shape = GradientDrawable.OVAL
+                setStroke(dp(1), Color.parseColor("#88FBCFE8"))
+            }
+            addView(ivUnreadReactHeart)
+        }
+        val btnUnreadReactionJump = FrameLayout(activity).apply {
+            visibility = View.GONE
+            alpha = 0f
+            scaleX = 0.82f; scaleY = 0.82f
+            elevation = dp(9).toFloat()
+            clipChildren = false
+            clipToPadding = false
+            layoutParams = FrameLayout.LayoutParams(dp(46), dp(46), Gravity.BOTTOM or Gravity.END).apply {
+                marginEnd = dp(12)
+                bottomMargin = dp(76)
+            }
+            addView(btnUnreadReactCircle)
+            addView(tvUnreadReactBadge)
+        }
+        fun syncUnreadReactionFab() {
+            val ids = getUnreadReactionMsgIdsFor(friend.uid)
+            val show = ids.isNotEmpty() && !chatSearchActive && !multiSelectActive
+            val targetTy = if (scrollDownFabVisible) -dp(50).toFloat() else 0f
+            if (show) {
+                if (ids.size > 1) {
+                    tvUnreadReactBadge.text = if (ids.size > 9) "9+" else "${ids.size}"
+                    tvUnreadReactBadge.visibility = View.VISIBLE
+                } else {
+                    tvUnreadReactBadge.visibility = View.GONE
+                }
+            }
+            if (unreadReactFabVisible != show) {
+                unreadReactFabVisible = show
+                btnUnreadReactionJump.animate().cancel()
+                if (show) {
+                    btnUnreadReactionJump.visibility = View.VISIBLE
+                    btnUnreadReactionJump.animate()
+                        .alpha(1f).scaleX(1f).scaleY(1f).translationY(targetTy)
+                        .setDuration(165L).setInterpolator(OvershootInterpolator(1.28f))
+                        .start()
+                } else {
+                    btnUnreadReactionJump.animate()
+                        .alpha(0f).scaleX(0.78f).scaleY(0.78f)
+                        .setDuration(135L).setInterpolator(DecelerateInterpolator())
+                        .withEndAction { if (!unreadReactFabVisible) btnUnreadReactionJump.visibility = View.GONE }
+                        .start()
+                }
+            } else if (show && kotlin.math.abs(btnUnreadReactionJump.translationY - targetTy) > 1f) {
+                btnUnreadReactionJump.animate().translationY(targetTy).setDuration(140L).setInterpolator(DecelerateInterpolator()).start()
+            }
+        }
+        springTap(btnUnreadReactionJump, 0.86f)
+        btnUnreadReactionJump.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            val ids = getUnreadReactionMsgIdsFor(friend.uid)
+            val targetId = ids.firstOrNull()
+            if (targetId != null) {
+                consumeUnreadReactionMsgId(activity, friend.uid, targetId)
+                syncUnreadReactionFab()
+                jumpToUnreadReactedMsgCb?.invoke(targetId)
+            } else {
+                syncUnreadReactionFab()
+            }
+        }
+        syncUnreadReactFabHook = { syncUnreadReactionFab() }
+        rootFrame.addView(btnUnreadReactionJump)
 
         // TELEGRAM FLOATING RIGHT-SIDE UP / DOWN SEARCH ARROWS (Visible in Chat Search Mode!)
         val searchNavStack = LinearLayout(activity).apply {
@@ -5901,6 +6034,11 @@ internal object NovaChatUi {
                 openBubbleStudioInitialTab = 2
                 openChatBubbleStylePickerSheet()
             }
+            // 2d. Header & Footer Chrome Style (Off / Auto-Match / Custom)
+            addMenuRow("sparkle", "Header & Footer Style", Color.parseColor("#F5D67B"), fgCol) {
+                openBubbleStudioInitialTab = 3
+                openChatBubbleStylePickerSheet()
+            }
             // 3. Invite to Live Room
             addMenuRow("room_invite", "Invite to Live Room", if (isLight) Color.parseColor("#059669") else GREEN, fgCol) {
                 inviteFriendToRoom(activity, friend) { _, msg -> Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show() }
@@ -6068,6 +6206,7 @@ internal object NovaChatUi {
                 shape = GradientDrawable.OVAL; setStroke(dp(1), colHeaderStroke())
             }
             ivScrollToBottom.setImageDrawable(FzGlyph("arrow_down", colIconTint()))
+            syncUnreadReactionFab()
             btnAttachMedia.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(colIconPillBg()) }
             ivAttachGlyph.setImageDrawable(FzGlyph("attach", colIconTint()))
             tvFriendName.setTextColor(colTextPrimary())
@@ -6205,6 +6344,7 @@ internal object NovaChatUi {
             if (multiSelectActive && selectedMsgIds.isEmpty()) {
                 multiSelectActive = false
             }
+            syncUnreadReactionFab()
             if (multiSelectActive) {
                 headerMergedCard.visibility = View.GONE
                 pinnedBanner.visibility = View.GONE
@@ -7029,6 +7169,10 @@ internal object NovaChatUi {
             rdDlg.show()
         }
 
+        val cachedMyReactionPhotoUrl = NovaFriendZone.resolveMyDisplayPhotoLocalOrCloud(activity)
+        val cachedMyReactionInitial = try { WidgetRefreshHelper.resolveFullUserName(activity, PrefsManager(activity)).firstOrNull()?.uppercaseChar()?.toString() } catch (_: Throwable) { null } ?: "Y"
+        val cachedPeerReactionInitial = friend.name.firstOrNull()?.uppercaseChar()?.toString() ?: "F"
+
         // Populates Telegram-exact in-bubble reaction pills with [ Emoji + Circular User PFP(s) ]!
         fun bindReactionStrip(
             strip: LinearLayout,
@@ -7053,10 +7197,10 @@ internal object NovaChatUi {
                 return
             }
             strip.visibility = View.VISIBLE
-            val myPhotoNow = NovaFriendZone.resolveMyDisplayPhotoLocalOrCloud(activity)
+            val myPhotoNow = cachedMyReactionPhotoUrl
             val friendPhotoNow = (friendProfiles[friend.uid]?.photoUrl?.takeIf { it.isNotBlank() } ?: friend.photoUrl)
-            val myInitial = try { WidgetRefreshHelper.resolveFullUserName(activity, PrefsManager(activity)).firstOrNull()?.uppercaseChar()?.toString() } catch (_: Throwable) { null } ?: "Y"
-            val peerInitial = friend.name.firstOrNull()?.uppercaseChar()?.toString() ?: "F"
+            val myInitial = cachedMyReactionInitial
+            val peerInitial = cachedPeerReactionInitial
 
             for ((em, reactors) in emojiReactors) {
                 val isMineR = reactors.any { it }
@@ -7769,6 +7913,9 @@ internal object NovaChatUi {
                 }
             }
         }
+        jumpToUnreadReactedMsgCb = { targetId ->
+            jumpToAndHighlightQuotedMessage(targetId, "", false)
+        }
 
         fun resolvePinnedMessageThumbAny(m: DirectChatMessage): Any? {
             if (m.isViewOnce) return null
@@ -7814,7 +7961,6 @@ internal object NovaChatUi {
             }
             val pinnedList = resolveActivePinnedMessagesOrdered()
             activePinnedIds = pinnedList.map { it.id }
-            rebuildOverflowMenu()
             if (pinnedList.isEmpty()) {
                 activePinnedCursor = -1
                 activePinnedMsgId = ""
@@ -12521,10 +12667,12 @@ internal object NovaChatUi {
                     }
 
                     if (!hadDeletes && !hadAdditions && !hadEdits && visibleMsgs.size == lastRenderedMsgIds.size) {
+                        val visibleById = HashMap<String, DirectChatMessage>(visibleMsgs.size * 2)
+                        for (vm in visibleMsgs) visibleById[vm.id] = vm
                         for (i in displayRows.indices) {
                             val r = displayRows[i]
                             if (r is ChatListRow.MsgRow) {
-                                val freshM = visibleMsgs.firstOrNull { it.id == r.msg.id } ?: continue
+                                val freshM = visibleById[r.msg.id] ?: continue
                                 if (freshM !== r.msg) {
                                     displayRows[i] = r.copy(msg = freshM)
                                 }
@@ -12661,6 +12809,20 @@ internal object NovaChatUi {
                 isFlingingList = scrollState == android.widget.AbsListView.OnScrollListener.SCROLL_STATE_FLING
                 if (!isUserActivelyScrolling) {
                     refreshChatChromeBlur(force = true, fastScroll = false)
+                    val pendingReacts = getUnreadReactionMsgIdsFor(friend.uid)
+                    if (pendingReacts.isNotEmpty() && displayRows.isNotEmpty()) {
+                        val fv = chatList.firstVisiblePosition.coerceAtLeast(0)
+                        val lv = chatList.lastVisiblePosition.coerceAtMost(displayRows.lastIndex)
+                        var consumedAny = false
+                        for (p in fv..lv) {
+                            val r = displayRows[p]
+                            if (r is ChatListRow.MsgRow && pendingReacts.contains(r.msg.id)) {
+                                consumeUnreadReactionMsgId(activity, friend.uid, r.msg.id)
+                                consumedAny = true
+                            }
+                        }
+                        if (consumedAny) syncUnreadReactionFab()
+                    }
                     if (floatingDateVisible) {
                         mainHandler.removeCallbacks(hideFloatingDateTask)
                         mainHandler.postDelayed(hideFloatingDateTask, 950L)
@@ -13040,7 +13202,10 @@ internal object NovaChatUi {
             var chosenQuoteCol = activeChatBubbleCfg.customQuoteColor
             var chosenQuoteThemeId = activeChatBubbleCfg.quoteThemeId
             var chosenQuoteIconId = activeChatBubbleCfg.quoteIconId
-            var editTarget = openBubbleStudioInitialTab.coerceIn(0, 2) // 0 = Sender, 1 = Receiver, 2 = Quote Style
+            var chosenChromeMode = normalizeChromeMode(activeChatBubbleCfg.chromeMode)
+            var chosenChromeStyleId = normalizeChromeStyleId(activeChatBubbleCfg.chromeStyleId)
+            var chosenChromeCol = activeChatBubbleCfg.chromeCustomColor
+            var editTarget = openBubbleStudioInitialTab.coerceIn(0, 3) // 0 = Sender, 1 = Receiver, 2 = Quote, 3 = Header/Footer
             openBubbleStudioInitialTab = 0
 
             val bDlg = Dialog(activity)
@@ -13089,9 +13254,9 @@ internal object NovaChatUi {
             topRow.addView(topCol); topRow.addView(tvStyleBadge)
             sheet.addView(topRow)
 
-            // LIVE INTERACTIVE MINI-CHAT PREVIEW STAGE
+            // LIVE INTERACTIVE MINI-CHAT PREVIEW STAGE (Header + Bubbles + Footer!)
             val previewStage = FrameLayout(activity).apply {
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(192)).apply { bottomMargin = dp(11) }
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(224)).apply { bottomMargin = dp(11) }
                 outlineProvider = object : ViewOutlineProvider() {
                     override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(20).toFloat()) }
                 }
@@ -13212,8 +13377,66 @@ internal object NovaChatUi {
                 tvStyleBadge.background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(badgeCol) }
 
                 previewChatCol.removeAllViews()
+                val draftCfg = ChatBubbleConfig(
+                    styleId = chosenId,
+                    customMineColor = chosenMineCol,
+                    customPeerColor = chosenPeerCol,
+                    customQuoteColor = chosenQuoteCol,
+                    quoteThemeId = chosenQuoteThemeId,
+                    quoteIconId = chosenQuoteIconId,
+                    chromeMode = chosenChromeMode,
+                    chromeStyleId = chosenChromeStyleId,
+                    chromeCustomColor = chosenChromeCol
+                )
+                val prc = resolveChatChromeStyle(draftCfg, isLight, hasSubBanner = false, focused = false)
+                val miniHeadBase = GradientDrawable().apply {
+                    cornerRadius = dp(14).toFloat()
+                    setColor(prc.tintColor)
+                    setStroke(dp(1), prc.strokeColor)
+                }
+                val miniHeadBg: Drawable = if (prc.enabled && prc.styleId != "DEFAULT") {
+                    LayerDrawable(arrayOf(miniHeadBase, ChatChromeOverlayDrawable(activity, prc.styleId, prc.accentColor, isLight, isFooter = false)))
+                } else miniHeadBase
+                previewChatCol.addView(LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    background = miniHeadBg
+                    setPadding(dp(10), dp(5), dp(10), dp(5))
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) }
+                    addView(View(activity).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginEnd = dp(7) }
+                        background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(if (prc.enabled) prc.accentColor else ACCENT_BLUE) }
+                    })
+                    addView(TextView(activity).apply {
+                        text = "${friend.name.take(14)}  •  ${formatChatChromeLabel(draftCfg)}"
+                        setTextColor(colTextPrimary()); textSize = 10.2f; setTypeface(null, Typeface.BOLD)
+                        maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                    })
+                })
                 previewChatCol.addView(buildPreviewSampleBubble(chosenId, false, "Receiver bubble look kaisa hai?", "9:14 PM"))
                 previewChatCol.addView(buildPreviewSampleBubble(chosenId, true, "Sender bubble + custom color ✨", "9:15 PM"))
+                val miniFootBase = GradientDrawable().apply {
+                    cornerRadius = dp(13).toFloat()
+                    setColor(prc.tintColor)
+                    setStroke(dp(1), prc.strokeColor)
+                }
+                val miniFootBg: Drawable = if (prc.enabled && prc.styleId != "DEFAULT") {
+                    LayerDrawable(arrayOf(miniFootBase, ChatChromeOverlayDrawable(activity, prc.styleId, prc.accentColor, isLight, isFooter = true)))
+                } else miniFootBase
+                previewChatCol.addView(LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    background = miniFootBg
+                    setPadding(dp(10), dp(4), dp(8), dp(4))
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                    addView(TextView(activity).apply {
+                        text = "Message ${friend.name.take(10)}..."
+                        setTextColor(colTextSub()); textSize = 9.8f
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    })
+                    addView(View(activity).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(14), dp(14))
+                        background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(if (prc.enabled) prc.accentColor else ACCENT_BLUE) }
+                    })
+                })
             }
 
             // 1. Horizontal Style Selector (7 Distinct Styles!)
@@ -13300,12 +13523,54 @@ internal object NovaChatUi {
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(5) }
             }
             val btnTabQuote = TextView(activity).apply {
-                text = "Quote Glass"; textSize = 11.2f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
-                setPadding(dp(6), dp(7), dp(6), dp(7))
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.08f)
+                text = "Quote"; textSize = 10.8f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                setPadding(dp(4), dp(7), dp(4), dp(7))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.92f).apply { marginEnd = dp(5) }
             }
-            targetRow.addView(btnTabSender); targetRow.addView(btnTabReceiver); targetRow.addView(btnTabQuote)
+            val btnTabChrome = TextView(activity).apply {
+                text = "Bars"; textSize = 10.8f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                setPadding(dp(4), dp(7), dp(4), dp(7))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.95f)
+            }
+            targetRow.addView(btnTabSender); targetRow.addView(btnTabReceiver); targetRow.addView(btnTabQuote); targetRow.addView(btnTabChrome)
             colorCard.addView(targetRow)
+
+            // HEADER & FOOTER CHROME STUDIO (Off = Default Glass | Auto-Match | Custom Style)
+            val chromeStudioBox = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                visibility = if (editTarget == 3) View.VISIBLE else View.GONE
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
+            }
+            val chromeModeRow = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
+            }
+            val btnChromeOff = TextView(activity).apply {
+                text = "Off (Glass)"; textSize = 10.6f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                setPadding(dp(6), dp(7), dp(6), dp(7))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(5) }
+            }
+            val btnChromeAuto = TextView(activity).apply {
+                text = "Auto-Match"; textSize = 10.6f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                setPadding(dp(6), dp(7), dp(6), dp(7))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(5) }
+            }
+            val btnChromeCustom = TextView(activity).apply {
+                text = "Custom"; textSize = 10.6f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                setPadding(dp(6), dp(7), dp(6), dp(7))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.9f)
+            }
+            chromeModeRow.addView(btnChromeOff); chromeModeRow.addView(btnChromeAuto); chromeModeRow.addView(btnChromeCustom)
+            chromeStudioBox.addView(chromeModeRow)
+
+            val chromeStylesRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            val chromeStylesScroll = HorizontalScrollView(activity).apply {
+                isHorizontalScrollBarEnabled = false
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                addView(chromeStylesRow)
+            }
+            chromeStudioBox.addView(chromeStylesScroll)
+            colorCard.addView(chromeStudioBox)
 
             // TELEGRAM-EXACT QUOTE COLOR GRID (3 Rows x 7 Circles) + 25 VECTOR REPLY ICONS
             val tgQuoteStudioBox = LinearLayout(activity).apply {
@@ -13424,13 +13689,18 @@ internal object NovaChatUi {
             fun getActiveTargetColor(): Int = when (editTarget) {
                 0 -> chosenMineCol
                 1 -> chosenPeerCol
-                else -> chosenQuoteCol
+                2 -> chosenQuoteCol
+                else -> chosenChromeCol
             }
             fun setActiveTargetColor(col: Int) {
                 when (editTarget) {
                     0 -> chosenMineCol = col
                     1 -> chosenPeerCol = col
-                    else -> chosenQuoteCol = col
+                    2 -> chosenQuoteCol = col
+                    else -> {
+                        chosenChromeCol = col
+                        if (col != 0 && chosenChromeMode == "OFF") chosenChromeMode = "CUSTOM"
+                    }
                 }
             }
 
@@ -13477,7 +13747,67 @@ internal object NovaChatUi {
                     setColor(if (editTarget == 2) Color.parseColor("#8B5CF6") else Color.TRANSPARENT)
                     if (editTarget != 2) setStroke(dp(1), colHeaderStroke())
                 }
+                btnTabChrome.setTextColor(if (editTarget == 3) Color.WHITE else colTextSub())
+                btnTabChrome.background = GradientDrawable().apply {
+                    cornerRadius = dp(12).toFloat()
+                    setColor(if (editTarget == 3) Color.parseColor("#D97706") else Color.TRANSPARENT)
+                    if (editTarget != 3) setStroke(dp(1), colHeaderStroke())
+                }
                 syncPickedReadout()
+
+                chromeStudioBox.visibility = if (editTarget == 3) View.VISIBLE else View.GONE
+                val showColorWheelArea = !(editTarget == 3 && chosenChromeMode != "CUSTOM")
+                swatchesScroll.visibility = if (showColorWheelArea) View.VISIBLE else View.GONE
+                wheelRow.visibility = if (showColorWheelArea) View.VISIBLE else View.GONE
+                if (editTarget == 3) {
+                    fun styleModeBtn(btn: TextView, active: Boolean, activeCol: Int) {
+                        btn.setTextColor(if (active) Color.WHITE else colTextSub())
+                        btn.background = GradientDrawable().apply {
+                            cornerRadius = dp(11).toFloat()
+                            setColor(if (active) activeCol else colMenuBg())
+                            if (!active) setStroke(dp(1), colHeaderStroke())
+                        }
+                    }
+                    styleModeBtn(btnChromeOff, chosenChromeMode == "OFF", Color.parseColor("#475569"))
+                    styleModeBtn(btnChromeAuto, chosenChromeMode == "AUTO", Color.parseColor("#2563EB"))
+                    styleModeBtn(btnChromeCustom, chosenChromeMode == "CUSTOM", Color.parseColor("#EC4899"))
+
+                    chromeStylesScroll.visibility = if (chosenChromeMode == "CUSTOM") View.VISIBLE else View.GONE
+                    if (chosenChromeMode == "CUSTOM") {
+                        chromeStylesRow.removeAllViews()
+                        for (cst in CHAT_CHROME_STYLES) {
+                            val isSel = chosenChromeStyleId == cst.id || (chosenChromeStyleId == "DEFAULT" && cst.id == CHAT_CHROME_STYLES.first().id)
+                            val pill = LinearLayout(activity).apply {
+                                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                                background = GradientDrawable().apply {
+                                    cornerRadius = dp(13).toFloat()
+                                    setColor(if (isSel) Color.argb(46, Color.red(cst.accent), Color.green(cst.accent), Color.blue(cst.accent)) else colMenuBg())
+                                    setStroke(dp(if (isSel) 2 else 1), if (isSel) cst.accent else colHeaderStroke())
+                                }
+                                setPadding(dp(10), dp(7), dp(10), dp(7))
+                                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(7) }
+                                addView(View(activity).apply {
+                                    layoutParams = LinearLayout.LayoutParams(dp(10), dp(10)).apply { marginEnd = dp(6) }
+                                    background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(cst.accent) }
+                                })
+                                addView(TextView(activity).apply {
+                                    text = cst.name
+                                    setTextColor(if (isSel) colTextPrimary() else colTextSub())
+                                    textSize = 10.6f; setTypeface(null, Typeface.BOLD)
+                                })
+                                setOnClickListener {
+                                    it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                                    chosenChromeMode = "CUSTOM"
+                                    chosenChromeStyleId = cst.id
+                                    renderColorStudioUi()
+                                    renderLivePreview()
+                                }
+                            }
+                            springTap(pill, 0.90f)
+                            chromeStylesRow.addView(pill)
+                        }
+                    }
+                }
 
                 tgQuoteStudioBox.visibility = if (editTarget == 2) View.VISIBLE else View.GONE
                 if (editTarget == 2) {
@@ -13613,8 +13943,34 @@ internal object NovaChatUi {
                 if (editTarget == 2) {
                     chosenQuoteThemeId = ""
                     chosenQuoteIconId = ""
+                } else if (editTarget == 3) {
+                    chosenChromeMode = "OFF"
+                    chosenChromeStyleId = "DEFAULT"
+                    chosenChromeCol = 0
                 }
                 setActiveTargetColor(0)
+                syncWheelFromActiveColor()
+                renderColorStudioUi()
+                renderLivePreview()
+            }
+
+            btnChromeOff.setOnClickListener {
+                it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                chosenChromeMode = "OFF"
+                chosenChromeCol = 0
+                renderColorStudioUi()
+                renderLivePreview()
+            }
+            btnChromeAuto.setOnClickListener {
+                it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                chosenChromeMode = "AUTO"
+                renderColorStudioUi()
+                renderLivePreview()
+            }
+            btnChromeCustom.setOnClickListener {
+                it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                chosenChromeMode = "CUSTOM"
+                if (chosenChromeStyleId == "DEFAULT") chosenChromeStyleId = CHAT_CHROME_STYLES.first().id
                 syncWheelFromActiveColor()
                 renderColorStudioUi()
                 renderLivePreview()
@@ -13632,6 +13988,11 @@ internal object NovaChatUi {
             }
             btnTabQuote.setOnClickListener {
                 editTarget = 2
+                syncWheelFromActiveColor()
+                renderColorStudioUi()
+            }
+            btnTabChrome.setOnClickListener {
+                editTarget = 3
                 syncWheelFromActiveColor()
                 renderColorStudioUi()
             }
@@ -13655,7 +14016,7 @@ internal object NovaChatUi {
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(9) }
                 setOnClickListener {
                     bDlg.dismiss()
-                    applyChatBubbleStyle(activity, friend.uid, chosenId, forBothSides = false, customMineColor = chosenMineCol, customPeerColor = chosenPeerCol, customQuoteColor = chosenQuoteCol, quoteThemeId = chosenQuoteThemeId, quoteIconId = chosenQuoteIconId)
+                    applyChatBubbleStyle(activity, friend.uid, chosenId, forBothSides = false, customMineColor = chosenMineCol, customPeerColor = chosenPeerCol, customQuoteColor = chosenQuoteCol, quoteThemeId = chosenQuoteThemeId, quoteIconId = chosenQuoteIconId, chromeMode = chosenChromeMode, chromeStyleId = chosenChromeStyleId, chromeCustomColor = chosenChromeCol)
                     val nm = CHAT_BUBBLE_STYLES.firstOrNull { it.id == chosenId }?.name ?: "Classic"
                     Toast.makeText(activity, "Bubble set to $nm (only for you)", Toast.LENGTH_SHORT).show()
                 }
@@ -13671,7 +14032,7 @@ internal object NovaChatUi {
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.18f)
                 setOnClickListener {
                     bDlg.dismiss()
-                    applyChatBubbleStyle(activity, friend.uid, chosenId, forBothSides = true, customMineColor = chosenMineCol, customPeerColor = chosenPeerCol, customQuoteColor = chosenQuoteCol, quoteThemeId = chosenQuoteThemeId, quoteIconId = chosenQuoteIconId)
+                    applyChatBubbleStyle(activity, friend.uid, chosenId, forBothSides = true, customMineColor = chosenMineCol, customPeerColor = chosenPeerCol, customQuoteColor = chosenQuoteCol, quoteThemeId = chosenQuoteThemeId, quoteIconId = chosenQuoteIconId, chromeMode = chosenChromeMode, chromeStyleId = chosenChromeStyleId, chromeCustomColor = chosenChromeCol)
                     val nm = CHAT_BUBBLE_STYLES.firstOrNull { it.id == chosenId }?.name ?: "Classic"
                     Toast.makeText(activity, "Bubble set to $nm for both sides!", Toast.LENGTH_SHORT).show()
                 }
@@ -14345,6 +14706,7 @@ internal object NovaChatUi {
             chatSearchHeader.visibility = View.VISIBLE
             etChatSearch.setText("")
             syncSearchChromeUi()
+            syncUnreadReactionFab()
             etChatSearch.requestFocus()
             try {
                 val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
@@ -14367,6 +14729,7 @@ internal object NovaChatUi {
                 searchMatchMsgs.clear()
                 searchListAdapter.notifyDataSetChanged()
                 searchMatchCursor = -1
+                syncUnreadReactionFab()
                 chatSearchHeader.visibility = View.GONE
                 headerMergedCard.visibility = if (multiSelectActive) View.GONE else View.VISIBLE
                 syncSearchChromeUi()
@@ -15189,6 +15552,18 @@ internal object NovaChatUi {
             }
 
             addSettingsRow(
+                iconKind = "sparkle",
+                iconTint = Color.parseColor("#F5D67B"),
+                title = "Header & Footer Style",
+                subtitle = "${formatChatChromeLabel(activeChatBubbleCfg)} — Off, Auto-Match or Custom",
+                showDividerTop = true
+            ) {
+                pDlg.dismiss()
+                openBubbleStudioInitialTab = 3
+                openChatBubbleStylePickerSheet()
+            }
+
+            addSettingsRow(
                 iconKind = if (isLight) "moon" else "sun",
                 iconTint = ACCENT_SKY,
                 title = "Chat Theme",
@@ -15806,11 +16181,11 @@ internal object NovaChatUi {
             suppressTypingWatcher = true
             try {
                 etMsg.text?.clear()
-                syncComposerMergedChrome(focusedStroke = false)
                 syncComposerActionGlyph()
             } finally {
                 suppressTypingWatcher = false
             }
+            composerUnifiedCard.post { if (dlg.isShowing && !isClosingChat) syncComposerMergedChrome(focusedStroke = false) }
             val sentMsg = sendDirectMessageToFriend(
                 ctx = activity,
                 friend = friend,
@@ -15974,6 +16349,9 @@ internal object NovaChatUi {
         val bubbleStyleSyncListener: (String, ChatBubbleConfig) -> Unit = { changedKey, newCfg ->
             if (changedKey == fKey && dlg.isShowing) {
                 activeChatBubbleCfg = newCfg
+                syncHeaderMergedChrome()
+                syncComposerMergedChrome()
+                refreshChatChromeBlur(true)
                 rowViewCache.evictAll()
                 hasCompletedInitialRender = false
                 renderChatMessages(false)
@@ -16017,13 +16395,23 @@ internal object NovaChatUi {
         }
         voicePlaybackListeners.add(voicePlayUiListener)
 
-        val chatListener: (String) -> Unit = { changedKey ->
-            if (changedKey == fKey) {
-                if (isAppInForeground && (unreadChatCounts[fKey] ?: 0) > 0) {
-                    markChatReadWith(activity, friend.uid)
-                }
-                renderChatMessages(true)
+        var pendingChatRenderScheduled = false
+        val coalescedChatRenderTask = Runnable {
+            pendingChatRenderScheduled = false
+            if (!dlg.isShowing || isClosingChat || activity.isFinishing || activity.isDestroyed) return@Runnable
+            if (isAppInForeground && (unreadChatCounts[fKey] ?: 0) > 0) {
+                markChatReadWith(activity, friend.uid)
+            }
+            renderChatMessages(true)
+            syncUnreadReactionFab()
+            if (activePinnedIds.isNotEmpty() || getPinnedMessageIdsFor(activity, friend.uid).isNotEmpty()) {
                 refreshPinnedBanner()
+            }
+        }
+        val chatListener: (String) -> Unit = { changedKey ->
+            if (changedKey == fKey && !pendingChatRenderScheduled) {
+                pendingChatRenderScheduled = true
+                mainHandler.post(coalescedChatRenderTask)
             }
         }
         activeChatRefreshListeners.add(chatListener)
@@ -16164,6 +16552,8 @@ internal object NovaChatUi {
             isClosingChat = true
             // Stop all live UI callbacks BEFORE sliding so ZERO redraws or keyboard relayouts stutter the exit!
             activeChatRefreshListeners.remove(chatListener)
+            mainHandler.removeCallbacks(coalescedChatRenderTask)
+            pendingChatRenderScheduled = false
             profileChangeListeners.remove(profileLiveListener)
             saveDraftTask?.let { mainHandler.removeCallbacks(it) }
             setChatDraftFor(activity, friend.uid, etMsg.text?.toString().orEmpty())
@@ -16243,6 +16633,8 @@ internal object NovaChatUi {
             activeOpenChatFriendUid = ""
             activeChatOnForegroundResume = null
             activeChatRefreshListeners.remove(chatListener)
+            mainHandler.removeCallbacks(coalescedChatRenderTask)
+            pendingChatRenderScheduled = false
             activeChatStatusListeners.remove(statusTickListener)
             activeQuoteFlashTask?.let { mainHandler.removeCallbacks(it) }
             activeQuoteFlashTask = null

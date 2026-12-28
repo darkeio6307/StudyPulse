@@ -165,7 +165,6 @@ import com.darkeio.studypulse.NovaChatMediaEngine.normalizeBubbleStyleId
 import com.darkeio.studypulse.NovaChatMediaEngine.prewarmAllChatWallpapersAsync
 import com.darkeio.studypulse.NovaChatMediaEngine.setChatBubbleConfigLocal
 import com.darkeio.studypulse.NovaChatMediaEngine.setChatWallpaperConfigLocal
-import com.darkeio.studypulse.NovaChatMediaEngine.uploadFileToCloudinaryStreaming
 import com.darkeio.studypulse.NovaChatStickersEngine.EMOJI_CATEGORIES
 import com.darkeio.studypulse.NovaChatStickersEngine.attachGifApiConfigSync
 import com.darkeio.studypulse.NovaChatStickersEngine.cachedStickerPacks
@@ -5257,6 +5256,18 @@ internal object NovaChatEngine {
 
     internal fun getChatMediaDir(ctx: Context): java.io.File =
         NovaChatMediaEngine.getChatMediaDir(ctx)
+
+    internal fun decodeBitmapWithExifSafe(ctx: Context, uri: Uri, maxEdge: Int = 1920): Bitmap? =
+        NovaChatMediaEngine.decodeBitmapWithExifSafe(ctx, uri, maxEdge)
+
+    internal fun uploadFileToCloudinaryStreaming(
+        file: java.io.File,
+        resourceType: String,
+        mimeType: String,
+        cancelMsgId: String = "",
+        onProgress: (Int) -> Unit
+    ): Triple<String, String, String>? =
+        NovaChatMediaEngine.uploadFileToCloudinaryStreaming(file, resourceType, mimeType, cancelMsgId, onProgress)
 
 }
 

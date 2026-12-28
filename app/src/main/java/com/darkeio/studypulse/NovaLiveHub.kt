@@ -3432,6 +3432,17 @@ object NovaLiveHub {
                     canvas.drawArc(RectF(4.8f, 4.8f, 19.2f, 19.2f), 40f, 285f, false, stroke)
                     canvas.drawPath(Path().apply { moveTo(15.6f, 4.4f); lineTo(18.8f, 7.6f); lineTo(14.6f, 8.8f) }, stroke)
                 }
+                "eye" -> {
+                    canvas.drawPath(Path().apply {
+                        moveTo(2.4f, 12f)
+                        cubicTo(5.2f, 6.8f, 8.6f, 5.0f, 12f, 5.0f)
+                        cubicTo(15.4f, 5.0f, 18.8f, 6.8f, 21.6f, 12f)
+                        cubicTo(18.8f, 17.2f, 15.4f, 19.0f, 12f, 19.0f)
+                        cubicTo(8.6f, 19.0f, 5.2f, 17.2f, 2.4f, 12f)
+                        close()
+                    }, stroke)
+                    canvas.drawCircle(12f, 12f, 2.7f, fill)
+                }
                 "whatsapp" -> {
                     // Crisp authentic WhatsApp speech bubble + phone handset
                     val waStroke = Paint(stroke).apply { strokeWidth = 1.95f }
@@ -3524,6 +3535,14 @@ object NovaLiveHub {
     // PRO 5-TEMPLATE DRAG-ANYWHERE SONG STUDIO + ULTRA-SHORT LINKS + ZERO-CROP 24H STORIES (0% LAG!)
     // =================================================================================================
 
+    data class StoryViewerEntry(
+        val uid: String,
+        val name: String,
+        val photoUrl: String = "",
+        val viewedAtMs: Long = 0L,
+        val reaction: String = ""
+    )
+
     data class MusicStoryItem(
         val id: String,
         val uid: String,
@@ -3556,7 +3575,8 @@ object NovaLiveHub {
         val artFilterIdx: Int = 0,
         val frameStyleIdx: Int = 0,
         val stickerSizeMode: Int = 1,
-        val showDots: Boolean = true
+        val showDots: Boolean = true,
+        val viewers: List<StoryViewerEntry> = emptyList()
     )
 
     private data class StoryThemeSpec(
@@ -3660,6 +3680,72 @@ object NovaLiveHub {
         val active = getActiveStoriesForUid(uid)
         if (active.isEmpty()) return false
         return active.any { !isStorySeen(ctx, it.id) }
+    }
+
+    fun recordStoryViewInCloud(ctx: Context, story: MusicStoryItem) {
+        val myUid = NovaFriendZone.resolveMyUid(ctx)
+        if (myUid.isBlank() || story.id.isBlank() || story.uid.isBlank() || story.uid == myUid) return
+        val myName = resolveUserName(ctx)
+        val myPhoto = try { NovaFriendZone.resolveMyPhotoUrl(ctx) } catch (_: Throwable) { "" }
+        val now = System.currentTimeMillis()
+        val existing = story.viewers.firstOrNull { it.uid == myUid }
+        val entry = StoryViewerEntry(
+            uid = myUid,
+            name = myName,
+            photoUrl = myPhoto,
+            viewedAtMs = existing?.viewedAtMs?.takeIf { it > 0L } ?: now,
+            reaction = existing?.reaction.orEmpty()
+        )
+        // Update local cache immediately
+        val cached = storiesByUidCache[story.uid].orEmpty()
+        if (cached.isNotEmpty()) {
+            storiesByUidCache[story.uid] = cached.map { s ->
+                if (s.id == story.id) {
+                    val others = s.viewers.filterNot { it.uid == myUid }
+                    s.copy(viewers = (others + entry).sortedByDescending { it.viewedAtMs })
+                } else s
+            }
+        }
+        try {
+            val vRef = getStoriesRootRef()?.child(story.uid)?.child(story.id)?.child("views")?.child(myUid) ?: return
+            val payload = hashMapOf<String, Any>(
+                "uid" to myUid,
+                "name" to myName,
+                "photoUrl" to myPhoto,
+                "viewedAtMs" to entry.viewedAtMs
+            )
+            if (entry.reaction.isNotBlank()) payload["reaction"] = entry.reaction
+            vRef.updateChildren(payload)
+        } catch (_: Throwable) {}
+    }
+
+    fun sendStoryReactionInCloud(ctx: Context, story: MusicStoryItem, emoji: String) {
+        val myUid = NovaFriendZone.resolveMyUid(ctx)
+        if (myUid.isBlank() || story.id.isBlank() || story.uid.isBlank() || story.uid == myUid || emoji.isBlank()) return
+        val myName = resolveUserName(ctx)
+        val myPhoto = try { NovaFriendZone.resolveMyPhotoUrl(ctx) } catch (_: Throwable) { "" }
+        val now = System.currentTimeMillis()
+        val entry = StoryViewerEntry(uid = myUid, name = myName, photoUrl = myPhoto, viewedAtMs = now, reaction = emoji)
+        val cached = storiesByUidCache[story.uid].orEmpty()
+        if (cached.isNotEmpty()) {
+            storiesByUidCache[story.uid] = cached.map { s ->
+                if (s.id == story.id) {
+                    val others = s.viewers.filterNot { it.uid == myUid }
+                    s.copy(viewers = (others + entry).sortedByDescending { it.viewedAtMs })
+                } else s
+            }
+        }
+        try {
+            val vRef = getStoriesRootRef()?.child(story.uid)?.child(story.id)?.child("views")?.child(myUid) ?: return
+            val payload = hashMapOf<String, Any>(
+                "uid" to myUid,
+                "name" to myName,
+                "photoUrl" to myPhoto,
+                "viewedAtMs" to now,
+                "reaction" to emoji
+            )
+            vRef.updateChildren(payload)
+        } catch (_: Throwable) {}
     }
 
     /**
@@ -4161,7 +4247,23 @@ object NovaLiveHub {
                                         artFilterIdx = ((map["artFilterIdx"] as? Number)?.toInt() ?: 0).coerceIn(0, STUDIO_ART_FILTERS.lastIndex),
                                         frameStyleIdx = ((map["frameStyleIdx"] as? Number)?.toInt() ?: 0).coerceIn(0, STUDIO_FRAME_STYLES.lastIndex),
                                         stickerSizeMode = ((map["stickerSizeMode"] as? Number)?.toInt() ?: 1).coerceIn(0, 2),
-                                        showDots = (map["showDots"] as? Boolean) ?: true
+                                        showDots = (map["showDots"] as? Boolean) ?: true,
+                                        viewers = run {
+                                            val rawViews = map["views"] as? Map<*, *>
+                                            if (rawViews == null) emptyList()
+                                            else rawViews.entries.mapNotNull { (vk, vv) ->
+                                                val vm = vv as? Map<*, *> ?: return@mapNotNull null
+                                                val vUid = vm["uid"]?.toString()?.trim().orEmpty().ifBlank { vk?.toString().orEmpty() }
+                                                if (vUid.isBlank()) return@mapNotNull null
+                                                StoryViewerEntry(
+                                                    uid = vUid,
+                                                    name = vm["name"]?.toString()?.trim().orEmpty().ifBlank { "Friend" },
+                                                    photoUrl = vm["photoUrl"]?.toString()?.trim().orEmpty(),
+                                                    viewedAtMs = (vm["viewedAtMs"] as? Number)?.toLong() ?: 0L,
+                                                    reaction = vm["reaction"]?.toString()?.trim().orEmpty()
+                                                )
+                                            }.sortedByDescending { it.viewedAtMs }
+                                        }
                                     )
                                 )
                             }
@@ -6157,8 +6259,58 @@ object NovaLiveHub {
         cardStage.addView(pbViewer)
         mainCol.addView(cardStage)
 
-        // 4. Bottom Controls (Cleanly BELOW the card — zero overlap!)
+        // 4a. Friend Story Quick Emoji Reaction Bar (Visible ONLY on Friend's Stories!)
+        val quickReactBar = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+            background = GradientDrawable().apply {
+                cornerRadius = dp(20).toFloat()
+                setColor(Color.parseColor("#24151A28"))
+                setStroke(dp(1), Color.parseColor("#2EFFFFFF"))
+            }
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(8)
+            }
+        }
+        val storyQuickEmojis = listOf("❤️", "🔥", "😍", "😂", "👏", "🥺")
+        val quickReactBtns = LinkedHashMap<String, TextView>()
+        for (em in storyQuickEmojis) {
+            val tvEm = TextView(activity).apply {
+                text = em
+                textSize = 20f
+                gravity = Gravity.CENTER
+                setPadding(dp(4), dp(4), dp(4), dp(4))
+                layoutParams = LinearLayout.LayoutParams(0, dp(36), 1f)
+            }
+            quickReactBtns[em] = tvEm
+            quickReactBar.addView(tvEm)
+        }
+        mainCol.addView(quickReactBar)
+
+        // 4b. Bottom Controls (Cleanly BELOW the card — zero overlap!)
         val botRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val tvSeenCount = TextView(activity).apply {
+            text = "0"
+            setTextColor(Color.WHITE); textSize = 12.6f; setTypeface(null, Typeface.BOLD)
+        }
+        val btnViewersPill = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+            visibility = View.GONE
+            background = GradientDrawable().apply {
+                cornerRadius = dp(16).toFloat()
+                setColor(Color.parseColor("#2E1E293B"))
+                setStroke(dp(1), Color.parseColor("#5538BDF8"))
+            }
+            setPadding(dp(12), dp(11), dp(12), dp(11))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(8) }
+            addView(ImageView(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginEnd = dp(6) }
+                setImageDrawable(RoomGlyph("eye", Color.parseColor("#7DD3FC")))
+            })
+            addView(tvSeenCount)
+        }
         val btnPlayFull = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
             background = GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(Color.parseColor("#1ED760")) }
@@ -6187,9 +6339,109 @@ object NovaLiveHub {
             })
             visibility = View.GONE
         }
-        botRow.addView(btnPlayFull); botRow.addView(btnShareFromStory); botRow.addView(btnDeleteOwn)
+        botRow.addView(btnViewersPill); botRow.addView(btnPlayFull); botRow.addView(btnShareFromStory); botRow.addView(btnDeleteOwn)
         mainCol.addView(botRow)
         root.addView(mainCol)
+
+        fun openStoryViewersSheet(stNow: MusicStoryItem) {
+            storyAutoAdvance?.let { mainHandler.removeCallbacks(it) }
+            segFills.getOrNull(curIdx)?.animate()?.cancel()
+            val vDlg = Dialog(activity)
+            vDlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
+            val sheet = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    intArrayOf(Color.parseColor("#FA151B2A"), Color.parseColor("#FC090D16"))
+                ).apply {
+                    val r = dp(24).toFloat()
+                    cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+                    setStroke(dp(1), Color.parseColor("#4438BDF8"))
+                }
+                setPadding(dp(18), dp(12), dp(18), dp(22))
+            }
+            sheet.addView(View(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(42), dp(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(12) }
+                background = GradientDrawable().apply { cornerRadius = dp(2).toFloat(); setColor(Color.parseColor("#55FFFFFF")) }
+            })
+            val freshStory = getActiveStoriesForUid(stNow.uid).firstOrNull { it.id == stNow.id } ?: stNow
+            val viewersList = freshStory.viewers.filter { it.uid != myUid }
+            val reactCount = viewersList.count { it.reaction.isNotBlank() }
+            sheet.addView(TextView(activity).apply {
+                text = "Seen by ${viewersList.size}" + if (reactCount > 0) "  •  $reactCount reaction${if (reactCount == 1) "" else "s"}" else ""
+                setTextColor(Color.WHITE); textSize = 16.5f; setTypeface(null, Typeface.BOLD)
+                setPadding(0, 0, 0, dp(12))
+            })
+            if (viewersList.isEmpty()) {
+                sheet.addView(TextView(activity).apply {
+                    text = "No one has viewed this story yet."
+                    setTextColor(Color.parseColor("#94A3B8")); textSize = 12.8f; gravity = Gravity.CENTER
+                    setPadding(dp(10), dp(26), dp(10), dp(26))
+                })
+            } else {
+                val scV = ScrollView(activity).apply {
+                    isVerticalScrollBarEnabled = false
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(260).coerceAtMost(viewersList.size * dp(62) + dp(16)))
+                }
+                val colV = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+                val nowMs = System.currentTimeMillis()
+                for (vw in viewersList) {
+                    val vRow = LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(14).toFloat(); setColor(Color.parseColor("#141B2B")); setStroke(dp(1), Color.parseColor("#1DFFFFFF"))
+                        }
+                        setPadding(dp(12), dp(10), dp(12), dp(10))
+                        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(7) }
+                    }
+                    val avCircle = FrameLayout(activity).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(10) }
+                        background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#2563EB")) }
+                        addView(TextView(activity).apply {
+                            text = vw.name.firstOrNull()?.uppercaseChar()?.toString() ?: "F"
+                            setTextColor(Color.WHITE); textSize = 14f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                        })
+                    }
+                    val tCol = LinearLayout(activity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    }
+                    tCol.addView(TextView(activity).apply {
+                        text = vw.name; setTextColor(Color.WHITE); textSize = 13.8f; setTypeface(null, Typeface.BOLD)
+                        maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                    })
+                    val minsAgo = ((nowMs - vw.viewedAtMs) / 60_000L).coerceAtLeast(0L)
+                    val agoLbl = when {
+                        vw.viewedAtMs <= 0L -> "Viewed"
+                        minsAgo < 1L -> "Just now"
+                        minsAgo < 60L -> "${minsAgo}m ago"
+                        else -> "${minsAgo / 60L}h ago"
+                    }
+                    tCol.addView(TextView(activity).apply {
+                        text = agoLbl; setTextColor(Color.parseColor("#94A3B8")); textSize = 11f
+                    })
+                    vRow.addView(avCircle); vRow.addView(tCol)
+                    if (vw.reaction.isNotBlank()) {
+                        vRow.addView(TextView(activity).apply {
+                            text = vw.reaction; textSize = 20f; gravity = Gravity.CENTER
+                            setPadding(dp(8), 0, dp(2), 0)
+                        })
+                    }
+                    colV.addView(vRow)
+                }
+                scV.addView(colV)
+                sheet.addView(scV)
+            }
+            vDlg.setContentView(sheet)
+            vDlg.window?.apply {
+                setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+                setGravity(Gravity.BOTTOM)
+                setLayout(WindowManager.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                setDimAmount(0.62f)
+            }
+            vDlg.show()
+        }
 
         fun showStoryAt(index: Int) {
             storyAutoAdvance?.let { mainHandler.removeCallbacks(it) }
@@ -6200,6 +6452,9 @@ object NovaLiveHub {
             curIdx = index
             val st = stories[index]
             markStorySeen(activity, st.id)
+            if (st.uid != myUid) {
+                recordStoryViewInCloud(activity, st)
+            }
 
             val thBg = STORY_THEMES[st.themeIdx.coerceIn(0, STORY_THEMES.lastIndex)]
             root.background = GradientDrawable(
@@ -6212,9 +6467,56 @@ object NovaLiveHub {
             val hookMs = if (st.clipStartMs >= 8_000) st.clipStartMs else 28_000
             val durMs = st.clipDurationMs.coerceIn(12_000, 20_000)
 
+            val isMyStory = (st.uid == myUid)
             tvAuthorName.text = st.authorName
             tvHookMeta.text = "$agoTxt  •  Best Hook @ ${formatClipTimeMs(hookMs)}"
-            btnDeleteOwn.visibility = if (st.uid == myUid) View.VISIBLE else View.GONE
+            btnDeleteOwn.visibility = if (isMyStory) View.VISIBLE else View.GONE
+            btnViewersPill.visibility = if (isMyStory) View.VISIBLE else View.GONE
+            quickReactBar.visibility = if (!isMyStory) View.VISIBLE else View.GONE
+            if (isMyStory) {
+                val freshSt = getActiveStoriesForUid(st.uid).firstOrNull { it.id == st.id } ?: st
+                val seenCnt = freshSt.viewers.count { it.uid != myUid }
+                val latestReact = freshSt.viewers.firstOrNull { it.uid != myUid && it.reaction.isNotBlank() }?.reaction.orEmpty()
+                tvSeenCount.text = if (latestReact.isNotBlank()) "$seenCnt $latestReact" else "$seenCnt"
+                btnViewersPill.setOnClickListener { openStoryViewersSheet(freshSt) }
+            } else {
+                val myPrevReact = (getActiveStoriesForUid(st.uid).firstOrNull { it.id == st.id } ?: st)
+                    .viewers.firstOrNull { it.uid == myUid }?.reaction.orEmpty()
+                for ((em, tvBtn) in quickReactBtns) {
+                    val active = (em == myPrevReact)
+                    tvBtn.background = if (active) GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(Color.parseColor("#44EC4899"))
+                        setStroke(dp(1), Color.parseColor("#88F472B6"))
+                    } else null
+                    tvBtn.setOnClickListener { v ->
+                        v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                        sendStoryReactionInCloud(activity, st, em)
+                        for ((k2, b2) in quickReactBtns) {
+                            b2.background = if (k2 == em) GradientDrawable().apply {
+                                shape = GradientDrawable.OVAL
+                                setColor(Color.parseColor("#44EC4899"))
+                                setStroke(dp(1), Color.parseColor("#88F472B6"))
+                            } else null
+                        }
+                        // Crisp floating emoji pop animation!
+                        val popTv = TextView(activity).apply {
+                            text = em; textSize = 36f; gravity = Gravity.CENTER
+                            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+                                bottomMargin = dp(120)
+                            }
+                        }
+                        root.addView(popTv)
+                        popTv.scaleX = 0.5f; popTv.scaleY = 0.5f; popTv.alpha = 1f
+                        popTv.animate()
+                            .translationY(-dp(180).toFloat()).scaleX(1.35f).scaleY(1.35f).alpha(0f)
+                            .setDuration(680L).setInterpolator(DecelerateInterpolator())
+                            .withEndAction { try { root.removeView(popTv) } catch (_: Throwable) {} }
+                            .start()
+                        Toast.makeText(activity, "Reacted $em to ${st.authorName}'s story", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
             pbViewer.visibility = View.VISIBLE
 
             val stTrack = NovaTrack(st.songId, st.songTitle, st.songArtist, "", st.artworkUrl.ifBlank { null }, isLocal = false)

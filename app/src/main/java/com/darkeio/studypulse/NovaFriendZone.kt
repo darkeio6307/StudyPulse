@@ -495,7 +495,7 @@ object NovaFriendZone {
                     NovaChatEngine.unreadChatCounts[k] = cnt
                 }
             }
-            NovaChatEngine.hydrateUnreadReactionsFromCache(app)
+            NovaChatEngine.hydrateUnreadReactionsFromCache(ctx)
         } catch (_: Throwable) {}
     }
 

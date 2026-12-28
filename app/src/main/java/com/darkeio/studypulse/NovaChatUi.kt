@@ -174,6 +174,13 @@ import com.darkeio.studypulse.NovaChatEngine.hasGalleryReadPermission
 import com.darkeio.studypulse.NovaChatEngine.queryRecentGalleryMediaAsync
 import com.darkeio.studypulse.NovaChatEngine.resolveLocalVideoMeta
 import com.darkeio.studypulse.NovaChatEngine.resolveVideoMetaAsync
+import com.darkeio.studypulse.NovaChatEngine.buildCloudinaryVideoPosterUrl
+import com.darkeio.studypulse.NovaChatEngine.extractVideoThumbAsync
+import com.darkeio.studypulse.NovaChatEngine.getCachedVideoThumbFile
+import com.darkeio.studypulse.NovaChatEngine.getCachedVideoThumbFileFast
+import com.darkeio.studypulse.NovaChatEngine.imageDimCache
+import com.darkeio.studypulse.NovaChatEngine.prewarmVisibleMediaMetaAsync
+import com.darkeio.studypulse.NovaChatEngine.resolveLocalImageDimsAsync
 import com.darkeio.studypulse.NovaChatEngine.videoMetaCache
 import com.darkeio.studypulse.NovaChatEngine.canonicalChatKey
 import com.darkeio.studypulse.NovaChatEngine.changeAndSyncChatFont
@@ -1400,13 +1407,13 @@ internal object NovaChatUi {
         var chatFrostedComposerRef: LiveFrostedGlassDrawable? = null
         var chatFrostedSearchBottomRef: LiveFrostedGlassDrawable? = null
 
-        fun refreshChatChromeBlur(force: Boolean = false) {
+        fun refreshChatChromeBlur(force: Boolean = false, fastScroll: Boolean = false) {
             if (isClosingChat || !dlg.isShowing) return
-            if (headerMergedCard.visibility == View.VISIBLE) chatFrostedHeader.scheduleRefresh(force)
-            if (chatSearchHeader.visibility == View.VISIBLE) chatFrostedSearchHeader.scheduleRefresh(force)
-            if (multiSelectHeader.visibility == View.VISIBLE) chatFrostedMultiHeader.scheduleRefresh(force)
-            chatFrostedComposerRef?.scheduleRefresh(force)
-            chatFrostedSearchBottomRef?.scheduleRefresh(force)
+            if (headerMergedCard.visibility == View.VISIBLE) chatFrostedHeader.scheduleRefresh(force, fastScroll)
+            if (chatSearchHeader.visibility == View.VISIBLE) chatFrostedSearchHeader.scheduleRefresh(force, fastScroll)
+            if (multiSelectHeader.visibility == View.VISIBLE) chatFrostedMultiHeader.scheduleRefresh(force, fastScroll)
+            chatFrostedComposerRef?.scheduleRefresh(force, fastScroll)
+            chatFrostedSearchBottomRef?.scheduleRefresh(force, fastScroll)
         }
 
         fun syncHeaderMergedChrome() {
@@ -1834,8 +1841,11 @@ internal object NovaChatUi {
             layoutParams = LinearLayout.LayoutParams(dp(42), dp(42))
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                intArrayOf(ACCENT_SKY, ACCENT_BLUE)
-            ).apply { shape = GradientDrawable.OVAL }
+                intArrayOf(Color.parseColor("#38BDF8"), ACCENT_BLUE, Color.parseColor("#4F46E5"))
+            ).apply {
+                shape = GradientDrawable.OVAL
+                setStroke(dp(1), Color.parseColor("#44FFFFFF"))
+            }
             addView(ivSendOrMic)
         }
         val chatFrostedComposer = LiveFrostedGlassDrawable(
@@ -2384,13 +2394,208 @@ internal object NovaChatUi {
 
         var openTelegramAttachSheetFn: ((List<Uri>, ((List<Uri>) -> Unit)?) -> Unit)? = null
 
-        fun openFullScreenLiveCameraDialog(onCaptured: (Uri) -> Unit) {
+        fun openQuickShareSongSheet() {
+            val sDlg = Dialog(activity)
+            sDlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
+            val sheet = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    if (isLight) intArrayOf(Color.WHITE, Color.parseColor("#F4F7FC"))
+                    else intArrayOf(Color.parseColor("#FA151C2C"), Color.parseColor("#FC090D16"))
+                ).apply {
+                    val r = dp(24).toFloat()
+                    cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+                    setStroke(dp(1), colHeaderStroke())
+                }
+                setPadding(dp(16), dp(10), dp(16), dp(18))
+            }
+            sheet.addView(View(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(40), dp(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(10) }
+                background = GradientDrawable().apply { cornerRadius = dp(2).toFloat(); setColor(colTextSub()) }
+            })
+            val headR = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            headR.addView(TextView(activity).apply {
+                text = "Share a Song"
+                setTextColor(colTextPrimary()); textSize = 16.5f; setTypeface(null, Typeface.BOLD)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            headR.addView(FrameLayout(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(32), dp(32))
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(colIconPillBg()) }
+                addView(ImageView(activity).apply {
+                    layoutParams = FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER)
+                    setImageDrawable(FzGlyph("close", colIconTint()))
+                })
+                setOnClickListener { sDlg.dismiss() }
+            })
+            sheet.addView(headR)
+
+            val etSongQ = EditText(activity).apply {
+                hint = "Search any song or artist..."
+                setHintTextColor(colTextSub()); setTextColor(colTextPrimary()); textSize = 13.8f; setSingleLine(true)
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(16).toFloat(); setColor(colIconPillBg()); setStroke(dp(1), colHeaderStroke())
+                }
+                setPadding(dp(14), dp(10), dp(14), dp(10))
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(10); bottomMargin = dp(10)
+                }
+            }
+            sheet.addView(etSongQ)
+
+            val resultsCol = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+            val scrollSongs = ScrollView(activity).apply {
+                isVerticalScrollBarEnabled = false
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(310))
+                addView(resultsCol)
+            }
+            sheet.addView(scrollSongs)
+
+            fun sendPickedTrack(trk: NovaTrack) {
+                sDlg.dismiss()
+                val rRef = activeReplyTarget
+                val rQ = activeReplyCustomQuote
+                if (rRef != null || rQ != null) setReplyTarget(null, openKeyboard = false)
+                playChatSoundFx(activity, isSend = true)
+                val sent = sendDirectMessageToFriend(
+                    ctx = activity,
+                    friend = friend,
+                    text = "",
+                    song = trk,
+                    replyToId = rRef?.id.orEmpty(),
+                    replyToSender = rRef?.let { resolveReplySenderLabel(it) }.orEmpty(),
+                    replyToPreview = rQ ?: rRef?.let { resolveReplyPreviewLine(it) }.orEmpty(),
+                    replyIsQuote = rQ != null,
+                    skipOpenChatNotify = true
+                )
+                appendSentMsgHook?.invoke(sent)
+            }
+
+            fun makeSongPickRow(trk: NovaTrack, badge: String = ""): LinearLayout = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(14).toFloat(); setColor(colIconPillBg()); setStroke(dp(1), colHeaderStroke())
+                }
+                setPadding(dp(9), dp(8), dp(10), dp(8))
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(7) }
+                val ivArt = ImageView(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(42), dp(42)).apply { marginEnd = dp(10) }
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    outlineProvider = object : ViewOutlineProvider() {
+                        override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(10).toFloat()) }
+                    }
+                    clipToOutline = true
+                }
+                if (!trk.artworkUrl.isNullOrBlank()) {
+                    try { Glide.with(activity).load(trk.artworkUrl).override(110, 110).centerCrop().into(ivArt) } catch (_: Throwable) {}
+                } else {
+                    ivArt.setBackgroundColor(ACCENT_BLUE); ivArt.setImageDrawable(FzGlyph("music_note", Color.WHITE))
+                }
+                val tc = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+                }
+                if (badge.isNotBlank()) {
+                    tc.addView(TextView(activity).apply {
+                        text = badge; setTextColor(GREEN); textSize = 9.5f; setTypeface(null, Typeface.BOLD)
+                    })
+                }
+                tc.addView(TextView(activity).apply {
+                    text = trk.title; setTextColor(colTextPrimary()); textSize = 13.6f; setTypeface(null, Typeface.BOLD)
+                    maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                })
+                tc.addView(TextView(activity).apply {
+                    text = trk.artist.ifBlank { "NovaMusic" }; setTextColor(colTextSub()); textSize = 11.2f
+                    maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                })
+                val sendIc = FrameLayout(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
+                    background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(Color.parseColor("#38BDF8"), ACCENT_BLUE)).apply {
+                        shape = GradientDrawable.OVAL
+                    }
+                    addView(ImageView(activity).apply {
+                        layoutParams = FrameLayout.LayoutParams(dp(15), dp(15), Gravity.CENTER)
+                        setImageDrawable(FzGlyph("send", Color.WHITE))
+                    })
+                }
+                addView(ivArt); addView(tc); addView(sendIc)
+                setOnClickListener { sendPickedTrack(trk) }
+            }.also { springTap(it, 0.96f) }
+
+            fun renderDefaultSongs() {
+                resultsCol.removeAllViews()
+                val curTrk = NovaMusicEngine.currentTrack
+                if (curTrk != null) {
+                    resultsCol.addView(makeSongPickRow(curTrk, "NOW PLAYING"))
+                } else {
+                    resultsCol.addView(TextView(activity).apply {
+                        text = "Type a song name above to search & send instantly"
+                        setTextColor(colTextSub()); textSize = 12.2f; gravity = Gravity.CENTER
+                        setPadding(dp(12), dp(42), dp(12), dp(42))
+                    })
+                }
+            }
+            renderDefaultSongs()
+
+            var songSearchSeq = 0
+            var songSearchRunnable: Runnable? = null
+            etSongQ.addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
+                override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {
+                    val q = s?.toString()?.trim().orEmpty()
+                    songSearchRunnable?.let { mainHandler.removeCallbacks(it) }
+                    if (q.length < 2) { renderDefaultSongs(); return }
+                    val seq = ++songSearchSeq
+                    val task = Runnable {
+                        NovaMusicEngine.searchOnlineJioSaavnPaged(activity, q, 1) { tracks ->
+                            if (!sDlg.isShowing || seq != songSearchSeq) return@searchOnlineJioSaavnPaged
+                            resultsCol.removeAllViews()
+                            if (tracks.isEmpty()) {
+                                resultsCol.addView(TextView(activity).apply {
+                                    text = "No songs found for \"$q\""
+                                    setTextColor(colTextSub()); textSize = 12.2f; gravity = Gravity.CENTER
+                                    setPadding(dp(12), dp(36), dp(12), dp(36))
+                                })
+                            } else {
+                                for (t in tracks.take(14)) resultsCol.addView(makeSongPickRow(t))
+                            }
+                        }
+                    }
+                    songSearchRunnable = task
+                    mainHandler.postDelayed(task, 280L)
+                }
+                override fun afterTextChanged(s: Editable?) {}
+            })
+
+            sDlg.setContentView(sheet)
+            sDlg.window?.apply {
+                setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+                setGravity(Gravity.BOTTOM)
+                setLayout(WindowManager.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                setDimAmount(0.56f)
+            }
+            sDlg.show()
+        }
+
+        fun openFullScreenLiveCameraDialog(onCaptured: (Uri, (() -> Unit)?) -> Unit) {
             if (ContextCompat.checkSelfPermission(activity, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
                 ActivityCompat.requestPermissions(activity, arrayOf(Manifest.permission.CAMERA), 9411)
                 Toast.makeText(activity, "Allow Camera permission and tap Camera again", Toast.LENGTH_SHORT).show()
                 return
             }
             val cDlg = Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+            cDlg.window?.setWindowAnimations(0)
+            val dm = activity.resources.displayMetrics
+            val screenAspect = (dm.widthPixels.toFloat() / dm.heightPixels.toFloat().coerceAtLeast(1f)).coerceIn(0.42f, 0.75f)
+            val ratioPresets = listOf(
+                Triple("FULL", "Full", screenAspect),
+                Triple("3:4", "3:4", 0.75f),
+                Triple("9:16", "9:16", 9f / 16f),
+                Triple("1:1", "1:1", 1.0f)
+            )
+            var ratioIdx = 0
+
             val cRoot = FrameLayout(activity).apply {
                 setBackgroundColor(Color.BLACK)
                 layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
@@ -2399,6 +2604,76 @@ internal object NovaChatUi {
                 layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
             }
             cRoot.addView(camPreview)
+
+            val frozenShotIv = ImageView(activity).apply {
+                visibility = View.GONE
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+            }
+            cRoot.addView(frozenShotIv)
+
+            var curMaskRatio = screenAspect
+            var curMaskRadius = 0f
+            val ratioMaskView = object : View(activity) {
+                private val dimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#E8000000"); style = Paint.Style.FILL }
+                private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.parseColor("#44FFFFFF"); style = Paint.Style.STROKE; strokeWidth = 1.2f * d
+                }
+                private val maskPath = Path().apply { fillType = Path.FillType.EVEN_ODD }
+                private val holeRect = RectF()
+                override fun onDraw(canvas: Canvas) {
+                    val w = width.toFloat(); val h = height.toFloat()
+                    if (w <= 0f || h <= 0f) return
+                    val fullR = w / h
+                    if (kotlin.math.abs(curMaskRatio - fullR) < 0.012f && curMaskRadius <= 0.5f) return
+                    val holeW: Float
+                    val holeH: Float
+                    if (curMaskRatio >= fullR) {
+                        holeW = w
+                        holeH = (w / curMaskRatio).coerceIn(dp(120).toFloat(), h)
+                    } else {
+                        holeH = h
+                        holeW = (h * curMaskRatio).coerceIn(dp(120).toFloat(), w)
+                    }
+                    val left = (w - holeW) * 0.5f
+                    val top = (h - holeH) * 0.5f
+                    holeRect.set(left, top, left + holeW, top + holeH)
+                    maskPath.reset()
+                    maskPath.addRect(0f, 0f, w, h, Path.Direction.CW)
+                    maskPath.addRoundRect(holeRect, curMaskRadius, curMaskRadius, Path.Direction.CW)
+                    canvas.drawPath(maskPath, dimPaint)
+                    if (curMaskRadius > 1f) {
+                        canvas.drawRoundRect(holeRect, curMaskRadius, curMaskRadius, rimPaint)
+                    }
+                }
+            }.apply {
+                isClickable = false; isFocusable = false
+                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+            }
+            cRoot.addView(ratioMaskView)
+
+            val shutterFlashView = View(activity).apply {
+                setBackgroundColor(Color.WHITE)
+                alpha = 0f
+                isClickable = false
+                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+            }
+            cRoot.addView(shutterFlashView)
+
+            val tvCenterRatioToast = TextView(activity).apply {
+                text = "Full"
+                setTextColor(Color.WHITE); textSize = 15f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(18).toFloat()
+                    setColor(Color.parseColor("#880A101E"))
+                    setStroke(dp(1), Color.parseColor("#44FFFFFF"))
+                }
+                setPadding(dp(16), dp(7), dp(16), dp(7))
+                alpha = 0f
+                visibility = View.GONE
+                layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER)
+            }
+            cRoot.addView(tvCenterRatioToast)
 
             val topCamBar = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
@@ -2419,6 +2694,51 @@ internal object NovaChatUi {
                 setOnClickListener { cDlg.dismiss() }
             }
             val spacerCam = View(activity).apply { layoutParams = LinearLayout.LayoutParams(0, dp(1), 1f) }
+
+            var ratioAnim: ValueAnimator? = null
+            val tvCamRatioBtn = TextView(activity).apply {
+                text = "Full"
+                gravity = Gravity.CENTER
+                setTextColor(Color.WHITE); textSize = 11.4f; setTypeface(null, Typeface.BOLD)
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(20).toFloat()
+                    setColor(Color.parseColor("#66000000"))
+                    setStroke(dp(1), Color.parseColor("#44FFFFFF"))
+                }
+                setPadding(dp(13), dp(9), dp(13), dp(9))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)).apply { marginEnd = dp(10) }
+                setOnClickListener {
+                    it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    ratioIdx = (ratioIdx + 1) % ratioPresets.size
+                    val (_, lbl, targetR) = ratioPresets[ratioIdx]
+                    text = lbl
+                    val startR = curMaskRatio
+                    val startRad = curMaskRadius
+                    val endRad = if (ratioIdx == 0) 0f else dp(18).toFloat()
+                    ratioAnim?.cancel()
+                    ratioAnim = ValueAnimator.ofFloat(0f, 1f).apply {
+                        duration = 235L
+                        interpolator = PathInterpolator(0.20f, 0.92f, 0.25f, 1.0f)
+                        addUpdateListener { a ->
+                            val f = a.animatedValue as Float
+                            curMaskRatio = startR + (targetR - startR) * f
+                            curMaskRadius = startRad + (endRad - startRad) * f
+                            ratioMaskView.postInvalidateOnAnimation()
+                        }
+                        start()
+                    }
+                    tvCenterRatioToast.animate().cancel()
+                    tvCenterRatioToast.text = lbl
+                    tvCenterRatioToast.visibility = View.VISIBLE
+                    tvCenterRatioToast.alpha = 0f; tvCenterRatioToast.scaleX = 0.86f; tvCenterRatioToast.scaleY = 0.86f
+                    tvCenterRatioToast.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(120L).withEndAction {
+                        tvCenterRatioToast.animate().alpha(0f).setStartDelay(420L).setDuration(180L).withEndAction {
+                            tvCenterRatioToast.visibility = View.GONE
+                        }.start()
+                    }.start()
+                }
+            }
+
             val ivCamFlash = ImageView(activity).apply {
                 layoutParams = FrameLayout.LayoutParams(dp(19), dp(19), Gravity.CENTER)
                 setImageDrawable(FzGlyph("flash_off", Color.WHITE))
@@ -2444,8 +2764,8 @@ internal object NovaChatUi {
                     camPreview.switchCamera()
                 }
             }
-            springTap(btnCamClose, 0.88f); springTap(btnCamFlash, 0.88f); springTap(btnCamFlip, 0.88f)
-            topCamBar.addView(btnCamClose); topCamBar.addView(spacerCam); topCamBar.addView(btnCamFlash); topCamBar.addView(btnCamFlip)
+            springTap(btnCamClose, 0.88f); springTap(tvCamRatioBtn, 0.90f); springTap(btnCamFlash, 0.88f); springTap(btnCamFlip, 0.88f)
+            topCamBar.addView(btnCamClose); topCamBar.addView(spacerCam); topCamBar.addView(tvCamRatioBtn); topCamBar.addView(btnCamFlash); topCamBar.addView(btnCamFlip)
             cRoot.addView(topCamBar)
 
             val botCamBar = FrameLayout(activity).apply {
@@ -2473,16 +2793,34 @@ internal object NovaChatUi {
                     if (capturingNow) return@setOnClickListener
                     capturingNow = true
                     it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                    shutterInner.animate().scaleX(0.82f).scaleY(0.82f).setDuration(90L).start()
+                    shutterInner.animate().scaleX(0.80f).scaleY(0.80f).setDuration(85L).withEndAction {
+                        shutterInner.animate().scaleX(1f).scaleY(1f).setDuration(130L).setInterpolator(OvershootInterpolator(1.3f)).start()
+                    }.start()
+                    try {
+                        val snap = camPreview.bitmap
+                        if (snap != null) {
+                            frozenShotIv.setImageBitmap(snap)
+                            frozenShotIv.visibility = View.VISIBLE
+                        }
+                    } catch (_: Throwable) {}
+                    shutterFlashView.animate().cancel()
+                    shutterFlashView.alpha = 0.52f
+                    shutterFlashView.animate().alpha(0f).setDuration(170L).setInterpolator(DecelerateInterpolator()).start()
+
+                    val targetRatio = ratioPresets[ratioIdx].third
                     val capDir = java.io.File(activity.cacheDir, "nova_cam_caps").apply { mkdirs() }
                     val dst = java.io.File(capDir, "cam_${System.currentTimeMillis()}.jpg")
-                    camPreview.capturePhotoToFile(dst) { outF ->
+                    camPreview.capturePhotoToFile(dst, targetAspectRatio = targetRatio) { outF ->
                         capturingNow = false
-                        shutterInner.animate().scaleX(1f).scaleY(1f).setDuration(110L).start()
                         if (outF != null && outF.exists() && outF.length() > 512L) {
-                            cDlg.dismiss()
-                            onCaptured(Uri.fromFile(outF))
+                            val dismissCamSmoothly: () -> Unit = {
+                                try { camPreview.stopCamera() } catch (_: Throwable) {}
+                                try { if (cDlg.isShowing) cDlg.dismiss() } catch (_: Throwable) {}
+                            }
+                            onCaptured(Uri.fromFile(outF), dismissCamSmoothly)
                         } else {
+                            frozenShotIv.visibility = View.GONE
+                            frozenShotIv.setImageDrawable(null)
                             Toast.makeText(activity, "Could not capture photo, try again", Toast.LENGTH_SHORT).show()
                         }
                     }
@@ -2491,19 +2829,25 @@ internal object NovaChatUi {
             botCamBar.addView(shutterOuter)
             cRoot.addView(botCamBar)
 
-            cDlg.setOnDismissListener { camPreview.stopCamera() }
+            cDlg.setOnDismissListener {
+                ratioAnim?.cancel()
+                camPreview.stopCamera()
+            }
             cDlg.setContentView(cRoot)
             cDlg.window?.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+            cRoot.alpha = 0f
             cDlg.show()
+            cRoot.animate().alpha(1f).setDuration(155L).setInterpolator(DecelerateInterpolator()).start()
             camPreview.startCamera()
         }
 
-        fun openMediaSendPreviewDialog(initialUris: List<Uri>) {
+        fun openMediaSendPreviewDialog(initialUris: List<Uri>, onShownCleanup: (() -> Unit)? = null) {
             val chosenUris = initialUris.toMutableList()
-            if (chosenUris.isEmpty()) return
+            if (chosenUris.isEmpty()) { onShownCleanup?.invoke(); return }
             var selIdx = 0
             var hdQualityEnabled = false
             val pDlg = Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+            pDlg.window?.setWindowAnimations(0)
             val pRoot = FrameLayout(activity).apply {
                 setBackgroundColor(Color.parseColor("#FF05070C"))
                 layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
@@ -2515,7 +2859,6 @@ internal object NovaChatUi {
             }
             pRoot.addView(bigPreviewBox)
 
-            // Floating Telegram-Exact Top Bar: [ <- ]  [ Friend Name ]  [ (count) ] [ Blue Check ] [ Trash ]
             val pTop = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -2580,7 +2923,6 @@ internal object NovaChatUi {
             pTop.addView(btnPClose); pTop.addView(pTitleCol); pTop.addView(tvPCountCircle); pTop.addView(btnPRemoveCur)
             pRoot.addView(pTop)
 
-            // Floating Telegram Bottom Dock: Thumbnail Strip -> Caption Pill ([Camera+] Add a caption... [(1)]) -> Bottom Action Bar ([Crop | Brush | HD]   [Send])
             val pBottomDock = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
                 background = GradientDrawable(
@@ -2603,7 +2945,6 @@ internal object NovaChatUi {
             }
             pBottomDock.addView(thumbScroll)
 
-            // Caption Capsule with Telegram `Camera+` button on LEFT & `(1)` View Once on RIGHT!
             val captionPill = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                 background = GradientDrawable().apply {
@@ -2670,7 +3011,6 @@ internal object NovaChatUi {
             captionPill.addView(btnViewOnce)
             pBottomDock.addView(captionPill)
 
-            // Telegram Bottom Toolbar Row: [ Frosted Tools Pill (Crop | Draw | HD) ]  <--->  [ Blue Send Button ]
             val bottomActionRow = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -2739,10 +3079,17 @@ internal object NovaChatUi {
                 layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.TOP or Gravity.END)
             }
             val btnPSend = FrameLayout(activity).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
-                background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(ACCENT_SKY, ACCENT_BLUE)).apply { shape = GradientDrawable.OVAL }
+                layoutParams = LinearLayout.LayoutParams(dp(50), dp(50))
+                elevation = dp(6).toFloat()
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(Color.parseColor("#38BDF8"), ACCENT_BLUE, Color.parseColor("#4F46E5"))
+                ).apply {
+                    shape = GradientDrawable.OVAL
+                    setStroke(dp(1), Color.parseColor("#55FFFFFF"))
+                }
                 addView(ImageView(activity).apply {
-                    layoutParams = FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER)
+                    layoutParams = FrameLayout.LayoutParams(dp(21), dp(21), Gravity.CENTER)
                     setImageDrawable(FzGlyph("send", Color.WHITE))
                 })
                 addView(tvSendCountBadge)
@@ -2897,7 +3244,6 @@ internal object NovaChatUi {
                 }
             }
 
-            // Camera+ button -> opens Telegram Live Camera + Gallery Main Sheet to add more photos/videos!
             btnAddMoreCameraPlus.setOnClickListener {
                 if (chosenUris.size >= CHAT_MEDIA_MAX_SELECT) {
                     Toast.makeText(activity, "Max $CHAT_MEDIA_MAX_SELECT items per batch", Toast.LENGTH_SHORT).show()
@@ -2996,7 +3342,13 @@ internal object NovaChatUi {
                 setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
                 setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
             }
+            pRoot.alpha = 0f; pRoot.scaleX = 0.96f; pRoot.scaleY = 0.96f
             pDlg.show()
+            pRoot.animate()
+                .alpha(1f).scaleX(1f).scaleY(1f)
+                .setDuration(180L).setInterpolator(DecelerateInterpolator())
+                .withEndAction { onShownCleanup?.invoke() }
+                .start()
         }
 
         fun openAttachMediaSheet(existingUris: List<Uri> = emptyList(), onAddMoreResult: ((List<Uri>) -> Unit)? = null) {
@@ -3024,7 +3376,6 @@ internal object NovaChatUi {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
             }
-            // Drag Handle
             mainCol.addView(View(activity).apply {
                 layoutParams = LinearLayout.LayoutParams(dp(40), dp(4)).apply {
                     gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(9); bottomMargin = dp(8)
@@ -3038,67 +3389,89 @@ internal object NovaChatUi {
             }
             val gridCol = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(dp(4), dp(2), dp(4), dp(82))
+                setPadding(dp(4), dp(2), dp(4), dp(90))
             }
             gridScroll.addView(gridCol)
             mainCol.addView(gridScroll)
             sheetRoot.addView(mainCol)
 
-            // Floating Action Bar when 1+ items selected -> "Preview & Send (N)" or "Add (N)"
-            val selActionBar = LinearLayout(activity).apply {
-                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                elevation = dp(10).toFloat()
-                visibility = if (pickedOrder.isNotEmpty()) View.VISIBLE else View.GONE
-                background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(ACCENT_SKY, ACCENT_BLUE)).apply {
-                    cornerRadius = dp(24).toFloat()
-                }
-                setPadding(dp(18), dp(11), dp(18), dp(11))
-                layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END).apply {
-                    marginEnd = dp(14); bottomMargin = dp(76)
-                }
-            }
-            val tvSelDone = TextView(activity).apply {
-                setTextColor(Color.WHITE); textSize = 13.6f; setTypeface(null, Typeface.BOLD)
-            }
-            selActionBar.addView(tvSelDone)
-            selActionBar.addView(ImageView(activity).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginStart = dp(8) }
-                setImageDrawable(FzGlyph("send", Color.WHITE))
-            })
-            springTap(selActionBar, 0.92f)
-            sheetRoot.addView(selActionBar)
-
-            // Telegram Bottom Tab Dock: [ Gallery ]  [ File ]  [ Camera ]
-            val bottomTabDock = LinearLayout(activity).apply {
-                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+            var selFabVisible = pickedOrder.isNotEmpty()
+            val selActionFab = FrameLayout(activity).apply {
                 elevation = dp(12).toFloat()
-                background = GradientDrawable(
-                    GradientDrawable.Orientation.TOP_BOTTOM,
-                    if (isLight) intArrayOf(Color.parseColor("#E6FFFFFF"), Color.parseColor("#FCFFFFFF"))
-                    else intArrayOf(Color.parseColor("#E8131926"), Color.parseColor("#FC0E131F"))
-                )
-                setPadding(dp(14), dp(8), dp(14), dp(12))
-                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, dp(64), Gravity.BOTTOM)
+                visibility = if (selFabVisible) View.VISIBLE else View.GONE
+                alpha = if (selFabVisible) 1f else 0f
+                scaleX = if (selFabVisible) 1f else 0.72f
+                scaleY = if (selFabVisible) 1f else 0.72f
+                layoutParams = FrameLayout.LayoutParams(dp(56), dp(56), Gravity.BOTTOM or Gravity.END).apply {
+                    marginEnd = dp(16); bottomMargin = dp(82)
+                }
             }
-            fun makeBottomAttachTab(iconKind: String, label: String, active: Boolean, onTap: () -> Unit): LinearLayout =
-                LinearLayout(activity).apply {
-                    orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply { marginEnd = dp(4); marginStart = dp(4) }
+            val selCircleBtn = FrameLayout(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(52), dp(52), Gravity.BOTTOM or Gravity.START)
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(Color.parseColor("#38BDF8"), ACCENT_BLUE, Color.parseColor("#4F46E5"))
+                ).apply {
+                    shape = GradientDrawable.OVAL
+                    setStroke(dp(1), Color.parseColor("#55FFFFFF"))
+                }
+                addView(ImageView(activity).apply {
+                    layoutParams = FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER)
+                    setImageDrawable(FzGlyph("send", Color.WHITE))
+                })
+            }
+            val tvSelCountBadge = TextView(activity).apply {
+                text = "${pickedOrder.size}"
+                setTextColor(Color.WHITE); textSize = 10.5f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.parseColor("#0F172A"))
+                    setStroke(dp(2), Color.parseColor("#38BDF8"))
+                }
+                layoutParams = FrameLayout.LayoutParams(dp(22), dp(22), Gravity.TOP or Gravity.END)
+            }
+            selActionFab.addView(selCircleBtn)
+            selActionFab.addView(tvSelCountBadge)
+            springTap(selActionFab, 0.88f)
+            sheetRoot.addView(selActionFab)
+
+            val floatingPillFooter = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+                elevation = dp(14).toFloat()
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    if (isLight) intArrayOf(Color.parseColor("#F5FFFFFF"), Color.parseColor("#ECF0F6FF"))
+                    else intArrayOf(Color.parseColor("#EB182135"), Color.parseColor("#E6101624"))
+                ).apply {
+                    cornerRadius = dp(28).toFloat()
+                    setStroke(dp(1), if (isLight) Color.parseColor("#240F172A") else Color.parseColor("#38FFFFFF"))
+                }
+                setPadding(dp(8), dp(6), dp(8), dp(6))
+                layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(54), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+                    bottomMargin = dp(14)
+                }
+            }
+            fun makeIconOnlyFooterBtn(iconKind: String, active: Boolean, tintOverride: Int = 0, onTap: () -> Unit): FrameLayout =
+                FrameLayout(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(50), dp(42)).apply { marginEnd = dp(4); marginStart = dp(4) }
                     background = if (active) GradientDrawable().apply {
-                        cornerRadius = dp(16).toFloat()
-                        setColor(Color.argb(if (isLight) 28 else 44, 59, 130, 246))
+                        cornerRadius = dp(21).toFloat()
+                        setColor(Color.argb(if (isLight) 34 else 52, 59, 130, 246))
                     } else null
+                    val icTint = when {
+                        active -> ACCENT_SKY
+                        tintOverride != 0 -> tintOverride
+                        else -> colIconTint()
+                    }
                     addView(ImageView(activity).apply {
-                        layoutParams = LinearLayout.LayoutParams(dp(20), dp(20)).apply { bottomMargin = dp(2) }
-                        setImageDrawable(FzGlyph(iconKind, if (active) ACCENT_SKY else colTextSub()))
+                        layoutParams = FrameLayout.LayoutParams(dp(21), dp(21), Gravity.CENTER)
+                        setImageDrawable(FzGlyph(iconKind, icTint))
                     })
-                    addView(TextView(activity).apply {
-                        text = label
-                        setTextColor(if (active) ACCENT_SKY else colTextSub())
-                        textSize = 10.6f; setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
-                    })
-                    setOnClickListener { onTap() }
-                }.also { springTap(it, 0.90f) }
+                    setOnClickListener {
+                        it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                        onTap()
+                    }
+                }.also { springTap(it, 0.86f) }
 
             var liveTileCamView: LiveCameraPreviewView? = null
             fun openSystemPickerFallback(mimes: Array<String>) {
@@ -3129,42 +3502,66 @@ internal object NovaChatUi {
             fun launchLiveCameraCapture() {
                 liveTileCamView?.stopCamera()
                 aDlg.dismiss()
-                openFullScreenLiveCameraDialog { snappedUri ->
+                openFullScreenLiveCameraDialog { snappedUri, dismissCamCb ->
                     if (isAddMode) {
                         val merged = ArrayList<Uri>(pickedOrder)
                         merged.add(snappedUri)
+                        dismissCamCb?.invoke()
                         onAddMoreResult?.invoke(merged.take(CHAT_MEDIA_MAX_SELECT))
                     } else {
                         val merged = ArrayList<Uri>(pickedOrder)
                         merged.add(snappedUri)
-                        openMediaSendPreviewDialog(merged.take(CHAT_MEDIA_MAX_SELECT))
+                        openMediaSendPreviewDialog(merged.take(CHAT_MEDIA_MAX_SELECT), onShownCleanup = dismissCamCb)
                     }
                 }
             }
 
-            bottomTabDock.addView(makeBottomAttachTab("photo_img", "Gallery", true) {
+            floatingPillFooter.addView(makeIconOnlyFooterBtn("photo_img", active = true) {
                 openSystemPickerFallback(arrayOf("image/*", "video/*"))
             })
-            bottomTabDock.addView(makeBottomAttachTab("file_doc", "File", false) {
+            floatingPillFooter.addView(makeIconOnlyFooterBtn("file_doc", active = false) {
                 openSystemPickerFallback(arrayOf("application/pdf", "*/*"))
             })
-            bottomTabDock.addView(makeBottomAttachTab("camera", "Camera", false) {
-                launchLiveCameraCapture()
-            })
-            sheetRoot.addView(bottomTabDock)
+            if (!isAddMode) {
+                floatingPillFooter.addView(makeIconOnlyFooterBtn("music_note", active = false, tintOverride = GREEN) {
+                    liveTileCamView?.stopCamera()
+                    aDlg.dismiss()
+                    openQuickShareSongSheet()
+                })
+                floatingPillFooter.addView(makeIconOnlyFooterBtn("room_invite", active = false, tintOverride = Color.parseColor("#A855F7")) {
+                    liveTileCamView?.stopCamera()
+                    aDlg.dismiss()
+                    inviteFriendToRoom(activity, friend) { _, msg ->
+                        Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
+                    }
+                })
+            }
+            sheetRoot.addView(floatingPillFooter)
 
-            val badgeRefreshers = ArrayList<() -> Unit>()
-            fun syncAllSelectionBadges() {
-                for (r in badgeRefreshers) r.invoke()
+            val badgeRefreshers = ArrayList<(Boolean) -> Unit>()
+            fun syncAllSelectionBadges(animate: Boolean) {
+                for (r in badgeRefreshers) r.invoke(animate)
                 val cnt = pickedOrder.size
-                if (cnt > 0) {
-                    tvSelDone.text = if (isAddMode) "Done ($cnt)" else "Next ($cnt)"
-                    selActionBar.visibility = View.VISIBLE
-                } else {
-                    selActionBar.visibility = View.GONE
+                tvSelCountBadge.text = "$cnt"
+                val shouldShow = cnt > 0
+                if (shouldShow != selFabVisible) {
+                    selFabVisible = shouldShow
+                    selActionFab.animate().cancel()
+                    if (shouldShow) {
+                        selActionFab.visibility = View.VISIBLE
+                        selActionFab.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(175L).setInterpolator(OvershootInterpolator(1.35f)).start()
+                    } else {
+                        selActionFab.animate().alpha(0f).scaleX(0.72f).scaleY(0.72f).setDuration(130L).withEndAction {
+                            if (!selFabVisible) selActionFab.visibility = View.GONE
+                        }.start()
+                    }
+                } else if (shouldShow && animate) {
+                    tvSelCountBadge.animate().cancel()
+                    tvSelCountBadge.scaleX = 0.75f; tvSelCountBadge.scaleY = 0.75f
+                    tvSelCountBadge.animate().scaleX(1f).scaleY(1f).setDuration(165L).setInterpolator(OvershootInterpolator(1.6f)).start()
                 }
             }
-            selActionBar.setOnClickListener { finishSelectionToPreview(pickedOrder.toList()) }
+            selActionFab.setOnClickListener { finishSelectionToPreview(pickedOrder.toList()) }
 
             val cellGap = dp(3)
             val screenW = activity.resources.displayMetrics.widthPixels
@@ -3174,9 +3571,19 @@ internal object NovaChatUi {
             fun makeGalleryMediaTile(item: GalleryMediaItem, tileH: Int): FrameLayout {
                 val box = FrameLayout(activity).apply {
                     layoutParams = LinearLayout.LayoutParams(0, tileH, 1f)
-                    setBackgroundColor(if (isLight) Color.parseColor("#E2E8F0") else Color.parseColor("#1B2233"))
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(9).toFloat()
+                        setColor(if (isLight) Color.parseColor("#E2E8F0") else Color.parseColor("#141B2B"))
+                    }
                     outlineProvider = object : ViewOutlineProvider() {
-                        override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(8).toFloat()) }
+                        override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(9).toFloat()) }
+                    }
+                    clipToOutline = true
+                }
+                val innerMediaCard = FrameLayout(activity).apply {
+                    layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                    outlineProvider = object : ViewOutlineProvider() {
+                        override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(9).toFloat()) }
                     }
                     clipToOutline = true
                 }
@@ -3185,7 +3592,7 @@ internal object NovaChatUi {
                     scaleType = ImageView.ScaleType.CENTER_CROP
                 }
                 try { Glide.with(activity).load(item.uri).override(260, 260).centerCrop().into(iv) } catch (_: Throwable) {}
-                box.addView(iv)
+                innerMediaCard.addView(iv)
 
                 if (item.isVideo && item.durationMs > 0L) {
                     val durPill = LinearLayout(activity).apply {
@@ -3204,8 +3611,9 @@ internal object NovaChatUi {
                             setTextColor(Color.WHITE); textSize = 9.5f; setTypeface(null, Typeface.BOLD)
                         })
                     }
-                    box.addView(durPill)
+                    innerMediaCard.addView(durPill)
                 }
+                box.addView(innerMediaCard)
 
                 val tvCheck = TextView(activity).apply {
                     gravity = Gravity.CENTER; textSize = 11f; setTypeface(null, Typeface.BOLD)
@@ -3217,23 +3625,44 @@ internal object NovaChatUi {
                     layoutParams = FrameLayout.LayoutParams(dp(42), dp(42), Gravity.TOP or Gravity.END)
                     addView(tvCheck)
                 }
-                fun updateBadge() {
+                var wasSelected = pickedOrder.contains(item.uri)
+                fun updateBadge(animate: Boolean) {
                     val idx = pickedOrder.indexOf(item.uri)
-                    if (idx >= 0) {
+                    val isSel = idx >= 0
+                    if (isSel) {
                         tvCheck.text = "${idx + 1}"
                         tvCheck.setTextColor(Color.WHITE)
                         tvCheck.background = GradientDrawable().apply {
                             shape = GradientDrawable.OVAL; setColor(ACCENT_BLUE); setStroke(dp(2), Color.WHITE)
+                        }
+                        innerMediaCard.foreground = GradientDrawable().apply {
+                            cornerRadius = dp(9).toFloat(); setColor(Color.TRANSPARENT); setStroke(dp(2), Color.parseColor("#38BDF8"))
                         }
                     } else {
                         tvCheck.text = ""
                         tvCheck.background = GradientDrawable().apply {
                             shape = GradientDrawable.OVAL; setColor(Color.parseColor("#44000000")); setStroke(dp(2), Color.WHITE)
                         }
+                        innerMediaCard.foreground = null
                     }
+                    val targetSc = if (isSel) 0.85f else 1f
+                    if (animate && isSel != wasSelected) {
+                        innerMediaCard.animate().cancel()
+                        innerMediaCard.animate()
+                            .scaleX(targetSc).scaleY(targetSc)
+                            .setDuration(175L)
+                            .setInterpolator(if (isSel) PathInterpolator(0.20f, 0.90f, 0.25f, 1.0f) else OvershootInterpolator(1.25f))
+                            .start()
+                        tvCheck.animate().cancel()
+                        tvCheck.scaleX = 0.70f; tvCheck.scaleY = 0.70f
+                        tvCheck.animate().scaleX(1f).scaleY(1f).setDuration(170L).setInterpolator(OvershootInterpolator(1.6f)).start()
+                    } else if (!animate) {
+                        innerMediaCard.scaleX = targetSc; innerMediaCard.scaleY = targetSc
+                    }
+                    wasSelected = isSel
                 }
                 badgeRefreshers.add(::updateBadge)
-                updateBadge()
+                updateBadge(false)
                 checkHitArea.setOnClickListener {
                     it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                     val idx = pickedOrder.indexOf(item.uri)
@@ -3245,7 +3674,7 @@ internal object NovaChatUi {
                         }
                         pickedOrder.add(item.uri)
                     }
-                    syncAllSelectionBadges()
+                    syncAllSelectionBadges(true)
                 }
                 box.setOnClickListener {
                     if (pickedOrder.isEmpty() && !isAddMode) {
@@ -3262,7 +3691,6 @@ internal object NovaChatUi {
                 gridCol.removeAllViews()
                 badgeRefreshers.clear()
 
-                // Row 1+2 (Telegram Exact Layout!): Left 1x2 Tall LIVE CAMERA Tile + Right 2x2 Gallery Grid!
                 val topSplit = LinearLayout(activity).apply {
                     orientation = LinearLayout.HORIZONTAL
                     layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, tallCamH).apply {
@@ -3300,7 +3728,6 @@ internal object NovaChatUi {
                         })
                     })
                 }
-                // Crisp white camera icon badge at top-right of live tile (exact 67338.jpg!)
                 camTile.addView(FrameLayout(activity).apply {
                     layoutParams = FrameLayout.LayoutParams(dp(30), dp(30), Gravity.TOP or Gravity.END).apply {
                         topMargin = dp(8); marginEnd = dp(8)
@@ -3334,7 +3761,7 @@ internal object NovaChatUi {
                         setTextColor(colTextPrimary()); textSize = 13.5f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
                     })
                     permCard.addView(TextView(activity).apply {
-                        text = "Allow Gallery access for instant Telegram-style grid, or browse system picker"
+                        text = "Allow Gallery access for instant grid, or browse system picker"
                         setTextColor(colTextSub()); textSize = 11f; gravity = Gravity.CENTER; setPadding(0, dp(5), 0, dp(12))
                     })
                     val btnAllowG = TextView(activity).apply {
@@ -3389,7 +3816,6 @@ internal object NovaChatUi {
                 topSplit.addView(right2x2)
                 gridCol.addView(topSplit)
 
-                // Remaining 3-column rows
                 var idx = 4
                 while (idx < mediaList.size) {
                     val row = LinearLayout(activity).apply {
@@ -3411,7 +3837,7 @@ internal object NovaChatUi {
                     gridCol.addView(row)
                     idx += 3
                 }
-                syncAllSelectionBadges()
+                syncAllSelectionBadges(false)
             }
 
             if (hasGalleryReadPermission(activity)) {
@@ -7109,39 +7535,18 @@ internal object NovaChatUi {
         // Single-message Row Builder (used ONLY for brand-new / edited messages — ZERO full rebuilds!)
         val songCardTargetW = (activity.resources.displayMetrics.widthPixels * 0.78f).toInt().coerceIn(dp(276), dp(334))
         val bubbleTextMaxW = (activity.resources.displayMetrics.widthPixels * 0.76f).toInt().coerceIn(dp(236), dp(326))
-        val mediaDimCache = HashMap<String, Pair<Int, Int>>()
-
-        fun resolveLocalImageDims(path: String): Pair<Int, Int>? {
-            if (path.isBlank()) return null
-            mediaDimCache[path]?.let { return it }
-            return try {
-                val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeFile(path, opts)
-                var w = opts.outWidth
-                var h = opts.outHeight
-                if (w > 0 && h > 0) {
-                    try {
-                        val exif = android.media.ExifInterface(path)
-                        val ori = exif.getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, android.media.ExifInterface.ORIENTATION_NORMAL)
-                        if (ori == android.media.ExifInterface.ORIENTATION_ROTATE_90 || ori == android.media.ExifInterface.ORIENTATION_ROTATE_270 || ori == android.media.ExifInterface.ORIENTATION_TRANSPOSE || ori == android.media.ExifInterface.ORIENTATION_TRANSVERSE) {
-                            val tmp = w; w = h; h = tmp
-                        }
-                    } catch (_: Throwable) {}
-                    (w to h).also { mediaDimCache[path] = it }
-                } else null
-            } catch (_: Throwable) { null }
-        }
+        val mediaDimCache = imageDimCache
 
         fun computeTelegramMediaBoxSize(srcW: Int, srcH: Int, hasCaptionOrHeader: Boolean): Pair<Int, Int> {
             val dm = activity.resources.displayMetrics
             val maxW = (dm.widthPixels * 0.74f).toInt().coerceIn(dp(240), dp(318))
-            val minW = if (hasCaptionOrHeader) dp(192) else dp(164)
+            val minW = if (hasCaptionOrHeader) dp(184) else dp(164)
             val maxH = (dm.heightPixels * 0.48f).toInt().coerceIn(dp(320), dp(416))
             val minH = dp(136)
             if (srcW <= 0 || srcH <= 0) return maxW to dp(240)
             val rawAspect = srcW.toFloat() / srcH.toFloat()
-            // Preserve true landscape/square/portrait ratio without creating side-pillar gaps!
-            val aspect = rawAspect.coerceIn(0.48f, 1.90f)
+            // Preserve true Full (9:20), 9:16, 3:4, 1:1 & landscape ratios without side-pillar gaps!
+            val aspect = rawAspect.coerceIn(0.44f, 1.90f)
             var targetW = maxW
             var targetH = (targetW / aspect).toInt()
             if (targetH > maxH) {
@@ -8002,7 +8407,9 @@ internal object NovaChatUi {
                                     fo?.optString("localPath", "")?.takeIf { it.isNotBlank() && java.io.File(it).exists() }?.let { java.io.File(it) }
                                         ?: fo?.optString("url", "")?.takeIf { it.startsWith("http") }
                                 } else {
-                                    mm.mediaLocalPath.takeIf { it.isNotBlank() && java.io.File(it).exists() }?.let { java.io.File(it) }
+                                    (if (mm.mediaType == "VIDEO") getCachedVideoThumbFile(activity, mm.id).takeIf { it.exists() && it.length() > 512L } else null)
+                                        ?: mm.mediaLocalPath.takeIf { it.isNotBlank() && java.io.File(it).exists() }?.let { java.io.File(it) }
+                                        ?: (if (mm.mediaType == "VIDEO") buildCloudinaryVideoPosterUrl(mm.mediaUrl).takeIf { it.isNotBlank() } else null)
                                         ?: mm.mediaUrl.takeIf { it.startsWith("http") }
                                 }
                                 if (srcAny != null) try { Glide.with(activity).load(srcAny).override(240, 240).centerCrop().into(iv) } catch (_: Throwable) {}
@@ -9042,11 +9449,166 @@ internal object NovaChatUi {
             val isAi = m.isAiReply || m.senderUid == "__nova_ai__"
             val isMine = !isAi && m.senderUid == myUid
 
+            val bubbleStack = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = if (isMine) Gravity.END else Gravity.START
+                clipChildren = false; clipToPadding = false
+                layoutParams = LinearLayout.LayoutParams(
+                    if (isAi) 0 else ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    if (isAi) 1f else 0f
+                )
+            }
+
             var swipeReplyProgress = 0f
             var swipeReplyArmed = false
+            var rowIsSwipingReply = false
+            var rowSuppressTapUntilMs = 0L
             val replyBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
             val replyIconDrawable = FzGlyph("reply_arrow", Color.WHITE)
             val rowWrap = object : LinearLayout(activity) {
+                private var swDownX = 0f
+                private var swDownY = 0f
+                private var swTriggeredHaptic = false
+                private val swThreshold = dp(44).toFloat()
+                private val swMaxPx = dp(64).toFloat()
+                private val swTouchSlop = dp(8).toFloat()
+
+                private fun hitsHorizScrollCanScrollRight(parent: ViewGroup, rawX: Float, rawY: Float): Boolean {
+                    val loc = IntArray(2)
+                    for (i in 0 until parent.childCount) {
+                        val ch = parent.getChildAt(i)
+                        if (ch.visibility != View.VISIBLE) continue
+                        ch.getLocationOnScreen(loc)
+                        if (rawX < loc[0] || rawX > loc[0] + ch.width || rawY < loc[1] || rawY > loc[1] + ch.height) continue
+                        if (ch is HorizontalScrollView && ch.canScrollHorizontally(1)) return true
+                        if (ch is ViewGroup && hitsHorizScrollCanScrollRight(ch, rawX, rawY)) return true
+                    }
+                    return false
+                }
+
+                private fun updateSwipePull(dx: Float) {
+                    val pulled = (-dx * 0.64f).coerceIn(0f, swMaxPx)
+                    bubbleStack.translationX = -pulled
+                    swipeReplyProgress = (pulled / swThreshold).coerceIn(0f, 1f)
+                    swipeReplyArmed = pulled >= swThreshold
+                    invalidate()
+                    if (swipeReplyArmed && !swTriggeredHaptic) {
+                        swTriggeredHaptic = true
+                        performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    } else if (!swipeReplyArmed) {
+                        swTriggeredHaptic = false
+                    }
+                }
+
+                private fun finishSwipeReply(commit: Boolean) {
+                    cancelLongPress()
+                    isPressed = false
+                    rowSuppressTapUntilMs = System.currentTimeMillis() + 450L
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    val shouldReply = (-bubbleStack.translationX) >= swThreshold && commit
+                    bubbleStack.animate().cancel()
+                    bubbleStack.animate()
+                        .translationX(0f)
+                        .setDuration(175L)
+                        .setInterpolator(OvershootInterpolator(1.22f))
+                        .setUpdateListener {
+                            val curPull = (-bubbleStack.translationX).coerceAtLeast(0f)
+                            swipeReplyProgress = (curPull / swThreshold).coerceIn(0f, 1f)
+                            invalidate()
+                        }
+                        .withEndAction {
+                            swipeReplyProgress = 0f
+                            swipeReplyArmed = false
+                            invalidate()
+                        }
+                        .start()
+                    rowIsSwipingReply = false
+                    if (shouldReply) {
+                        setReplyTarget(m, openKeyboard = true)
+                    }
+                }
+
+                override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+                    if (multiSelectActive) {
+                        rowIsSwipingReply = false
+                        return false
+                    }
+                    when (ev.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> {
+                            swDownX = ev.rawX
+                            swDownY = ev.rawY
+                            rowIsSwipingReply = false
+                            swTriggeredHaptic = false
+                            return false
+                        }
+                        MotionEvent.ACTION_MOVE -> {
+                            val dx = ev.rawX - swDownX
+                            val dy = ev.rawY - swDownY
+                            // Intercept Telegram-exact Right-to-Left (R->L) swipe-to-reply over Photos, Videos, Albums, Files, Songs & Text!
+                            if (!rowIsSwipingReply && dx < -swTouchSlop && (-dx) > kotlin.math.abs(dy) * 1.15f) {
+                                if (!hitsHorizScrollCanScrollRight(this, swDownX, swDownY)) {
+                                    rowIsSwipingReply = true
+                                    rowSuppressTapUntilMs = System.currentTimeMillis() + 600L
+                                    cancelLongPress()
+                                    isPressed = false
+                                    parent?.requestDisallowInterceptTouchEvent(true)
+                                    updateSwipePull(dx)
+                                    return true
+                                }
+                            }
+                            return rowIsSwipingReply
+                        }
+                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                            if (rowIsSwipingReply) {
+                                finishSwipeReply(ev.actionMasked == MotionEvent.ACTION_UP)
+                                return true
+                            }
+                            return false
+                        }
+                    }
+                    return super.onInterceptTouchEvent(ev)
+                }
+
+                @SuppressLint("ClickableViewAccessibility")
+                override fun onTouchEvent(ev: MotionEvent): Boolean {
+                    if (multiSelectActive) return super.onTouchEvent(ev)
+                    when (ev.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> {
+                            swDownX = ev.rawX
+                            swDownY = ev.rawY
+                            rowIsSwipingReply = false
+                            swTriggeredHaptic = false
+                        }
+                        MotionEvent.ACTION_MOVE -> {
+                            val dx = ev.rawX - swDownX
+                            val dy = ev.rawY - swDownY
+                            if (kotlin.math.abs(dx) > dp(6) || kotlin.math.abs(dy) > dp(8)) {
+                                cancelLongPress()
+                                isPressed = false
+                            }
+                            if (!rowIsSwipingReply && dx < -swTouchSlop && (-dx) > kotlin.math.abs(dy) * 1.15f) {
+                                rowIsSwipingReply = true
+                                rowSuppressTapUntilMs = System.currentTimeMillis() + 600L
+                                cancelLongPress()
+                                isPressed = false
+                                parent?.requestDisallowInterceptTouchEvent(true)
+                            }
+                            if (rowIsSwipingReply) {
+                                updateSwipePull(dx)
+                                return true
+                            }
+                        }
+                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                            if (rowIsSwipingReply) {
+                                finishSwipeReply(ev.actionMasked == MotionEvent.ACTION_UP)
+                                return true
+                            }
+                        }
+                    }
+                    return super.onTouchEvent(ev)
+                }
+
                 override fun dispatchDraw(canvas: Canvas) {
                     super.dispatchDraw(canvas)
                     val p = swipeReplyProgress
@@ -9079,17 +9641,6 @@ internal object NovaChatUi {
                 clipChildren = false; clipToPadding = false
                 setPadding(dp(2), if (sameSenderAsPrev) dp(1) else dp(2), dp(2), if (sameSenderAsNext) dp(1) else dp(8))
                 layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            }
-
-            val bubbleStack = LinearLayout(activity).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = if (isMine) Gravity.END else Gravity.START
-                clipChildren = false; clipToPadding = false
-                layoutParams = LinearLayout.LayoutParams(
-                    if (isAi) 0 else ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    if (isAi) 1f else 0f
-                )
             }
 
             // Telegram-style Side Progress Widget (sits neatly BESIDE Photo/Video/Album/Sticker, NEVER covering the image!)
@@ -9293,100 +9844,40 @@ internal object NovaChatUi {
             fun wireBubbleTapAndLongPress(target: View, onNormalTap: (() -> Unit)? = null) {
                 var lastTapAtMs = 0L
                 var pendingSingleTap: Runnable? = null
-                var swipeStartX = 0f
-                var swipeStartY = 0f
-                var isSwipingReply = false
-                var swipeTriggeredHaptic = false
-                var suppressLongPressUntilMs = 0L
-                val swipeThreshold = dp(44).toFloat()
-                val swipeMaxPx = dp(64).toFloat()
-                val touchSlop = dp(10).toFloat()
+                var tapDownX = 0f
+                var tapDownY = 0f
 
                 target.setOnTouchListener { v, ev ->
-                    if (multiSelectActive) return@setOnTouchListener false
                     when (ev.actionMasked) {
                         MotionEvent.ACTION_DOWN -> {
-                            swipeStartX = ev.rawX
-                            swipeStartY = ev.rawY
-                            isSwipingReply = false
-                            swipeTriggeredHaptic = false
-                            false
+                            tapDownX = ev.rawX
+                            tapDownY = ev.rawY
                         }
                         MotionEvent.ACTION_MOVE -> {
-                            val dx = ev.rawX - swipeStartX
-                            val dy = ev.rawY - swipeStartY
-                            if (kotlin.math.abs(dx) > dp(6) || kotlin.math.abs(dy) > dp(8)) {
+                            if (kotlin.math.abs(ev.rawX - tapDownX) > dp(6) || kotlin.math.abs(ev.rawY - tapDownY) > dp(8)) {
                                 v.cancelLongPress()
                                 v.isPressed = false
                             }
-                            // Telegram-exact Right-to-Left (R->L) swipe-to-reply — ZERO conflict with L->R swipe-back!
-                            if (!isSwipingReply && dx < -touchSlop && (-dx) > kotlin.math.abs(dy) * 1.15f) {
-                                isSwipingReply = true
-                                suppressLongPressUntilMs = System.currentTimeMillis() + 600L
-                                v.cancelLongPress()
-                                v.isPressed = false
-                                pendingSingleTap?.let { mainHandler.removeCallbacks(it) }
-                                pendingSingleTap = null
-                                v.parent?.requestDisallowInterceptTouchEvent(true)
-                            }
-                            if (isSwipingReply) {
-                                val pulled = (-dx * 0.64f).coerceIn(0f, swipeMaxPx)
-                                bubbleStack.translationX = -pulled
-                                swipeReplyProgress = (pulled / swipeThreshold).coerceIn(0f, 1f)
-                                swipeReplyArmed = pulled >= swipeThreshold
-                                rowWrap.invalidate()
-                                if (swipeReplyArmed && !swipeTriggeredHaptic) {
-                                    swipeTriggeredHaptic = true
-                                    v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                                } else if (!swipeReplyArmed) {
-                                    swipeTriggeredHaptic = false
-                                }
-                                true
-                            } else false
                         }
-                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                            if (isSwipingReply) {
-                                v.cancelLongPress()
-                                v.isPressed = false
-                                suppressLongPressUntilMs = System.currentTimeMillis() + 450L
-                                v.parent?.requestDisallowInterceptTouchEvent(false)
-                                val shouldReply = (-bubbleStack.translationX) >= swipeThreshold && ev.actionMasked == MotionEvent.ACTION_UP
-                                bubbleStack.animate().cancel()
-                                bubbleStack.animate()
-                                    .translationX(0f)
-                                    .setDuration(175L)
-                                    .setInterpolator(OvershootInterpolator(1.22f))
-                                    .setUpdateListener {
-                                        val curPull = (-bubbleStack.translationX).coerceAtLeast(0f)
-                                        swipeReplyProgress = (curPull / swipeThreshold).coerceIn(0f, 1f)
-                                        rowWrap.invalidate()
-                                    }
-                                    .withEndAction {
-                                        swipeReplyProgress = 0f
-                                        swipeReplyArmed = false
-                                        rowWrap.invalidate()
-                                    }
-                                    .start()
-                                isSwipingReply = false
-                                if (shouldReply) {
-                                    setReplyTarget(m, openKeyboard = true)
-                                }
-                                true
-                            } else false
+                        MotionEvent.ACTION_CANCEL -> {
+                            pendingSingleTap?.let { mainHandler.removeCallbacks(it) }
+                            pendingSingleTap = null
+                            v.cancelLongPress()
+                            v.isPressed = false
                         }
-                        else -> false
                     }
+                    false
                 }
 
                 target.setOnClickListener { v ->
-                    if (isSwipingReply || System.currentTimeMillis() < suppressLongPressUntilMs) return@setOnClickListener
+                    if (rowIsSwipingReply || System.currentTimeMillis() < rowSuppressTapUntilMs) return@setOnClickListener
                     if (multiSelectActive) {
                         pendingSingleTap?.let { mainHandler.removeCallbacks(it) }
                         pendingSingleTap = null
                         toggleMessageSelection(m.id)
                         return@setOnClickListener
                     }
-                    val hitLink = findClickableSpanAtRawPoint(v, swipeStartX, swipeStartY)
+                    val hitLink = findClickableSpanAtRawPoint(v, tapDownX, tapDownY)
                     if (hitLink != null) {
                         pendingSingleTap?.let { mainHandler.removeCallbacks(it) }
                         pendingSingleTap = null
@@ -9405,7 +9896,7 @@ internal object NovaChatUi {
                         lastTapAtMs = now
                         val singleAction = Runnable {
                             pendingSingleTap = null
-                            if (!dlg.isShowing || multiSelectActive || isSwipingReply) return@Runnable
+                            if (!dlg.isShowing || multiSelectActive || rowIsSwipingReply || System.currentTimeMillis() < rowSuppressTapUntilMs) return@Runnable
                             if (onNormalTap != null) onNormalTap()
                             else showMessageTapPopup(m.id, v)
                         }
@@ -9414,7 +9905,7 @@ internal object NovaChatUi {
                     }
                 }
                 target.setOnLongClickListener {
-                    if (isSwipingReply || System.currentTimeMillis() < suppressLongPressUntilMs || kotlin.math.abs(bubbleStack.translationX) > dp(2)) {
+                    if (rowIsSwipingReply || System.currentTimeMillis() < rowSuppressTapUntilMs || kotlin.math.abs(bubbleStack.translationX) > dp(2)) {
                         return@setOnLongClickListener false
                     }
                     pendingSingleTap?.let { mainHandler.removeCallbacks(it) }
@@ -10149,14 +10640,15 @@ internal object NovaChatUi {
                 val isVisualMedia = !m.isViewOnce && (m.mediaType == "ALBUM" || m.mediaType == "IMAGE" || m.mediaType == "VIDEO")
                 val hasCaptionOrHeader = m.text.isNotBlank() || m.replyToPreview.isNotBlank() || m.isForwarded
                 val isBorderlessVisual = isVisualMedia && !hasCaptionOrHeader
+                // 100% ZERO-BLOCKING UI-THREAD CACHE LOOKUP (Never run MediaMetadataRetriever or ExifInterface on main thread!)
                 val localVidMeta: VideoMetaInfo? = if (!m.isViewOnce && m.mediaType == "VIDEO") {
-                    (if (hasLocal) resolveLocalVideoMeta(m.mediaLocalPath) else null)
+                    (if (hasLocal) videoMetaCache[m.mediaLocalPath] else null)
                         ?: videoMetaCache[m.id]
                         ?: (if (m.mediaUrl.startsWith("http")) videoMetaCache[m.mediaUrl] else null)
                 } else null
                 val singleMediaDims: Pair<Int, Int>? = if (!m.isViewOnce && (m.mediaType == "IMAGE" || m.mediaType == "VIDEO")) {
                     when {
-                        hasLocal && m.mediaType == "IMAGE" -> resolveLocalImageDims(m.mediaLocalPath)
+                        hasLocal && m.mediaType == "IMAGE" -> mediaDimCache[m.mediaLocalPath] ?: mediaDimCache[m.id] ?: mediaDimCache[m.mediaUrl]
                         localVidMeta != null && localVidMeta.width > 0 && localVidMeta.height > 0 -> localVidMeta.width to localVidMeta.height
                         else -> mediaDimCache[m.id] ?: mediaDimCache[m.mediaUrl]
                     }
@@ -10544,18 +11036,26 @@ internal object NovaChatUi {
                             layoutParams = LinearLayout.LayoutParams(0, cellH, 1f).apply { if (endGap > 0) marginEnd = endGap }
                             setBackgroundColor(Color.parseColor("#111827"))
                             setOnClickListener {
+                                if (rowIsSwipingReply || System.currentTimeMillis() < rowSuppressTapUntilMs) return@setOnClickListener
                                 if (multiSelectActive) toggleMessageSelection(m.id)
                                 else if (shouldBlurCell) downloadAlbumLocallyAsync(activity, friend.uid, m)
                                 else openMediaWithTgMenu(m, idx)
                             }
-                            setOnLongClickListener { toggleMessageSelection(m.id); true }
+                            setOnLongClickListener {
+                                if (rowIsSwipingReply || System.currentTimeMillis() < rowSuppressTapUntilMs || kotlin.math.abs(bubbleStack.translationX) > dp(2)) return@setOnLongClickListener false
+                                toggleMessageSelection(m.id); true
+                            }
                         }
                         val iv = ImageView(activity).apply {
                             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
                             scaleType = ImageView.ScaleType.CENTER_CROP
                         }
+                        val albThumbF = if (mt == "VIDEO") getCachedVideoThumbFileFast(activity, "${m.id}_$idx") else null
                         val srcA: Any? = when {
+                            albThumbF != null -> albThumbF
+                            mt == "VIDEO" && cellHasLocal -> null
                             cellHasLocal -> java.io.File(lp)
+                            mt == "VIDEO" && u.startsWith("http") -> buildCloudinaryVideoPosterUrl(u).ifBlank { u }
                             u.startsWith("http") -> u
                             uriStr.isNotBlank() -> Uri.parse(uriStr)
                             else -> null
@@ -10565,6 +11065,13 @@ internal object NovaChatUi {
                                 val ovSz = if (shouldBlurCell && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) 48 else 360
                                 Glide.with(activity).load(srcA).override(ovSz, ovSz).centerCrop().into(iv)
                             } catch (_: Throwable) {}
+                        }
+                        if (mt == "VIDEO" && cellHasLocal && albThumbF == null) {
+                            extractVideoThumbAsync(activity, "${m.id}_$idx", lp) { tf ->
+                                if (dlg.isShowing) {
+                                    try { Glide.with(activity).load(tf).override(360, 360).centerCrop().into(iv) } catch (_: Throwable) {}
+                                }
+                            }
                         }
                         applyTelegramBlurIfUndownloaded(iv, shouldBlurCell)
                         cell.addView(iv)
@@ -10647,34 +11154,40 @@ internal object NovaChatUi {
                         clipToOutline = true
                         setBackgroundColor(Color.parseColor("#0B1120"))
                         setOnClickListener {
+                            if (rowIsSwipingReply || System.currentTimeMillis() < rowSuppressTapUntilMs) return@setOnClickListener
                             if (multiSelectActive) toggleMessageSelection(m.id)
                             else if (needsDl) downloadMediaMessageLocallyAsync(activity, friend.uid, m, silent = false)
                             else openMediaWithTgMenu(m, -1)
                         }
-                        setOnLongClickListener { toggleMessageSelection(m.id); true }
+                        setOnLongClickListener {
+                            if (rowIsSwipingReply || System.currentTimeMillis() < rowSuppressTapUntilMs || kotlin.math.abs(bubbleStack.translationX) > dp(2)) return@setOnLongClickListener false
+                            toggleMessageSelection(m.id); true
+                        }
                     }
+                    var boxDimsSettled = computedMediaBox != null
                     val ivThumb = object : ImageView(activity) {
                         override fun setImageDrawable(drawable: Drawable?) {
                             super.setImageDrawable(drawable)
+                            if (boxDimsSettled) return
                             val rw = drawable?.intrinsicWidth ?: 0
                             val rh = drawable?.intrinsicHeight ?: 0
                             if (rw > 0 && rh > 0) {
-                                val prev = mediaDimCache[m.id]
-                                mediaDimCache[m.id] = rw to rh
-                                if (m.mediaUrl.startsWith("http")) mediaDimCache[m.mediaUrl] = rw to rh
-                                if (prev == null || prev.first != rw || prev.second != rh) {
-                                    val (newW, newH) = computeTelegramMediaBoxSize(rw, rh, hasCaptionOrHeader)
-                                    post {
-                                        val cLp = mCard.layoutParams
-                                        if (cLp != null && cLp.width != newW) {
-                                            cLp.width = newW
-                                            mCard.layoutParams = cLp
-                                        }
-                                        val tLp = thumbBox.layoutParams
-                                        if (tLp != null && tLp.height != newH) {
-                                            tLp.height = newH
-                                            thumbBox.layoutParams = tLp
-                                        }
+                                boxDimsSettled = true
+                                if (!mediaDimCache.containsKey(m.id)) {
+                                    mediaDimCache[m.id] = rw to rh
+                                    if (m.mediaUrl.startsWith("http")) mediaDimCache[m.mediaUrl] = rw to rh
+                                }
+                                val (newW, newH) = computeTelegramMediaBoxSize(rw, rh, hasCaptionOrHeader)
+                                post {
+                                    val cLp = mCard.layoutParams
+                                    if (cLp != null && kotlin.math.abs(cLp.width - newW) > dp(3)) {
+                                        cLp.width = newW
+                                        mCard.layoutParams = cLp
+                                    }
+                                    val tLp = thumbBox.layoutParams
+                                    if (tLp != null && kotlin.math.abs(tLp.height - newH) > dp(3)) {
+                                        tLp.height = newH
+                                        thumbBox.layoutParams = tLp
                                     }
                                 }
                             }
@@ -10683,8 +11196,31 @@ internal object NovaChatUi {
                         layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
                         scaleType = ImageView.ScaleType.CENTER_CROP
                     }
+                    if (m.mediaType == "IMAGE" && hasLocal && !boxDimsSettled) {
+                        resolveLocalImageDimsAsync(m.id, m.mediaLocalPath, m.mediaUrl) { (iw, ih) ->
+                            if (dlg.isShowing && iw > 0 && ih > 0) {
+                                boxDimsSettled = true
+                                val (newW, newH) = computeTelegramMediaBoxSize(iw, ih, hasCaptionOrHeader)
+                                val cLp = mCard.layoutParams
+                                if (cLp != null && kotlin.math.abs(cLp.width - newW) > dp(3)) {
+                                    cLp.width = newW
+                                    mCard.layoutParams = cLp
+                                }
+                                val tLp = thumbBox.layoutParams
+                                if (tLp != null && kotlin.math.abs(tLp.height - newH) > dp(3)) {
+                                    tLp.height = newH
+                                    thumbBox.layoutParams = tLp
+                                }
+                            }
+                        }
+                    }
+                    val cachedVidThumb = if (m.mediaType == "VIDEO") getCachedVideoThumbFileFast(activity, m.id) else null
                     val srcAny: Any? = when {
+                        m.mediaType == "VIDEO" && cachedVidThumb != null -> cachedVidThumb
+                        m.mediaType == "VIDEO" && hasLocal -> null
                         hasLocal -> java.io.File(m.mediaLocalPath)
+                        m.mediaType == "VIDEO" && m.mediaUrl.startsWith("http") ->
+                            buildCloudinaryVideoPosterUrl(m.mediaUrl).ifBlank { m.mediaUrl }
                         m.mediaUrl.startsWith("http") -> m.mediaUrl
                         else -> null
                     }
@@ -10693,12 +11229,18 @@ internal object NovaChatUi {
                             if (needsDl && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
                                 Glide.with(activity).load(srcAny).override(96, 128).centerCrop().into(ivThumb)
                             } else if (m.mediaType == "IMAGE") {
-                                Glide.with(activity).load(srcAny).override(1080, 1440).centerCrop().into(ivThumb)
+                                Glide.with(activity).load(srcAny).override(900, 1280).centerCrop().into(ivThumb)
                             } else {
-                                // Never force vertical 720x960 crop on landscape videos — preserve exact real aspect ratio!
-                                Glide.with(activity).load(srcAny).dontTransform().into(ivThumb)
+                                Glide.with(activity).load(srcAny).override(720, 1280).centerCrop().into(ivThumb)
                             }
                         } catch (_: Throwable) {}
+                    }
+                    if (m.mediaType == "VIDEO" && hasLocal && cachedVidThumb == null) {
+                        extractVideoThumbAsync(activity, m.id, m.mediaLocalPath) { thumbF ->
+                            if (dlg.isShowing) {
+                                try { Glide.with(activity).load(thumbF).override(720, 1280).centerCrop().into(ivThumb) } catch (_: Throwable) {}
+                            }
+                        }
                     }
                     applyTelegramBlurIfUndownloaded(ivThumb, needsDl)
                     thumbBox.addView(ivThumb)
@@ -11961,6 +12503,7 @@ internal object NovaChatUi {
                     hasCompletedInitialRender = true
                     chatAdapter.notifyDataSetChanged()
                     syncFriendChatPlayIcons()
+                    prewarmVisibleMediaMetaAsync(activity, visibleMsgs)
                     if (scrollBottom) scrollChatToBottom(false)
                 } else {
                     emptyStateOverlay.visibility = View.GONE
@@ -12109,12 +12652,15 @@ internal object NovaChatUi {
 
         // ZERO-JUMP INFINITE HISTORY PREPEND ON SCROLL-TO-TOP
         var lastScrollFirstVis = -1
+        var lastFloatingDatePos = -1
         var isUserActivelyScrolling = false
+        var isFlingingList = false
         chatList.setOnScrollListener(object : android.widget.AbsListView.OnScrollListener {
             override fun onScrollStateChanged(view: android.widget.AbsListView?, scrollState: Int) {
                 isUserActivelyScrolling = scrollState != android.widget.AbsListView.OnScrollListener.SCROLL_STATE_IDLE
+                isFlingingList = scrollState == android.widget.AbsListView.OnScrollListener.SCROLL_STATE_FLING
                 if (!isUserActivelyScrolling) {
-                    refreshChatChromeBlur(true)
+                    refreshChatChromeBlur(force = true, fastScroll = false)
                     if (floatingDateVisible) {
                         mainHandler.removeCallbacks(hideFloatingDateTask)
                         mainHandler.postDelayed(hideFloatingDateTask, 950L)
@@ -12128,19 +12674,22 @@ internal object NovaChatUi {
                 totalItemCount: Int
             ) {
                 if (!dlg.isShowing || !hasCompletedInitialRender || totalItemCount <= 0) return
-                refreshChatChromeBlur(false)
+                refreshChatChromeBlur(force = false, fastScroll = isFlingingList)
                 val lastVis = firstVisibleItem + visibleItemCount - 1
                 val itemsBelow = (totalItemCount - 1) - lastVis
                 val needScrollBtn = !chatSearchActive && !multiSelectActive && totalItemCount > visibleItemCount && itemsBelow >= 2
                 setScrollDownFabVisible(needScrollBtn)
-                // PHASE 3: Floating Telegram Date Pill tracks top visible row smoothly
+                // PHASE 3: Floating Telegram Date Pill tracks top visible row with ZERO per-pixel allocations!
                 if (firstVisibleItem in displayRows.indices) {
-                    val topDateLbl = when (val topRow = displayRows[firstVisibleItem]) {
-                        is ChatListRow.DayRow -> topRow.label
-                        is ChatListRow.MsgRow -> formatChatDayDivider(topRow.msg.tsMs)
-                    }
-                    if (topDateLbl.isNotBlank() && tvFloatingDate.text != topDateLbl) {
-                        tvFloatingDate.text = topDateLbl
+                    if (firstVisibleItem != lastFloatingDatePos) {
+                        lastFloatingDatePos = firstVisibleItem
+                        val topDateLbl = when (val topRow = displayRows[firstVisibleItem]) {
+                            is ChatListRow.DayRow -> topRow.label
+                            is ChatListRow.MsgRow -> formatChatDayDivider(topRow.msg.tsMs)
+                        }
+                        if (topDateLbl.isNotBlank() && tvFloatingDate.text != topDateLbl) {
+                            tvFloatingDate.text = topDateLbl
+                        }
                     }
                     if (isUserActivelyScrolling && totalItemCount > visibleItemCount) {
                         if (!floatingDateVisible) {
@@ -15798,11 +16347,13 @@ internal object NovaChatUi {
                 }
             }
         }
-        rootFrame.postDelayed({
-            if (dlg.isShowing && !isClosingChat && !emojiTrayOpen && !trayShellBuilt) {
-                try { populateEmojiTray() } catch (_: Throwable) {}
-            }
-        }, 380L)
+        // Prewarm emoji catalog & recents strictly OFF-THREAD (0ms UI-thread freeze when opening chat!)
+        ioExec.execute {
+            try {
+                EMOJI_CATEGORIES.size
+                getRecentEmojis(activity, 32)
+            } catch (_: Throwable) {}
+        }
     }
 
 }

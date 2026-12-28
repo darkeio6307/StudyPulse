@@ -1062,7 +1062,8 @@ object NovaFriendZone {
                 @Suppress("DEPRECATION") Notification.Builder(ctx)
             }
             val n = builder
-                .setSmallIcon(R.drawable.ic_clock)
+                .setSmallIcon(R.drawable.ic_notif_chat)
+                .setColor(Color.parseColor("#2AABEE"))
                 .setContentTitle("New Friend Request")
                 .setContentText("${req.name} (ID ${req.code}) wants to connect in Friend Zone")
                 .setAutoCancel(true)
@@ -1618,7 +1619,8 @@ object NovaFriendZone {
                 Notification.Builder(ctx)
             }
             val notif = builder
-                .setSmallIcon(R.drawable.ic_app_logo)
+                .setSmallIcon(R.drawable.ic_notif_music)
+                .setColor(Color.parseColor("#1ED760"))
                 .setContentTitle("Room Invite from ${invite.fromName}")
                 .setContentText("Tap to join \"${invite.roomName}\" and listen together")
                 .setContentIntent(pi)

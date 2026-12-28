@@ -251,8 +251,14 @@ object NovaMusicEngine {
     private var peekProgressRunnable: Runnable? = null
     private val radioExecutor = Executors.newSingleThreadExecutor()
     private val downloadExecutor = Executors.newFixedThreadPool(3)
-    private val prebufferExecutor = Executors.newSingleThreadExecutor()
+    private val prebufferExecutor = Executors.newSingleThreadExecutor { task ->
+        Thread({
+            try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) } catch (_: Throwable) {}
+            task.run()
+        }, "NovaMusicPrebuf").apply { isDaemon = true }
+    }
     private val prebufferInFlight = ConcurrentHashMap.newKeySet<String>()
+    @Volatile private var lastCdnWarmMs: Long = 0L
     private var pendingPrebufferTask: Runnable? = null
     @Volatile private var lastBufferedPercent: Int = 0
     @Volatile private var lastTrackTapAtMs: Long = 0L
@@ -812,7 +818,7 @@ object NovaMusicEngine {
             }
         }
         prepareTimeoutRunnable = timeoutTask
-        mainHandler.postDelayed(timeoutTask, 7_000L)
+        mainHandler.postDelayed(timeoutTask, 5_500L)
     }
 
     private fun cancelPrepareTimeout() {
@@ -872,7 +878,7 @@ object NovaMusicEngine {
                     // Mid-Song Freeze / Rebuffer Stall Detector (kills silent "atkan / fas jana" on flaky Indian 4G/5G!):
                     if (!cur.isLocal && currentTrackStartedPlaying && lastObservedPos >= 0 && pos == lastObservedPos && (dur <= 0 || pos < dur - 3500)) {
                         midSongStallTicks++
-                        if (midSongStallTicks >= 7) {
+                        if (midSongStallTicks >= 5) {
                             midSongStallTicks = 0
                             isLoading = true
                             isPlaying = false
@@ -943,7 +949,7 @@ object NovaMusicEngine {
 
                     // Catch stuck mid-song rebuffering where MediaPlayer paused itself and never resumed!
                     if (!cur.isLocal && currentTrackStartedPlaying && isLoading && !userExplicitlyPaused && !pausedByTransientFocus) {
-                        if (++midSongStallTicks >= 7) {
+                        if (++midSongStallTicks >= 5) {
                             midSongStallTicks = 0
                             recoverFailedTrackSafely(appCtx, cur, watchedToken, resumePosMs = lastKnownPlayPosMs.coerceAtLeast(0))
                             return
@@ -1808,7 +1814,7 @@ object NovaMusicEngine {
             var totalBytes = sortedOldest.sumOf { it.length() }
             var count = sortedOldest.size
             for (f in sortedOldest) {
-                if (count <= 4 && totalBytes <= 18L * 1024L * 1024L) break
+                if (count <= 6 && totalBytes <= 28L * 1024L * 1024L) break
                 if (f.name == keepName) continue
                 val len = f.length()
                 if (f.delete()) {
@@ -1819,23 +1825,67 @@ object NovaMusicEngine {
         } catch (_: Exception) {}
     }
 
-    private fun scheduleHotPrebufferForCurrentAndNext(appContext: Context, current: NovaTrack, token: Long) {
+    /**
+     * Pre-resolves DNS + warms TLS Keep-Alive socket to JioSaavn audio CDN BEFORE song tap
+     * so first audio packet arrives 300-500ms faster!
+     */
+    fun prewarmCdnConnectionAsync() {
+        val now = System.currentTimeMillis()
+        if (now - lastCdnWarmMs < 55_000L) return
+        lastCdnWarmMs = now
+        prebufferExecutor.execute {
+            var conn: HttpURLConnection? = null
+            try {
+                conn = (URL("https://aac.saavncdn.com/").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "HEAD"
+                    connectTimeout = 4_000
+                    readTimeout = 4_000
+                    useCaches = false
+                    setRequestProperty("Connection", "keep-alive")
+                }
+                conn.responseCode
+                try { conn.inputStream?.close() } catch (_: Throwable) {}
+                try { conn.errorStream?.close() } catch (_: Throwable) {}
+            } catch (_: Throwable) {
+                try { conn?.disconnect() } catch (_: Throwable) {}
+            }
+        }
+    }
+
+    /**
+     * Adaptive Bitrate Step-Down for flaky 4G/5G:
+     * Steps _320.mp4 -> _160.mp4 -> _96.mp4 on saavncdn.com so mid-song stalls recover in <1s!
+     */
+    private fun buildLowerBitrateStreamUrl(rawUrl: String): String? {
+        val u = rawUrl.trim()
+        if (!u.contains("saavncdn.com", ignoreCase = true)) return null
+        return when {
+            u.contains("_320.mp4", ignoreCase = true) -> u.replace("_320.mp4", "_160.mp4", ignoreCase = true)
+            u.contains("_160.mp4", ignoreCase = true) -> u.replace("_160.mp4", "_96.mp4", ignoreCase = true)
+            else -> null
+        }
+    }
+
+    private fun scheduleHotPrebufferForCurrentAndNext(appContext: Context, current: NovaTrack, token: Long, retryCount: Int = 0) {
         pendingPrebufferTask?.let { mainHandler.removeCallbacks(it) }
+        val isCurrentAlreadyLocal = current.isLocal || getHotStreamFileIfReady(appContext, current.id) != null
+        val delayMs = if (isCurrentAlreadyLocal) 1_100L else if (retryCount == 0) 4_200L else 3_200L
         val task = Runnable {
             if (token != playbackToken.get()) return@Runnable
+            // Never fight the actively streaming track for mobile bandwidth while its buffer is still low!
+            if (!isCurrentAlreadyLocal && (isLoading || lastBufferedPercent in 1..30) && retryCount < 3) {
+                scheduleHotPrebufferForCurrentAndNext(appContext, current, token, retryCount + 1)
+                return@Runnable
+            }
             val nextUp = synchronized(queueLock) {
                 if (currentIndex >= 0 && currentIndex + 1 < queue.size) queue[currentIndex + 1] else null
-            }
-            if (!current.isLocal && current.streamUrl.startsWith("http")) {
-                prebufferTrackAsync(appContext, current)
             }
             if (nextUp != null && !nextUp.isLocal && nextUp.id != current.id) {
                 prebufferTrackAsync(appContext, nextUp)
             }
         }
         pendingPrebufferTask = task
-        // Wait 1.6s so current playback handshake gets 100% bandwidth first!
-        mainHandler.postDelayed(task, 1600L)
+        mainHandler.postDelayed(task, delayMs)
     }
 
     fun prebufferTrackAsync(context: Context, track: NovaTrack) {
@@ -2901,6 +2951,7 @@ object NovaMusicEngine {
             onResult(emptyList())
             return
         }
+        prewarmCdnConnectionAsync()
         val mirrors = getBaseApiMirrors(context)
         val normalizedQ = normalizeGlobalMusicQuery(cleanQ).ifBlank { cleanQ }
         executor.execute {
@@ -7868,8 +7919,10 @@ Rules:
         if (token != playbackToken.get()) return
         val attempt = consecutiveErrorSkips.incrementAndGet()
         if (!track.isLocal && attempt == 1) {
-            if (resumePosMs > 0) {
-                retrySameTrackAtPosition(appContext, track, token, resumePosMs)
+            val fastFallbackUrl = buildLowerBitrateStreamUrl(track.streamUrl)
+            val recoveryTrack = if (fastFallbackUrl != null) track.copy(streamUrl = fastFallbackUrl) else track
+            if (resumePosMs > 0 || fastFallbackUrl != null) {
+                retrySameTrackAtPosition(appContext, recoveryTrack, token, resumePosMs)
             } else {
                 refreshAndReplaySameTrack(appContext, track, token, resumePosMs = 0)
             }

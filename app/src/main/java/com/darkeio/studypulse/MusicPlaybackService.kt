@@ -28,7 +28,12 @@ import java.util.concurrent.Executors
 class MusicPlaybackService : Service() {
 
     private var mediaSession: MediaSession? = null
-    private val artExecutor = Executors.newSingleThreadExecutor()
+    private val artExecutor = Executors.newSingleThreadExecutor { task ->
+        Thread({
+            try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) } catch (_: Throwable) {}
+            task.run()
+        }, "NovaMusicArt").apply { isDaemon = true }
+    }
     private val mainHandler = Handler(Looper.getMainLooper())
 
     @Volatile
@@ -365,7 +370,8 @@ class MusicPlaybackService : Service() {
             }
 
             val notif = Notification.Builder(this, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_clock)
+                .setSmallIcon(R.drawable.ic_notif_music)
+                .setColor(android.graphics.Color.parseColor("#1ED760"))
                 .setLargeIcon(artBitmap)
                 .setContentTitle(track.title)
                 .setContentText("${track.artist} • $statusLabel")

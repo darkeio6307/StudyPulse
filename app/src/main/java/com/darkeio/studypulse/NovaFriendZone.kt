@@ -495,6 +495,7 @@ object NovaFriendZone {
                     NovaChatEngine.unreadChatCounts[k] = cnt
                 }
             }
+            NovaChatEngine.hydrateUnreadReactionsFromCache(app)
         } catch (_: Throwable) {}
     }
 
@@ -507,6 +508,7 @@ object NovaFriendZone {
             friendProfiles[u] ?: FriendProfile(u, "", "Friend", "", "Hindi", "Romantic", "", "", "", "", "", false, "", "", 0L)
         }
         val unreadSnap = HashMap(NovaChatEngine.unreadChatCounts)
+        NovaChatEngine.saveUnreadReactionsToCacheAsync(app)
         ioExec.execute {
             try {
                 val arr = JSONArray()
@@ -546,6 +548,8 @@ object NovaFriendZone {
             } catch (_: Throwable) {}
         }
     }
+
+    fun getUnreadReactionCountFor(friendUid: String): Int = NovaChatEngine.getUnreadReactionCountFor(friendUid)
 
     fun getPendingBadgeCount(): Int = incomingRequests.size + roomInvites.size + getTotalUnreadChatCount()
 
@@ -4347,6 +4351,41 @@ object NovaFriendZone {
                 }
                 infoCol.addView(stRow)
 
+                // Unread Reaction Heart Badge (Telegram-style ♡ right beside unread count!)
+                val unreadReactCnt = if (isFriendChatLocked(activity, f.uid)) 0 else getUnreadReactionCountFor(f.uid)
+                val unreadReactSlotView: View? = if (unreadReactCnt > 0) {
+                    LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER
+                        background = GradientDrawable(
+                            GradientDrawable.Orientation.TL_BR,
+                            intArrayOf(Color.parseColor("#F43F5E"), Color.parseColor("#EC4899"))
+                        ).apply {
+                            cornerRadius = dp(13).toFloat()
+                            setStroke(dp(1), Color.parseColor("#66FBCFE8"))
+                        }
+                        setPadding(dp(if (unreadReactCnt > 1) 7 else 6), dp(3), dp(if (unreadReactCnt > 1) 7 else 6), dp(3))
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(26)).apply {
+                            marginEnd = dp(6)
+                        }
+                        addView(ImageView(activity).apply {
+                            layoutParams = LinearLayout.LayoutParams(dp(13), dp(13))
+                            setImageDrawable(glyph("heart_outline", Color.WHITE))
+                        })
+                        if (unreadReactCnt > 1) {
+                            addView(TextView(activity).apply {
+                                text = if (unreadReactCnt > 9) "9+" else "$unreadReactCnt"
+                                setTextColor(Color.WHITE)
+                                textSize = 10.6f
+                                setTypeface(null, Typeface.BOLD)
+                                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                                    marginStart = dp(3)
+                                }
+                            })
+                        }
+                    }
+                } else null
+
                 // Unread New Message Count Badge (Replaces duplicate side Copy button!)
                 val unreadSlotView: View? = if (unreadCnt > 0) {
                     TextView(activity).apply {
@@ -4619,7 +4658,7 @@ object NovaFriendZone {
                 }
                 spring(btnMoreFriend, 0.86f)
 
-                row.addView(avWrap); row.addView(infoCol); unreadSlotView?.let { row.addView(it) }; row.addView(btnInvQuick); row.addView(btnMoreFriend)
+                row.addView(avWrap); row.addView(infoCol); unreadReactSlotView?.let { row.addView(it) }; unreadSlotView?.let { row.addView(it) }; row.addView(btnInvQuick); row.addView(btnMoreFriend)
                 friendsListCol.addView(row)
             }
         }

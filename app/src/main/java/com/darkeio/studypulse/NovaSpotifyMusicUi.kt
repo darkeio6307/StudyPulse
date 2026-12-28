@@ -1626,6 +1626,7 @@ class NovaSpotifyMusicUi(
         patchRowsDelta(albumRowHolders, prevA, curT?.id, curP)
         syncNightHeaderThemeNow()
         startNightHeaderClockWatcher()
+        NovaMusicEngine.prewarmCdnConnectionAsync()
         NovaFriendZone.syncMusicProfilePhotoToCloudAsync(activity, force = false)
         NovaCloudHub.maybeRunSmartAutoBackupAsync(activity)
         rootOverlay.postDelayed({ refreshMusicFrostedBlur(true) }, 140L)
@@ -1779,6 +1780,7 @@ class NovaSpotifyMusicUi(
         return popupBackdrop.visibility == View.VISIBLE ||
             aiInfoBackdrop.visibility == View.VISIBLE ||
             voiceBackdrop.visibility == View.VISIBLE ||
+            artistBackdrop.visibility == View.VISIBLE ||
             selectorBackdrop.visibility == View.VISIBLE ||
             queueBackdrop.visibility == View.VISIBLE ||
             friendZoneOverlay?.visibility == View.VISIBLE ||
@@ -1909,6 +1911,8 @@ class NovaSpotifyMusicUi(
             val wPx = activity.resources.displayMetrics.widthPixels.toFloat()
             ov.animate().cancel()
             ov.bringToFront()
+            ov.isClickable = true
+            ov.isFocusable = true
             ov.visibility = View.VISIBLE
             ov.alpha = 1f
             ov.translationX = wPx * 0.24f
@@ -1921,6 +1925,8 @@ class NovaSpotifyMusicUi(
         if (ov.visibility != View.VISIBLE) return
         val wPx = activity.resources.displayMetrics.widthPixels.toFloat()
         ov.animate().cancel()
+        ov.isClickable = false
+        ov.isFocusable = false
         ov.animate().translationX(wPx).alpha(0.35f).setDuration(175L).setInterpolator(DecelerateInterpolator()).withEndAction {
             ov.visibility = View.GONE
             ov.translationX = 0f

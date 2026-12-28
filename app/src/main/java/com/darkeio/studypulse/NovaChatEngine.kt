@@ -128,7 +128,9 @@ import java.security.spec.ECGenParameterSpec
 import java.security.spec.PKCS8EncodedKeySpec
 import java.security.spec.X509EncodedKeySpec
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
 import javax.crypto.KeyAgreement
 import javax.crypto.spec.GCMParameterSpec
@@ -162,6 +164,8 @@ import com.darkeio.studypulse.NovaChatMediaEngine.buildWallpaperEventMetaJson
 import com.darkeio.studypulse.NovaChatMediaEngine.downloadMediaMessageLocallyAsync
 import com.darkeio.studypulse.NovaChatMediaEngine.getChatWallpapersDir
 import com.darkeio.studypulse.NovaChatMediaEngine.normalizeBubbleStyleId
+import com.darkeio.studypulse.NovaChatMediaEngine.normalizeChromeMode
+import com.darkeio.studypulse.NovaChatMediaEngine.normalizeChromeStyleId
 import com.darkeio.studypulse.NovaChatMediaEngine.prewarmAllChatWallpapersAsync
 import com.darkeio.studypulse.NovaChatMediaEngine.setChatBubbleConfigLocal
 import com.darkeio.studypulse.NovaChatMediaEngine.setChatWallpaperConfigLocal
@@ -450,6 +454,7 @@ internal object NovaChatEngine {
     internal const val LOCAL_CHAT_PREFS = "novapulse_local_chats_v1"
     internal val localChatsMem = ConcurrentHashMap<String, MutableList<DirectChatMessage>>()
     internal val unreadChatCounts = ConcurrentHashMap<String, Int>()
+    internal val unreadReactionMsgIds = ConcurrentHashMap<String, CopyOnWriteArrayList<String>>()
     internal val pushNotifiedMsgIds = ConcurrentHashMap.newKeySet<String>()
     internal val activeChatRefreshListeners = CopyOnWriteArrayList<(String) -> Unit>()
     internal val activeChatStatusListeners = CopyOnWriteArrayList<(String, String, Long, Long, Boolean) -> Unit>()
@@ -526,6 +531,7 @@ internal object NovaChatEngine {
     internal fun resetChatStateForAccountSwitch() {
         localChatsMem.clear()
         unreadChatCounts.clear()
+        unreadReactionMsgIds.clear()
         activeOpenChatFriendUid = ""
         synchronized(e2eeLock) {
             e2eeIdentityMemCache.clear()
@@ -550,6 +556,7 @@ internal object NovaChatEngine {
         pendingChatFileWrites.clear()
         localChatsMem.clear()
         unreadChatCounts.clear()
+        unreadReactionMsgIds.clear()
         synchronized(e2eeLock) {
             e2eeIdentityMemCache.clear()
         }
@@ -833,11 +840,110 @@ internal object NovaChatEngine {
     fun getUnreadChatCountFor(friendUid: String): Int = unreadChatCounts[safeKey(friendUid)] ?: 0
     fun getTotalUnreadChatCount(): Int = unreadChatCounts.values.sum()
 
+    fun getUnreadReactionCountFor(friendUid: String): Int = unreadReactionMsgIds[safeKey(friendUid)]?.size ?: 0
+
+    fun getUnreadReactionMsgIdsFor(friendUid: String): List<String> =
+        unreadReactionMsgIds[safeKey(friendUid)]?.toList() ?: emptyList()
+
+    private fun unreadReactCacheKey(uid: String) = "cached_unread_reacts_v1_${safeKey(uid)}"
+
+    internal fun hydrateUnreadReactionsFromCache(ctx: Context) {
+        val app = ctx.applicationContext
+        val myUid = resolveMyUid(app)
+        if (myUid.isBlank()) return
+        try {
+            val raw = fPrefs(app).getString(unreadReactCacheKey(myUid), "{}") ?: "{}"
+            val obj = JSONObject(raw)
+            val ks = obj.keys()
+            while (ks.hasNext()) {
+                val fKey = ks.next()
+                val arr = obj.optJSONArray(fKey) ?: continue
+                if (arr.length() <= 0) continue
+                val list = unreadReactionMsgIds.getOrPut(fKey) { CopyOnWriteArrayList() }
+                for (i in 0 until arr.length()) {
+                    val mid = arr.optString(i, "").trim()
+                    if (mid.isNotBlank() && !list.contains(mid)) list.add(mid)
+                }
+            }
+        } catch (_: Throwable) {}
+    }
+
+    internal fun saveUnreadReactionsToCacheAsync(ctx: Context) {
+        val app = ctx.applicationContext
+        val myUid = resolveMyUid(app)
+        if (myUid.isBlank()) return
+        val snap = HashMap<String, List<String>>()
+        for ((k, v) in unreadReactionMsgIds) {
+            if (v.isNotEmpty()) snap[k] = v.toList()
+        }
+        ioExec.execute {
+            try {
+                val obj = JSONObject()
+                for ((k, ids) in snap) {
+                    val arr = JSONArray()
+                    for (id in ids.takeLast(24)) arr.put(id)
+                    if (arr.length() > 0) obj.put(k, arr)
+                }
+                fPrefs(app).edit().putString(unreadReactCacheKey(myUid), obj.toString()).apply()
+            } catch (_: Throwable) {}
+        }
+    }
+
+    internal fun recordUnreadReactionMsgId(ctx: Context, friendUid: String, msgId: String) {
+        if (msgId.isBlank()) return
+        val fKey = safeKey(friendUid)
+        val list = unreadReactionMsgIds.getOrPut(fKey) { CopyOnWriteArrayList() }
+        if (!list.contains(msgId)) {
+            list.add(msgId)
+            while (list.size > 24) list.removeAt(0)
+            saveUnreadReactionsToCacheAsync(ctx)
+        }
+    }
+
+    internal fun removeUnreadReactionMsgId(ctx: Context, friendUid: String, msgId: String) {
+        val fKey = safeKey(friendUid)
+        val list = unreadReactionMsgIds[fKey] ?: return
+        if (list.remove(msgId)) {
+            if (list.isEmpty()) unreadReactionMsgIds.remove(fKey)
+            saveUnreadReactionsToCacheAsync(ctx)
+        }
+    }
+
+    internal fun consumeUnreadReactionMsgId(ctx: Context, friendUid: String, msgId: String) {
+        val fKey = safeKey(friendUid)
+        val list = unreadReactionMsgIds[fKey] ?: return
+        if (list.remove(msgId)) {
+            if (list.isEmpty()) unreadReactionMsgIds.remove(fKey)
+            saveUnreadReactionsToCacheAsync(ctx)
+            mainHandler.post {
+                for (b in badgeListeners.toList()) {
+                    try { b.invoke() } catch (_: Throwable) {}
+                }
+                scheduleUiNotify()
+            }
+        }
+    }
+
+    internal fun clearUnreadReactionsFor(ctx: Context, friendUid: String) {
+        val fKey = safeKey(friendUid)
+        if (unreadReactionMsgIds.remove(fKey) != null) {
+            saveUnreadReactionsToCacheAsync(ctx)
+            mainHandler.post {
+                for (b in badgeListeners.toList()) {
+                    try { b.invoke() } catch (_: Throwable) {}
+                }
+                scheduleUiNotify()
+            }
+        }
+    }
+
     fun clearLocalChatWith(ctx: Context, friendUid: String) {
         val fKey = safeKey(friendUid)
         val key = scopedChatKey(ctx, friendUid)
         localChatsMem[key] = mutableListOf()
         unreadChatCounts.remove(fKey)
+        unreadReactionMsgIds.remove(fKey)
+        saveUnreadReactionsToCacheAsync(ctx)
         chatPrefs(ctx).edit().remove("chat_$key").apply()
         try { getChatDbFile(ctx, key).delete() } catch (_: Throwable) {}
         setPinnedMessageIdsLocal(ctx, resolveMyUid(ctx), friendUid, emptyList())
@@ -980,7 +1086,7 @@ internal object NovaChatEngine {
                 val titlePrivate = if (isHidden) "NovaPulse" else resolvedName
                 val bodyPrivate = if (cnt <= 1) "Received a new message" else "Received $cnt new messages"
                 NotificationCompat.Builder(app, CHAT_CHANNEL_ID)
-                    .setSmallIcon(R.drawable.ic_clock)
+                    .setSmallIcon(R.drawable.ic_notif_chat)
                     .setColor(Color.parseColor("#2AABEE"))
                     .setContentTitle(titlePrivate)
                     .setContentText(bodyPrivate)
@@ -1007,7 +1113,7 @@ internal object NovaChatEngine {
                 }
                 val latestText = trimmed.optJSONObject(trimmed.length() - 1)?.optString("text", previewText) ?: previewText
                 NotificationCompat.Builder(app, CHAT_CHANNEL_ID)
-                    .setSmallIcon(R.drawable.ic_clock)
+                    .setSmallIcon(R.drawable.ic_notif_chat)
                     .setColor(Color.parseColor("#2AABEE"))
                     .setContentTitle(resolvedName)
                     .setContentText(latestText)
@@ -1099,7 +1205,7 @@ internal object NovaChatEngine {
                 )
             }
             if (isE2eeMaskedPush) {
-                try { forcePullChatInboxOnce(app) } catch (_: Throwable) {}
+                try { forcePullChatInboxBlockingSync(app, 3600L) } catch (_: Throwable) {}
             }
         } else if (curList.none { it.id == msgId }) {
             val cleanPushText = if (mType == "STICKER" || mType == "GIF" || mType == "VOICE") "" else text
@@ -2006,8 +2112,15 @@ internal object NovaChatEngine {
                     val rMap = parseReactionsMap(curList[idx].reactionsJson)
                     rMap.remove(fromUid)
                     val normFrom = safeKey(fromUid)
-                    if (emoji.isBlank()) rMap.remove(normFrom)
-                    else rMap[normFrom] = emoji
+                    if (emoji.isBlank()) {
+                        rMap.remove(normFrom)
+                        removeUnreadReactionMsgId(app, fKey, msgId)
+                    } else {
+                        rMap[normFrom] = emoji
+                        if (fromUid != myUid) {
+                            recordUnreadReactionMsgId(app, fKey, msgId)
+                        }
+                    }
                     curList[idx] = curList[idx].copy(reactionsJson = serializeReactionsMap(rMap))
                     saveLocalMessagesWith(app, fKey, curList)
                     notifyChatUpdated(fKey)
@@ -2195,6 +2308,9 @@ internal object NovaChatEngine {
                 val cQuote = (map["customQuoteColor"] as? Number)?.toInt() ?: 0
                 val qThemeId = map["quoteThemeId"]?.toString()?.trim().orEmpty()
                 val qIconId = map["quoteIconId"]?.toString()?.trim().orEmpty()
+                val chMode = normalizeChromeMode(map["chromeMode"]?.toString().orEmpty())
+                val chStyle = normalizeChromeStyleId(map["chromeStyleId"]?.toString().orEmpty())
+                val chCol = (map["chromeCustomColor"] as? Number)?.toInt() ?: 0
                 val who = fromName.ifBlank { friendProfiles[fromUid]?.name ?: "Friend" }
                 if (forBoth) {
                     val cfg = ChatBubbleConfig(
@@ -2204,7 +2320,10 @@ internal object NovaChatEngine {
                         customPeerColor = cPeer,
                         customQuoteColor = cQuote,
                         quoteThemeId = qThemeId,
-                        quoteIconId = qIconId
+                        quoteIconId = qIconId,
+                        chromeMode = chMode,
+                        chromeStyleId = chStyle,
+                        chromeCustomColor = chCol
                     )
                     setChatBubbleConfigLocal(app, myUid, fromUid, cfg)
                     val sysTxt = if (styleId == "DEFAULT") {
@@ -2379,6 +2498,51 @@ internal object NovaChatEngine {
             }
             override fun onCancelled(error: DatabaseError) {}
         })
+    }
+
+    /**
+     * Synchronous inbox pull for background push / killed-app wake:
+     * Waits up to [timeoutMs] for Firebase chatInbox to deliver & decrypt pending E2EE packets
+     * and flushes updated chat files to disk immediately before Android suspends the process!
+     */
+    fun forcePullChatInboxBlockingSync(ctx: Context, timeoutMs: Long = 3600L): Int {
+        val app = ctx.applicationContext
+        val myUid = resolveMyUid(app)
+        if (myUid.isBlank()) return 0
+        val inboxRef = getChatInboxRefForUid(myUid) ?: return 0
+        val latch = CountDownLatch(1)
+        var processedCount = 0
+        val touchedFriends = LinkedHashSet<String>()
+        try {
+            inboxRef.addListenerForSingleValueEvent(object : ValueEventListener {
+                override fun onDataChange(snapshot: DataSnapshot) {
+                    try {
+                        for (ch in snapshot.children) {
+                            val map = ch.value as? Map<*, *>
+                            val fromU = map?.get("fromUid")?.toString()?.trim().orEmpty()
+                            if (fromU.isNotBlank()) touchedFriends.add(safeKey(fromU))
+                            try {
+                                processSingleInboxPacket(app, myUid, inboxRef, ch)
+                                processedCount++
+                            } catch (_: Throwable) {}
+                        }
+                        for (fk in touchedFriends) {
+                            try {
+                                val cur = getLocalMessagesWith(app, fk)
+                                if (cur.isNotEmpty()) saveLocalMessagesImmediatelySync(app, fk, cur)
+                            } catch (_: Throwable) {}
+                        }
+                    } finally {
+                        latch.countDown()
+                    }
+                }
+                override fun onCancelled(error: DatabaseError) {
+                    latch.countDown()
+                }
+            })
+            latch.await(timeoutMs.coerceIn(1000L, 6000L), TimeUnit.MILLISECONDS)
+        } catch (_: Throwable) {}
+        return processedCount
     }
 
     fun sendDirectMessageToFriend(
@@ -5955,6 +6119,42 @@ internal class FzGlyph(private val kind: String, tint: Int) : Drawable() {
                     lineTo(15.6f, 13.8f)
                 }, stroke)
                 canvas.drawLine(3.6f, 3.6f, 20.4f, 20.4f, stroke)
+            }
+            "heart" -> {
+                canvas.drawPath(Path().apply {
+                    moveTo(12f, 20.2f)
+                    cubicTo(6.2f, 16.0f, 3.2f, 12.6f, 3.2f, 8.8f)
+                    cubicTo(3.2f, 5.8f, 5.5f, 3.8f, 8.2f, 3.8f)
+                    cubicTo(9.9f, 3.8f, 11.3f, 4.7f, 12f, 6.0f)
+                    cubicTo(12.7f, 4.7f, 14.1f, 3.8f, 15.8f, 3.8f)
+                    cubicTo(18.5f, 3.8f, 20.8f, 5.8f, 20.8f, 8.8f)
+                    cubicTo(20.8f, 12.6f, 17.8f, 16.0f, 12f, 20.2f)
+                    close()
+                }, fill)
+            }
+            "heart_outline" -> {
+                canvas.drawPath(Path().apply {
+                    moveTo(12f, 20.0f)
+                    cubicTo(6.4f, 15.9f, 3.4f, 12.6f, 3.4f, 8.9f)
+                    cubicTo(3.4f, 6.0f, 5.6f, 4.0f, 8.2f, 4.0f)
+                    cubicTo(9.9f, 4.0f, 11.3f, 4.9f, 12f, 6.2f)
+                    cubicTo(12.7f, 4.9f, 14.1f, 4.0f, 15.8f, 4.0f)
+                    cubicTo(18.4f, 4.0f, 20.6f, 6.0f, 20.6f, 8.9f)
+                    cubicTo(20.6f, 12.6f, 17.6f, 15.9f, 12f, 20.0f)
+                    close()
+                }, stroke)
+            }
+            "sparkle" -> {
+                canvas.drawPath(Path().apply {
+                    moveTo(12f, 3.0f)
+                    quadTo(12.8f, 10.6f, 20.4f, 12f)
+                    quadTo(12.8f, 13.4f, 12f, 21.0f)
+                    quadTo(11.2f, 13.4f, 3.6f, 12f)
+                    quadTo(11.2f, 10.6f, 12f, 3.0f)
+                    close()
+                }, fill)
+                canvas.drawCircle(18.4f, 5.6f, 1.35f, fill)
+                canvas.drawCircle(5.6f, 18.4f, 1.15f, fill)
             }
         }
         canvas.restore()

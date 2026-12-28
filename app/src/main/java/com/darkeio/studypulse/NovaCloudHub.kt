@@ -1102,7 +1102,7 @@ object NovaCloudHub {
                         put("existing_android_channel_id", PUSH_CHANNEL_ID)
                         put("android_accent_color", style.oneSignalHex)
                         put("android_visibility", 1)
-                        put("small_icon", "ic_clock")
+                        put("small_icon", "ic_notif_system")
                         put("large_icon", "ic_app_logo")
                         put("priority", 10)
                         put("ttl", 86400)
@@ -1454,7 +1454,7 @@ object NovaCloudHub {
                     val bannerBmp = renderAnnouncementBanner(appCtx, style, cleanTitle, rawBody)
 
                     val richBuilder = NotificationCompat.Builder(appCtx, PUSH_CHANNEL_ID)
-                        .setSmallIcon(R.drawable.ic_clock)
+                        .setSmallIcon(R.drawable.ic_notif_system)
                         .setLargeIcon(logoBmp)
                         .setColor(Color.parseColor(style.primaryHex))
                         .setSubText("● ${style.tag}")
@@ -1483,7 +1483,7 @@ object NovaCloudHub {
 
             // Path B: Universal Normal Notification Fallback (100% compatible with EVERY Android phone!)
             val normalBuilder = NotificationCompat.Builder(appCtx, PUSH_CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_clock)
+                .setSmallIcon(R.drawable.ic_notif_system)
                 .setColor(Color.parseColor(style.primaryHex))
                 .setSubText(style.tag)
                 .setContentTitle(plainTitle)
@@ -1676,7 +1676,7 @@ object NovaCloudHub {
             val logoBmp = try { renderBrandedNotificationLogo(appCtx, badgeStyle) } catch (_: Throwable) { null }
 
             val builder = NotificationCompat.Builder(appCtx, WEATHER_ALERT_CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_clock)
+                .setSmallIcon(R.drawable.ic_notif_system)
                 .setColor(accentColor)
                 .setSubText(alert.badge)
                 .setContentTitle(boldTitle)
@@ -8735,7 +8735,7 @@ class NovaChatPushExtension : INotificationServiceExtension {
                 val pm = event.context.applicationContext.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
                 wl = pm?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "novapulse:chat_push_wake")
                 wl?.setReferenceCounted(false)
-                wl?.acquire(5500L)
+                wl?.acquire(6500L)
             } catch (_: Throwable) {}
             try { NovaChatEngine.ensureChatNotificationChannel(event.context) } catch (_: Throwable) {}
             val handled = NovaFriendZone.handleIncomingPushFromBackground(event.context, data)

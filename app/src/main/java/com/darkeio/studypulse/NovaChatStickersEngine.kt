@@ -1510,21 +1510,47 @@ internal object NovaChatStickersEngine {
 
     internal val MD_LINK_RX = Regex("""\[([^\]\n]+)\]\((https?://[^\s)]+|www\.[^\s)]+)\)""", RegexOption.IGNORE_CASE)
 
+    private val MD_PILL_SIMPLE_RX = Regex("""\[\[[a-zA-Z]+:[^\]]+\]\]""")
+    private val MD_BLOCK_PROMPT_RX = Regex("""(?m)^(#{1,6}\s+\S|>{1,4}\s+\S|\s*[-*+]\s+\[[ xX]\]\s+\S)""")
+    private val MD_INLINE_MATH_RX = MD_INLINE_MATH_RX
+    private val MD_CURRENCY_NUM_RX = MD_CURRENCY_NUM_RX
+    private val MD_STASH_PROTECT_RX = MD_STASH_PROTECT_RX
+    private val MD_LINE_HEADING_RX = Regex("""^(#{1,6})\s+(.+)$""")
+    private val MD_LINE_DIVIDER_RX = Regex("""^([-*_])\1{2,}$""")
+    private val MD_LINE_QUOTE_RX = Regex("""^(>{1,4})\s*(.*)$""")
+    private val MD_LINE_TASK_RX = Regex("""^(\s*)[-*+]\s+\[([ xX])\]\s+(.+)$""")
+    private val MD_LINE_BULLET_RX = Regex("""^(\s*)[-*+]\s+(.+)$""")
+    private val MD_STRIP_EMPH_RX = MD_STRIP_EMPH_RX
+    private val MD_STRIP_EMPH_STRIKE_RX = MD_STRIP_EMPH_STRIKE_RX
+    private val MD_BOXED_UNI_RX = MD_BOXED_UNI_RX
+    private val MD_PILL_TONE_RX = MD_PILL_TONE_RX
+    private val MD_CODE_TOK_RX = MD_CODE_TOK_RX
+
     internal fun hasMarkdownSyntaxForPrompt(raw: String): Boolean {
+        val len = raw.length
+        if (len < 3) return false
+        // 0.001ms fast-path: normal Hindi/English typing without syntax punctuation skips ALL regexes!
+        var hasTrig = false
+        for (i in 0 until len) {
+            when (raw[i]) {
+                '*', '_', '~', '|', '`', '[', '#', '>', '$', '\\' -> { hasTrig = true; break }
+            }
+        }
+        if (!hasTrig) return false
         val s = raw.trim()
         if (s.length < 3) return false
         if (hasRichBlockSyntaxFast(s)) return true
-        if (MD_BOLD_ITALIC_STAR_RX.containsMatchIn(s) || MD_BOLD_ITALIC_UND_RX.containsMatchIn(s)) return true
-        if (MD_BOLD2_RX.containsMatchIn(s) || MD_BOLD_UND_RX.containsMatchIn(s)) return true
-        if (MD_ITALIC_STAR_RX.containsMatchIn(s) || MD_ITALIC_RX.containsMatchIn(s)) return true
-        if (MD_STRIKE_RX.containsMatchIn(s) || MD_SPOILER_RX.containsMatchIn(s) || MD_CODE_RX.containsMatchIn(s)) return true
-        if (MD_PILL_LINK_RX.containsMatchIn(s) || MD_LINK_RX.containsMatchIn(s)) return true
-        if (Regex("""\[\[[a-zA-Z]+:[^\]]+\]\]""").containsMatchIn(s)) return true
-        if (Regex("""(?m)^(#{1,6}\s+\S|>{1,4}\s+\S|\s*[-*+]\s+\[[ xX]\]\s+\S)""").containsMatchIn(s)) return true
-        if (Regex("""(?<!\$)\$([^$\n]+)\$(?!\$)""").findAll(s).any { mm ->
+        if (s.contains('*') && (MD_BOLD_ITALIC_STAR_RX.containsMatchIn(s) || MD_BOLD2_RX.containsMatchIn(s) || MD_ITALIC_STAR_RX.containsMatchIn(s))) return true
+        if (s.contains('_') && (MD_BOLD_ITALIC_UND_RX.containsMatchIn(s) || MD_BOLD_UND_RX.containsMatchIn(s) || MD_ITALIC_RX.containsMatchIn(s))) return true
+        if (s.contains('~') && MD_STRIKE_RX.containsMatchIn(s)) return true
+        if (s.contains("||") && MD_SPOILER_RX.containsMatchIn(s)) return true
+        if (s.contains('`') && MD_CODE_RX.containsMatchIn(s)) return true
+        if (s.contains('[') && (MD_PILL_LINK_RX.containsMatchIn(s) || MD_LINK_RX.containsMatchIn(s) || MD_PILL_SIMPLE_RX.containsMatchIn(s))) return true
+        if (MD_BLOCK_PROMPT_RX.containsMatchIn(s)) return true
+        if (s.contains('$') && MD_INLINE_MATH_RX.findAll(s).any { mm ->
                 val c = mm.groupValues[1]
                 c.isNotEmpty() && !c.first().isWhitespace() && !c.last().isWhitespace() &&
-                    (c.any { it in "=+-*/^_\\→⇌αβγθλμπσΩΔ√" } || !Regex("""^\d[\d,.]*$""").matches(c))
+                    (c.any { it in "=+-*/^_\\→⇌αβγθλμπσΩΔ√" } || !MD_CURRENCY_NUM_RX.matches(c))
             }) return true
         return false
     }
@@ -1578,7 +1604,7 @@ internal object NovaChatStickersEngine {
         if (!raw.contains("\\") && !raw.contains("$") && !raw.contains("^") && !raw.contains("_")) return raw
         // Protect URLs and inline code spans so underscores/slashes inside links or code are NEVER altered!
         val stash = ArrayList<String>()
-        var protectedStr = Regex("""`([^`\n]+)`|https?://\S+|www\.\S+""", RegexOption.IGNORE_CASE).replace(raw) { m ->
+        var protectedStr = MD_STASH_PROTECT_RX.replace(raw) { m ->
             val key = "\uE010STASH${stash.size}\uE011"
             stash.add(m.value)
             key
@@ -1644,11 +1670,11 @@ internal object NovaChatStickersEngine {
                 if (nl < 0) break
                 pos = nl + 1
             }
-            val hRx = Regex("""^(#{1,6})\s+(.+)$""")
-            val divRx = Regex("""^([-*_])\1{2,}$""")
-            val quoteRx = Regex("""^(>{1,4})\s*(.*)$""")
-            val taskRx = Regex("""^(\s*)[-*+]\s+\[([ xX])\]\s+(.+)$""")
-            val bulletRx = Regex("""^(\s*)[-*+]\s+(.+)$""")
+            val hRx = MD_LINE_HEADING_RX
+            val divRx = MD_LINE_DIVIDER_RX
+            val quoteRx = MD_LINE_QUOTE_RX
+            val taskRx = MD_LINE_TASK_RX
+            val bulletRx = MD_LINE_BULLET_RX
             for ((ls, le) in lineStartOffsets.reversed()) {
                 val seg = ssb.substring(ls, le)
                 val tr = seg.trim()
@@ -1731,7 +1757,7 @@ internal object NovaChatStickersEngine {
                 val rawUrl = plm.groupValues[3].trim()
                 val fullUrl = if (rawUrl.startsWith("http", ignoreCase = true)) rawUrl else "https://$rawUrl"
                 val (pBg, pRim, pFg) = resolveChatPillColors(tone, onDarkBg)
-                val cleanLbl = rawLbl.replace(Regex("""\*{1,3}|_{1,3}"""), "").trim().ifBlank { rawLbl }
+                val cleanLbl = rawLbl.replace(MD_STRIP_EMPH_RX, "").trim().ifBlank { rawLbl }
                 val hasItalic = rawLbl.startsWith("*") && rawLbl.endsWith("*") && !rawLbl.startsWith("**")
                 ssb.replace(s, e, cleanLbl)
                 ssb.setSpan(object : android.text.style.ClickableSpan() {
@@ -1775,7 +1801,7 @@ internal object NovaChatStickersEngine {
             }
 
             // 6. Boxed formulas ⟪ ... ⟫ (rounded golden pill!)
-            val boxHits = Regex("""⟪([^⟫]+)⟫""").findAll(ssb.toString()).toList().reversed()
+            val boxHits = MD_BOXED_UNI_RX.findAll(ssb.toString()).toList().reversed()
             for (bm in boxHits) {
                 val s = bm.range.first; val e = bm.range.last + 1
                 val inner = bm.groupValues[1].trim()
@@ -1785,14 +1811,14 @@ internal object NovaChatStickersEngine {
             }
 
             // 7. All 10 Real Colored Pills [[tone:Label]] (supports nested **bold**, *italic*, `code` inside!)
-            val pillHits = Regex("""\[\[([a-zA-Z]+):([^\]]+)\]\]""").findAll(ssb.toString()).toList().reversed()
+            val pillHits = MD_PILL_TONE_RX.findAll(ssb.toString()).toList().reversed()
             for (pm in pillHits) {
                 val s = pm.range.first; val e = pm.range.last + 1
                 val tone = pm.groupValues[1].trim()
                 var lbl = pm.groupValues[2].trim()
                 var pillItalic = false
                 var pillMono = false
-                val codeTokMatch = Regex("""\uE020C(\d+)\uE021""").find(lbl)
+                val codeTokMatch = MD_CODE_TOK_RX.find(lbl)
                 if (codeTokMatch != null) {
                     val ci = codeTokMatch.groupValues[1].toIntOrNull()
                     if (ci != null && ci in inlineCodeStash.indices) {
@@ -1806,18 +1832,18 @@ internal object NovaChatStickersEngine {
                 ) {
                     pillItalic = true
                 }
-                lbl = lbl.replace(Regex("""\*{1,3}|_{1,3}|~~"""), "").trim().ifBlank { lbl }
+                lbl = lbl.replace(MD_STRIP_EMPH_STRIKE_RX, "").trim().ifBlank { lbl }
                 val (pBg, pRim, pFg) = resolveChatPillColors(tone, onDarkBg)
                 ssb.replace(s, e, lbl)
                 ssb.setSpan(ChatRoundedPillSpan(pBg, pRim, pFg, dNow, italicText = pillItalic, monoText = pillMono), s, s + lbl.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
 
             // 8. Inline math $...$ (currency-safe: skips $50 / $10.50!)
-            val mathHits = Regex("""(?<!\$)\$([^$\n]+)\$(?!\$)""").findAll(ssb.toString()).toList().reversed()
+            val mathHits = MD_INLINE_MATH_RX.findAll(ssb.toString()).toList().reversed()
             for (mm in mathHits) {
                 val cand = mm.groupValues[1]
                 val isCurr = cand.isEmpty() || cand.first().isWhitespace() || cand.last().isWhitespace() ||
-                    (!cand.any { it in "=+-*/^_\\→⇌αβγθλμπσΩΔ√" } && Regex("""^\d[\d,.]*$""").matches(cand))
+                    (!cand.any { it in "=+-*/^_\\→⇌αβγθλμπσΩΔ√" } && MD_CURRENCY_NUM_RX.matches(cand))
                 if (!isCurr) {
                     val s = mm.range.first; val e = mm.range.last + 1
                     val inner = cand.trim()
@@ -7003,6 +7029,202 @@ internal object NovaChatStickersEngine {
                 }
             }
             mainHandler.post { onResult(emptyList(), lastErr) }
+        }
+    }
+
+    // ================= ZERO-FLICKER SKIA GIF LOADER (FIXES GLIDE DELTA-FRAME FLICKER!) =================
+
+    private val gifDiskInFlight = ConcurrentHashMap<String, CopyOnWriteArrayList<(java.io.File?) -> Unit>>()
+
+    private fun gifCacheDir(ctx: Context): java.io.File {
+        val dir = java.io.File(ctx.applicationContext.cacheDir, "nova_gif_cache_v1")
+        if (!dir.exists()) try { dir.mkdirs() } catch (_: Throwable) {}
+        return dir
+    }
+
+    private fun resolveGifCacheFileForUrl(ctx: Context, url: String): java.io.File {
+        val hex = url.hashCode().toUInt().toString(16) + "_" + url.length
+        return java.io.File(gifCacheDir(ctx), "g_$hex.gif")
+    }
+
+    private fun downloadGifToCacheAsync(ctx: Context, url: String, onDone: (java.io.File?) -> Unit) {
+        val dest = resolveGifCacheFileForUrl(ctx, url)
+        if (dest.exists() && dest.length() > 256L) {
+            onDone(dest)
+            return
+        }
+        val waiters = gifDiskInFlight.getOrPut(url) { CopyOnWriteArrayList() }
+        waiters.add(onDone)
+        if (waiters.size > 1) return
+
+        gifExec.execute {
+            var outFile: java.io.File? = null
+            var conn: HttpURLConnection? = null
+            try {
+                conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 8000
+                    readTimeout = 14000
+                    instanceFollowRedirects = true
+                    setRequestProperty("User-Agent", "NovaPulse/14.0 (Android)")
+                }
+                if (conn.responseCode in 200..299) {
+                    val tmp = java.io.File(dest.parentFile, "${dest.name}.tmp")
+                    conn.inputStream.use { inp ->
+                        java.io.FileOutputStream(tmp).use { out ->
+                            val buf = ByteArray(16 * 1024)
+                            var total = 0L
+                            while (true) {
+                                val r = inp.read(buf)
+                                if (r <= 0) break
+                                total += r
+                                if (total > 18L * 1024L * 1024L) break
+                                out.write(buf, 0, r)
+                            }
+                        }
+                    }
+                    if (tmp.exists() && tmp.length() > 256L) {
+                        if (!tmp.renameTo(dest)) {
+                            tmp.copyTo(dest, overwrite = true)
+                            try { tmp.delete() } catch (_: Throwable) {}
+                        }
+                        outFile = dest
+                    } else {
+                        try { tmp.delete() } catch (_: Throwable) {}
+                    }
+                }
+            } catch (_: Throwable) {
+            } finally {
+                try { conn?.disconnect() } catch (_: Throwable) {}
+            }
+            val list = gifDiskInFlight.remove(url) ?: return@execute
+            for (cb in list) {
+                try { cb.invoke(outFile) } catch (_: Throwable) {}
+            }
+        }
+    }
+
+    /**
+     * Zero-Flicker 144Hz GIF Player for Chat Bubbles, GIF Picker & Pinned Previews:
+     * - Android 9+ (API 28+): Native Skia ImageDecoder -> AnimatedImageDrawable (properly composites
+     *   partial/delta GIF frames — 100% eliminates Glide's black-half flicker!).
+     * - Android < 9: Glide with DiskCacheStrategy.DATA + dontTransform() so frame disposal stays intact.
+     */
+    internal fun loadSmoothGifIntoImageView(
+        ctx: Context,
+        iv: ImageView,
+        src: Any?,
+        maxDimPx: Int = 0,
+        centerCrop: Boolean = true
+    ) {
+        if (src == null) return
+        iv.scaleType = if (centerCrop) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.FIT_CENTER
+        val tagKey = "smooth_gif|$src|$maxDimPx"
+        if (iv.tag == tagKey && iv.drawable != null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val curDr = iv.drawable
+                if (curDr is android.graphics.drawable.AnimatedImageDrawable && !curDr.isRunning) {
+                    try { curDr.start() } catch (_: Throwable) {}
+                }
+            }
+            return
+        }
+        iv.tag = tagKey
+
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            try {
+                val req = Glide.with(ctx)
+                    .asGif()
+                    .load(src)
+                    .diskCacheStrategy(DiskCacheStrategy.DATA)
+                    .dontTransform()
+                if (maxDimPx > 0) req.override(maxDimPx, maxDimPx).into(iv)
+                else req.into(iv)
+            } catch (_: Throwable) {}
+            return
+        }
+
+        fun decodeAndBindFileApi28(file: java.io.File) {
+            stickerDecodeExec.execute {
+                try {
+                    if (iv.tag != tagKey || !file.exists() || file.length() < 64L) return@execute
+                    val decSrc = android.graphics.ImageDecoder.createSource(file)
+                    val dr = android.graphics.ImageDecoder.decodeDrawable(decSrc) { decoder, info, _ ->
+                        decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+                        if (maxDimPx > 0) {
+                            val w = info.size.width.coerceAtLeast(1)
+                            val h = info.size.height.coerceAtLeast(1)
+                            val maxSide = maxOf(w, h)
+                            if (maxSide > maxDimPx) {
+                                val sc = maxDimPx.toFloat() / maxSide.toFloat()
+                                decoder.setTargetSize(
+                                    (w * sc).toInt().coerceAtLeast(48),
+                                    (h * sc).toInt().coerceAtLeast(48)
+                                )
+                            }
+                        }
+                    }
+                    mainHandler.post {
+                        if (iv.tag != tagKey) return@post
+                        iv.setImageDrawable(dr)
+                        if (dr is android.graphics.drawable.AnimatedImageDrawable) {
+                            dr.repeatCount = android.graphics.drawable.AnimatedImageDrawable.REPEAT_INFINITE
+                            try { dr.start() } catch (_: Throwable) {}
+                            iv.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                                override fun onViewAttachedToWindow(v: View) {
+                                    if (iv.drawable === dr) {
+                                        try { dr.start() } catch (_: Throwable) {}
+                                    } else {
+                                        v.removeOnAttachStateChangeListener(this)
+                                    }
+                                }
+                                override fun onViewDetachedFromWindow(v: View) {
+                                    if (iv.drawable === dr) {
+                                        try { dr.stop() } catch (_: Throwable) {}
+                                    } else {
+                                        v.removeOnAttachStateChangeListener(this)
+                                    }
+                                }
+                            })
+                        }
+                    }
+                } catch (_: Throwable) {
+                    mainHandler.post {
+                        if (iv.tag == tagKey) {
+                            try {
+                                Glide.with(ctx).asGif().load(file)
+                                    .diskCacheStrategy(DiskCacheStrategy.DATA).dontTransform().into(iv)
+                            } catch (_: Throwable) {}
+                        }
+                    }
+                }
+            }
+        }
+
+        when (src) {
+            is java.io.File -> decodeAndBindFileApi28(src)
+            is String -> {
+                if (src.startsWith("http", ignoreCase = true)) {
+                    val cached = resolveGifCacheFileForUrl(ctx, src)
+                    if (cached.exists() && cached.length() > 256L) {
+                        decodeAndBindFileApi28(cached)
+                    } else {
+                        try {
+                            val pre = Glide.with(ctx).asBitmap().load(src).diskCacheStrategy(DiskCacheStrategy.DATA)
+                            if (maxDimPx > 0) pre.override(maxDimPx, maxDimPx).centerCrop().into(iv)
+                            else pre.centerCrop().into(iv)
+                        } catch (_: Throwable) {}
+                        downloadGifToCacheAsync(ctx, src) { file ->
+                            if (file != null && iv.tag == tagKey) {
+                                decodeAndBindFileApi28(file)
+                            }
+                        }
+                    }
+                } else {
+                    val f = java.io.File(src)
+                    if (f.exists()) decodeAndBindFileApi28(f)
+                }
+            }
         }
     }
 

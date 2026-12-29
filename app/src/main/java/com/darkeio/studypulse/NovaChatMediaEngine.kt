@@ -1710,6 +1710,33 @@ internal object NovaChatMediaEngine {
                             albCode = try { conn.responseCode } catch (_: Throwable) { -1 }
                             if (albCode in 200..299) break
                         }
+                        // Auto-refresh expired Instagram CDN URL if receiver was offline!
+                        if (!cancelledMediaTransfers.contains(msg.id) && albCode !in 200..299 && msg.mediaPublicId.startsWith("igsrc:")) {
+                            val origIgUrl = msg.mediaPublicId.removePrefix("igsrc:").trim()
+                            if (origIgUrl.startsWith("http")) {
+                                val refLatch = java.util.concurrent.CountDownLatch(1)
+                                var refreshedUrl = ""
+                                NovaIgBridge.resolveInstagramMediaAsync(app, origIgUrl, maxAutoRetries = 1) { igRes ->
+                                    if (igRes.ok && igRes.items.isNotEmpty()) {
+                                        val picked = igRes.items.getOrNull(i) ?: igRes.items.firstOrNull()
+                                        if (picked != null && picked.url.startsWith("http")) refreshedUrl = picked.url
+                                    }
+                                    refLatch.countDown()
+                                }
+                                try { refLatch.await(12, java.util.concurrent.TimeUnit.SECONDS) } catch (_: Throwable) {}
+                                if (refreshedUrl.startsWith("http") && !cancelledMediaTransfers.contains(msg.id)) {
+                                    item.put("url", refreshedUrl)
+                                    changed = true
+                                    unregisterTransferConn(msg.id, conn)
+                                    try { conn?.disconnect() } catch (_: Throwable) {}
+                                    conn = (URL(refreshedUrl).openConnection() as HttpURLConnection).apply {
+                                        connectTimeout = 15_000; readTimeout = 90_000; instanceFollowRedirects = true
+                                    }
+                                    registerTransferConn(msg.id, conn)
+                                    albCode = try { conn.responseCode } catch (_: Throwable) { -1 }
+                                }
+                            }
+                        }
                         if (!cancelledMediaTransfers.contains(msg.id) && albCode in 200..299 && conn != null) {
                             val itemLen = conn.contentLengthLong.takeIf { it > 0L } ?: item.optLong("sizeBytes", 0L).coerceAtLeast(1L)
                             conn.inputStream.use { ins ->
@@ -1739,7 +1766,9 @@ internal object NovaChatMediaEngine {
                                 changed = true
                                 val pubId = item.optString("publicId", "")
                                 val resT = item.optString("resourceType", if (mType == "VIDEO") "video" else "image")
-                                if (pubId.isNotBlank()) scheduleMediaAutoDeleteAfter10Min(app, pubId, resT)
+                                if (pubId.isNotBlank() && !pubId.startsWith("igsrc:") && !pubId.startsWith("pk:")) {
+                                    scheduleMediaAutoDeleteAfter10Min(app, pubId, resT)
+                                }
                             }
                         }
                     } catch (_: Throwable) {
@@ -2127,6 +2156,7 @@ internal object NovaChatMediaEngine {
                     listOf(msg.mediaUrl)
                 }
                 var activeRespCode = -1
+                var refreshedIgMediaUrl = ""
                 for (candUrl in downloadCandidates) {
                     if (cancelledMediaTransfers.contains(msg.id)) { wasCancelled = true; break }
                     unregisterTransferConn(msg.id, conn)
@@ -2139,6 +2169,33 @@ internal object NovaChatMediaEngine {
                     registerTransferConn(msg.id, conn)
                     activeRespCode = try { conn.responseCode } catch (_: Throwable) { -1 }
                     if (activeRespCode in 200..299) break
+                }
+                // Auto-Refresh expired Instagram Reel/Post CDN URL seamlessly when receiver opens it hours later!
+                if (!wasCancelled && activeRespCode !in 200..299 && msg.mediaPublicId.startsWith("igsrc:")) {
+                    val origIgUrl = msg.mediaPublicId.removePrefix("igsrc:").trim()
+                    if (origIgUrl.startsWith("http")) {
+                        dispatchMediaProgressInPlace(msg.id, 6, "Refreshing link...")
+                        val refLatch = java.util.concurrent.CountDownLatch(1)
+                        NovaIgBridge.resolveInstagramMediaAsync(app, origIgUrl, maxAutoRetries = 1) { igRes ->
+                            if (igRes.ok && igRes.items.isNotEmpty()) {
+                                val firstIt = igRes.items.firstOrNull { it.url.startsWith("http") }
+                                if (firstIt != null) refreshedIgMediaUrl = firstIt.url
+                            }
+                            refLatch.countDown()
+                        }
+                        try { refLatch.await(12, java.util.concurrent.TimeUnit.SECONDS) } catch (_: Throwable) {}
+                        if (refreshedIgMediaUrl.startsWith("http") && !cancelledMediaTransfers.contains(msg.id)) {
+                            unregisterTransferConn(msg.id, conn)
+                            try { conn?.disconnect() } catch (_: Throwable) {}
+                            conn = (URL(refreshedIgMediaUrl).openConnection() as HttpURLConnection).apply {
+                                connectTimeout = 15_000
+                                readTimeout = 90_000
+                                instanceFollowRedirects = true
+                            }
+                            registerTransferConn(msg.id, conn)
+                            activeRespCode = try { conn.responseCode } catch (_: Throwable) { -1 }
+                        }
+                    }
                 }
                 if (!wasCancelled && activeRespCode in 200..299 && conn != null) {
                     val total = conn.contentLengthLong.takeIf { it > 0L } ?: msg.mediaSizeBytes.coerceAtLeast(1L)
@@ -2203,14 +2260,19 @@ internal object NovaChatMediaEngine {
                 val idx = cur.indexOfFirst { it.id == msg.id }
                 if (idx >= 0) {
                     cur[idx] = cur[idx].copy(
+                        mediaUrl = if (refreshedIgMediaUrl.startsWith("http")) refreshedIgMediaUrl else cur[idx].mediaUrl,
                         mediaLocalPath = finalF.absolutePath,
                         mediaSizeBytes = if (cur[idx].mediaSizeBytes > 0L) cur[idx].mediaSizeBytes else finalF.length()
                     )
                     saveLocalMessagesWith(app, fKey, cur)
                 }
-                if (msg.mediaPublicId.isNotBlank() && msg.mediaType != "STICKER") {
+                if (msg.mediaPublicId.isNotBlank() && msg.mediaType != "STICKER" &&
+                    !msg.mediaPublicId.startsWith("igsrc:") && !msg.mediaPublicId.startsWith("pk:")
+                ) {
                     scheduleMediaAutoDeleteAfter10Min(app, msg.mediaPublicId, msg.mediaResourceType.ifBlank { "image" })
                 }
+                notifyChatUpdated(fKey)
+            } else if (!wasCancelled) {
                 notifyChatUpdated(fKey)
             }
             mainHandler.post { onReady?.invoke(finalF) }

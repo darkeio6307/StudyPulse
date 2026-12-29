@@ -121,6 +121,8 @@ import com.darkeio.studypulse.NovaChatMediaEngine.ChatBubbleConfig
 import com.darkeio.studypulse.NovaChatMediaEngine.CHAT_BUBBLE_STYLES
 import com.darkeio.studypulse.NovaChatMediaEngine.CHAT_CHROME_STYLES
 import com.darkeio.studypulse.NovaChatMediaEngine.ChatChromeOverlayDrawable
+import com.darkeio.studypulse.NovaChatMediaEngine.SculptedChatChromeDrawable
+import com.darkeio.studypulse.NovaChatMediaEngine.SculptedSendButtonDrawable
 import com.darkeio.studypulse.NovaChatMediaEngine.ChatBubbleColorWheelView
 import com.darkeio.studypulse.NovaChatMediaEngine.NovaChatBubbleDrawable
 import com.darkeio.studypulse.NovaChatMediaEngine.applyChatBubbleStyle
@@ -131,8 +133,20 @@ import com.darkeio.studypulse.NovaChatMediaEngine.getChatBubbleConfig
 import com.darkeio.studypulse.NovaChatMediaEngine.normalizeChromeMode
 import com.darkeio.studypulse.NovaChatMediaEngine.normalizeChromeStyleId
 import com.darkeio.studypulse.NovaChatMediaEngine.resolveChatChromeStyle
+import com.darkeio.studypulse.NovaChatAgreementEngine.AgreementBannerState
+import com.darkeio.studypulse.NovaChatAgreementEngine.buildAgreementMessageCardView
+import com.darkeio.studypulse.NovaChatAgreementEngine.chatAgreementListeners
+import com.darkeio.studypulse.NovaChatAgreementEngine.completeAgreementToday
+import com.darkeio.studypulse.NovaChatAgreementEngine.evaluateActiveBannerAndDeadlines
+import com.darkeio.studypulse.NovaChatAgreementEngine.getAgreementsWith
+import com.darkeio.studypulse.NovaChatAgreementEngine.openContractDetailSheet
+import com.darkeio.studypulse.NovaChatAgreementEngine.openCreateAgreementSheet
+import com.darkeio.studypulse.NovaChatAgreementEngine.populateAgreementsTabList
+import com.darkeio.studypulse.NovaChatAgreementEngine.sendAgreementReminderPing
+import com.darkeio.studypulse.NovaChatAgreementEngine.signAgreement
 import com.darkeio.studypulse.NovaChatEngine.consumeUnreadReactionMsgId
 import com.darkeio.studypulse.NovaChatEngine.getUnreadReactionMsgIdsFor
+import com.darkeio.studypulse.NovaChatStickersEngine.loadSmoothGifIntoImageView
 import com.darkeio.studypulse.NovaChatMediaEngine.resolveBubbleStylePalette
 import com.darkeio.studypulse.NovaChatMediaEngine.resolveQuoteGlassPalette
 import com.darkeio.studypulse.NovaChatMediaEngine.TG_QUOTE_THEMES
@@ -983,6 +997,7 @@ internal object NovaChatUi {
         }
         val headerMergedCard = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
+            clipChildren = false; clipToPadding = false
             elevation = dp(8).toFloat()
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
@@ -1379,7 +1394,71 @@ internal object NovaChatUi {
         roomLyricsBanner.addView(roomLyricsTextCol)
         roomLyricsBanner.addView(btnRoomLyricsRight)
 
+        // LIVE ROLE-AWARE AGREEMENT BANNER (Appears inside merged header pin slot at scheduled time, synced to Header/Footer Chrome!)
+        var agreementBannerActive = false
+        var activeAgreementBannerState: AgreementBannerState? = null
+        var agreementUiVersion = 0
+        var refreshAgreementBannerCb: (() -> Unit)? = null
+
+        val agreementBanner = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            setPadding(dp(12), dp(7), dp(10), dp(9))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        val agrRailView = View(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(3), dp(34)).apply { marginEnd = dp(10) }
+        }
+        val agrIconWrap = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginEnd = dp(9) }
+        }
+        val ivAgrBannerIcon = ImageView(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER)
+        }
+        agrIconWrap.addView(ivAgrBannerIcon)
+
+        val agrTextCol = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+        }
+        val tvAgrBannerTitle = TextView(activity).apply {
+            text = "Agreement"
+            textSize = 12.2f; setTypeface(null, Typeface.BOLD)
+            maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+        }
+        val tvAgrBannerSub = TextView(activity).apply {
+            text = ""
+            textSize = 11.2f
+            maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+            setPadding(0, dp(1), 0, 0)
+        }
+        agrTextCol.addView(tvAgrBannerTitle)
+        agrTextCol.addView(tvAgrBannerSub)
+
+        val btnAgrBannerAction = TextView(activity).apply {
+            text = "Done ✓"
+            textSize = 11.4f; setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setPadding(dp(11), dp(7), dp(11), dp(7))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        springTap(btnAgrBannerAction, 0.90f)
+
+        agreementBanner.addView(agrRailView)
+        agreementBanner.addView(agrIconWrap)
+        agreementBanner.addView(agrTextCol)
+        agreementBanner.addView(btnAgrBannerAction)
+
+        val headerLyricsDivider = View(activity).apply {
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)).apply {
+                marginStart = dp(14); marginEnd = dp(14)
+            }
+        }
         headerMergedCard.addView(headerPinDivider)
+        headerMergedCard.addView(agreementBanner)
+        headerMergedCard.addView(headerLyricsDivider)
         headerMergedCard.addView(pinnedBanner)
         headerMergedCard.addView(roomLyricsBanner)
 
@@ -1387,8 +1466,10 @@ internal object NovaChatUi {
         var activeChatFontKey = getChatFontKeyLocal(activity, myUid, friend.uid)
         var activeChatTypeface: Typeface = resolveChatTypeface(activity, activeChatFontKey)
         var activeChatBubbleCfg: ChatBubbleConfig = getChatBubbleConfig(activity, myUid, friend.uid)
-        val chatHeaderChromeOverlay = ChatChromeOverlayDrawable(activity, isLight = isLight, isFooter = false)
-        val chatComposerChromeOverlay = ChatChromeOverlayDrawable(activity, isLight = isLight, isFooter = true)
+        val initChromeStyle = resolveChatChromeStyle(activeChatBubbleCfg, isLight, hasSubBanner = false, focused = false)
+        val chatHeaderSculptedBg = SculptedChatChromeDrawable(activity, initChromeStyle, isLight = isLight, isFooter = false, cornerRadiusPx = dp(29).toFloat())
+        val chatComposerSculptedBg = SculptedChatChromeDrawable(activity, initChromeStyle, isLight = isLight, isFooter = true, cornerRadiusPx = dp(28).toFloat())
+        val chatSendSculptedBg = SculptedSendButtonDrawable(activity, initChromeStyle, isLight = isLight)
 
         val chatFrostedHeader = LiveFrostedGlassDrawable(
             hostProvider = { headerMergedCard },
@@ -1433,30 +1514,82 @@ internal object NovaChatUi {
         }
 
         fun syncHeaderMergedChrome() {
+            val agrVis = agreementBanner.visibility == View.VISIBLE && !chatSearchActive && !multiSelectActive
             val lyricsVis = roomLyricsBanner.visibility == View.VISIBLE && !chatSearchActive && !multiSelectActive
-            val pinVis = !lyricsVis && pinnedBanner.visibility == View.VISIBLE && !chatSearchActive && !multiSelectActive
-            val anySubVis = lyricsVis || pinVis
+            val pinVis = !agrVis && !lyricsVis && pinnedBanner.visibility == View.VISIBLE && !chatSearchActive && !multiSelectActive
+            val anySubVis = agrVis || lyricsVis || pinVis
             val rc = resolveChatChromeStyle(activeChatBubbleCfg, isLight, hasSubBanner = anySubVis, focused = false)
+            val divCol = if (rc.enabled) rc.dividerColor else if (isLight) Color.parseColor("#180F172A") else Color.parseColor("#1EFFFFFF")
             headerPinDivider.visibility = if (anySubVis) View.VISIBLE else View.GONE
-            headerPinDivider.setBackgroundColor(
-                if (rc.enabled) rc.dividerColor
-                else if (isLight) Color.parseColor("#180F172A") else Color.parseColor("#1EFFFFFF")
-            )
-            chatFrostedHeader.updateStyle(
-                newCornerRadiusPx = dp(if (anySubVis) 22 else 29).toFloat(),
-                newTintColor = if (rc.enabled) rc.tintColor else if (isLight) Color.parseColor("#80FFFFFF") else Color.parseColor("#7412192A"),
-                newStrokeColor = if (rc.enabled) rc.strokeColor else if (anySubVis) Color.parseColor("#4438BDF8") else colHeaderStroke(),
-                newStrokeWidthPx = dp(1).toFloat()
-            )
-            if (rc.enabled && rc.styleId != "DEFAULT") {
-                chatHeaderChromeOverlay.update(rc.styleId, rc.accentColor, isLight)
-                headerMergedCard.background = LayerDrawable(arrayOf(chatFrostedHeader, chatHeaderChromeOverlay))
+            headerPinDivider.setBackgroundColor(divCol)
+            headerLyricsDivider.visibility = if (agrVis && lyricsVis) View.VISIBLE else View.GONE
+            headerLyricsDivider.setBackgroundColor(divCol)
+
+            if (rc.enabled) {
+                chatHeaderSculptedBg.update(rc, isLight, dp(if (anySubVis) 22 else 29).toFloat())
+                headerMergedCard.background = chatHeaderSculptedBg
+                val btnBg = {
+                    GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(rc.btnFillColor)
+                        setStroke(dp(1), rc.btnStrokeColor)
+                    }
+                }
+                btnBack.background = btnBg()
+                ivBackGlyph.setImageDrawable(FzGlyph("back", rc.iconTintColor))
+                btnSearchChat.background = btnBg()
+                ivSearchGlyph.setImageDrawable(FzGlyph("search", rc.iconTintColor))
+                btnMenu.background = btnBg()
+                ivMenuGlyph.setImageDrawable(FzGlyph("more_dots", rc.iconTintColor))
             } else {
+                chatFrostedHeader.updateStyle(
+                    newCornerRadiusPx = dp(if (anySubVis) 22 else 29).toFloat(),
+                    newTintColor = if (isLight) Color.parseColor("#80FFFFFF") else Color.parseColor("#7412192A"),
+                    newStrokeColor = if (anySubVis) Color.parseColor("#4438BDF8") else colHeaderStroke(),
+                    newStrokeWidthPx = dp(1).toFloat()
+                )
                 headerMergedCard.background = chatFrostedHeader
+                btnBack.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(colIconPillBg()) }
+                ivBackGlyph.setImageDrawable(FzGlyph("back", colIconTint()))
+                btnSearchChat.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(colIconPillBg()) }
+                ivSearchGlyph.setImageDrawable(FzGlyph("search", colIconTint()))
+                btnMenu.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(colIconPillBg()) }
+                ivMenuGlyph.setImageDrawable(FzGlyph("more_dots", colIconTint()))
             }
             header.background = null
+            agreementBanner.background = null
             pinnedBanner.background = null
             roomLyricsBanner.background = null
+            if (agrVis) {
+                val agrAcc = if (rc.enabled) rc.accentColor else if (isLight) Color.parseColor("#2563EB") else Color.parseColor("#D4AF37")
+                agrRailView.background = GradientDrawable().apply { cornerRadius = dp(2).toFloat(); setColor(agrAcc) }
+                agrIconWrap.background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.argb(38, Color.red(agrAcc), Color.green(agrAcc), Color.blue(agrAcc)))
+                    setStroke(dp(1), Color.argb(95, Color.red(agrAcc), Color.green(agrAcc), Color.blue(agrAcc)))
+                }
+                ivAgrBannerIcon.setImageDrawable(FzGlyph("contract", agrAcc))
+                tvAgrBannerTitle.setTextColor(colTextPrimary())
+                tvAgrBannerTitle.setTypeface(activeChatTypeface, Typeface.BOLD)
+                tvAgrBannerSub.setTextColor(colTextSub())
+                val stNow = activeAgreementBannerState
+                if (stNow != null) {
+                    if (stNow.isSignerActionable) {
+                        btnAgrBannerAction.setTextColor(Color.parseColor("#0B0C10"))
+                        btnAgrBannerAction.background = GradientDrawable().apply {
+                            cornerRadius = dp(13).toFloat()
+                            setColor(Color.parseColor("#1ED760"))
+                        }
+                    } else {
+                        btnAgrBannerAction.setTextColor(agrAcc)
+                        btnAgrBannerAction.background = GradientDrawable().apply {
+                            cornerRadius = dp(13).toFloat()
+                            setColor(Color.argb(34, Color.red(agrAcc), Color.green(agrAcc), Color.blue(agrAcc)))
+                            setStroke(dp(1), Color.argb(120, Color.red(agrAcc), Color.green(agrAcc), Color.blue(agrAcc)))
+                        }
+                    }
+                }
+            }
             chatFrostedHeader.scheduleRefresh(true)
         }
 
@@ -1515,11 +1648,13 @@ internal object NovaChatUi {
         // 4. FLOATING GLASS FOOTER + COMPOSER + BIG TELEGRAM-STYLE EDGE-TO-EDGE EMOJI/GIF/STICKER TRAY
         val floatingBottomWrap = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
+            clipChildren = false; clipToPadding = false
             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM)
         }
         val composerDock = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(6), dp(12), dp(8))
+            clipChildren = false; clipToPadding = false
+            setPadding(dp(12), dp(8), dp(12), dp(8))
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
         floatingBottomWrap.addView(composerDock)
@@ -1687,6 +1822,7 @@ internal object NovaChatUi {
 
         val composerUnifiedCard = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
+            clipChildren = false; clipToPadding = false
             elevation = dp(8).toFloat()
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
@@ -1881,6 +2017,22 @@ internal object NovaChatUi {
             downscale = 0.20f
         ).also { chatFrostedComposerRef = it }
 
+        var lastComposerGlyphKind = ""
+        var lastComposerGlyphTint = 0
+        fun syncComposerActionGlyph() {
+            val nextKind = when {
+                activeEditTarget != null -> "check"
+                etMsg.text?.isNotBlank() == true -> "send"
+                else -> "mic"
+            }
+            val rcNow = resolveChatChromeStyle(activeChatBubbleCfg, isLight, hasSubBanner = false, focused = false)
+            val nextTint = if (rcNow.enabled) rcNow.sendIconTint else Color.WHITE
+            if (nextKind == lastComposerGlyphKind && nextTint == lastComposerGlyphTint) return
+            lastComposerGlyphKind = nextKind
+            lastComposerGlyphTint = nextTint
+            ivSendOrMic.setImageDrawable(FzGlyph(nextKind, nextTint))
+        }
+
         fun syncComposerMergedChrome(focusedStroke: Boolean = false) {
             val stripVis = replyPreviewBar.visibility == View.VISIBLE
             val hasTxt = etMsg.text?.toString()?.isNotBlank() == true
@@ -1891,39 +2043,56 @@ internal object NovaChatUi {
                 if (rc.enabled) rc.dividerColor
                 else if (isLight) Color.parseColor("#180F172A") else Color.parseColor("#1EFFFFFF")
             )
-            val strokeCol = when {
-                activeEditTarget != null -> Color.parseColor("#7738BDF8")
-                rc.enabled -> rc.strokeColor
-                isFoc -> Color.parseColor("#663B82F6")
-                else -> colHeaderStroke()
-            }
-            chatFrostedComposer.updateStyle(
-                newCornerRadiusPx = dp(if (stripVis) 22 else 28).toFloat(),
-                newTintColor = if (rc.enabled) rc.tintColor else if (isLight) Color.parseColor("#84FFFFFF") else Color.parseColor("#7812192A"),
-                newStrokeColor = strokeCol,
-                newStrokeWidthPx = dp(1).toFloat()
-            )
-            if (rc.enabled && rc.styleId != "DEFAULT") {
-                chatComposerChromeOverlay.update(rc.styleId, rc.accentColor, isLight)
-                composerUnifiedCard.background = LayerDrawable(arrayOf(chatFrostedComposer, chatComposerChromeOverlay))
+            if (rc.enabled) {
+                chatComposerSculptedBg.update(rc, isLight, dp(if (stripVis) 22 else 28).toFloat())
+                composerUnifiedCard.background = chatComposerSculptedBg
+                btnEmojiToggle.background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(if (emojiTrayOpen) Color.argb(42, Color.red(rc.accentColor), Color.green(rc.accentColor), Color.blue(rc.accentColor)) else rc.btnFillColor)
+                    setStroke(dp(1), if (emojiTrayOpen) rc.accentColor else rc.btnStrokeColor)
+                }
+                ivEmojiToggle.setImageDrawable(FzGlyph(if (emojiTrayOpen) "keyboard" else "smiley", if (emojiTrayOpen) rc.accentColor else rc.iconTintColor))
+                btnAttachMedia.background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(rc.btnFillColor)
+                    setStroke(dp(1), rc.btnStrokeColor)
+                }
+                ivAttachGlyph.setImageDrawable(FzGlyph("attach", rc.iconTintColor))
+                chatSendSculptedBg.update(rc, isLight)
+                btnSend.background = chatSendSculptedBg
+                syncComposerActionGlyph()
             } else {
+                val strokeCol = when {
+                    activeEditTarget != null -> Color.parseColor("#7738BDF8")
+                    isFoc -> Color.parseColor("#663B82F6")
+                    else -> colHeaderStroke()
+                }
+                chatFrostedComposer.updateStyle(
+                    newCornerRadiusPx = dp(if (stripVis) 22 else 28).toFloat(),
+                    newTintColor = if (isLight) Color.parseColor("#84FFFFFF") else Color.parseColor("#7812192A"),
+                    newStrokeColor = strokeCol,
+                    newStrokeWidthPx = dp(1).toFloat()
+                )
                 composerUnifiedCard.background = chatFrostedComposer
+                btnEmojiToggle.background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(if (emojiTrayOpen) Color.argb(34, 37, 99, 235) else colIconPillBg())
+                }
+                ivEmojiToggle.setImageDrawable(FzGlyph(if (emojiTrayOpen) "keyboard" else "smiley", if (emojiTrayOpen) ACCENT_BLUE else colIconTint()))
+                btnAttachMedia.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(colIconPillBg()) }
+                ivAttachGlyph.setImageDrawable(FzGlyph("attach", colIconTint()))
+                btnSend.background = GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(Color.parseColor("#38BDF8"), ACCENT_BLUE, Color.parseColor("#4F46E5"))
+                ).apply {
+                    shape = GradientDrawable.OVAL
+                    setStroke(dp(1), Color.parseColor("#44FFFFFF"))
+                }
+                syncComposerActionGlyph()
+                chatFrostedComposer.scheduleRefresh(true)
             }
             composerPill.background = null
             replyPreviewBar.background = null
-            chatFrostedComposer.scheduleRefresh(true)
-        }
-
-        var lastComposerGlyphKind = ""
-        fun syncComposerActionGlyph() {
-            val nextKind = when {
-                activeEditTarget != null -> "check"
-                etMsg.text?.isNotBlank() == true -> "send"
-                else -> "mic"
-            }
-            if (nextKind == lastComposerGlyphKind) return
-            lastComposerGlyphKind = nextKind
-            ivSendOrMic.setImageDrawable(FzGlyph(nextKind, Color.WHITE))
         }
         composerPill.addView(btnEmojiToggle); composerPill.addView(btnAttachMedia); composerPill.addView(etMsg); composerPill.addView(btnSend)
         composerUnifiedCard.addView(replyPreviewBar)
@@ -2274,7 +2443,12 @@ internal object NovaChatUi {
             } else {
                 dp(68) + lastEffBottom + trayH + replyH
             }
-            val pinExtra = if (!chatSearchActive && !multiSelectActive && (pinnedBanner.visibility == View.VISIBLE || roomLyricsBanner.visibility == View.VISIBLE)) dp(52) else 0
+            val subBannerCnt = if (!chatSearchActive && !multiSelectActive) {
+                (if (agreementBanner.visibility == View.VISIBLE) 1 else 0) +
+                    (if (roomLyricsBanner.visibility == View.VISIBLE) 1 else 0) +
+                    (if (pinnedBanner.visibility == View.VISIBLE) 1 else 0)
+            } else 0
+            val pinExtra = subBannerCnt * dp(52)
             val dateChipExtra = if (chatSearchActive && searchDateChipRow.visibility == View.VISIBLE) dp(36) else 0
             val targetTop = dp(80) + lastSysTop + pinExtra + dateChipExtra
             if (chatList.paddingTop != targetTop || chatList.paddingBottom != targetBottom) {
@@ -2303,6 +2477,9 @@ internal object NovaChatUi {
 
         fun resolveReplyPreviewLine(m: DirectChatMessage): String = when {
             m.isViewOnce -> if (m.viewOnceOpenedAtMs > 0L) "View Once • Opened" else if (m.mediaType == "VIDEO") "View Once Video" else "View Once Photo"
+            m.mediaType == "AGREEMENT_CARD" -> "Agreement • ${m.text.ifBlank { "Promise" }}"
+            m.mediaType == "AGREEMENT_DONE" -> "Agreement Completed • ${m.text.take(60)}"
+            m.mediaType == "AGREEMENT_MISS" -> "Agreement Missed • ${m.text.take(60)}"
             m.mediaType == "GIF" -> "GIF"
             m.mediaType == "STICKER_PACK" -> "Sticker Pack • ${m.mediaFileName.ifBlank { "Pack" }}"
             m.mediaType == "STICKER" -> "Sticker"
@@ -3668,6 +3845,14 @@ internal object NovaChatUi {
                         Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
                     }
                 })
+                floatingPillFooter.addView(makeIconOnlyFooterBtn("contract", active = false, tintOverride = Color.parseColor("#D4AF37")) {
+                    liveTileCamView?.stopCamera()
+                    aDlg.dismiss()
+                    openCreateAgreementSheet(activity, friend, isLight, activeChatBubbleCfg, activeChatTypeface) {
+                        agreementUiVersion++
+                        refreshAgreementBannerCb?.invoke()
+                    }
+                })
             }
             sheetRoot.addView(floatingPillFooter)
 
@@ -4018,13 +4203,25 @@ internal object NovaChatUi {
         }
 
         fun syncEmojiToggleIcon() {
-            btnEmojiToggle.background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(if (emojiTrayOpen) Color.argb(34, 37, 99, 235) else colIconPillBg())
+            val rc = resolveChatChromeStyle(activeChatBubbleCfg, isLight, hasSubBanner = false, focused = false)
+            if (rc.enabled) {
+                btnEmojiToggle.background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(if (emojiTrayOpen) Color.argb(42, Color.red(rc.accentColor), Color.green(rc.accentColor), Color.blue(rc.accentColor)) else rc.btnFillColor)
+                    setStroke(dp(1), if (emojiTrayOpen) rc.accentColor else rc.btnStrokeColor)
+                }
+                ivEmojiToggle.setImageDrawable(
+                    FzGlyph(if (emojiTrayOpen) "keyboard" else "smiley", if (emojiTrayOpen) rc.accentColor else rc.iconTintColor)
+                )
+            } else {
+                btnEmojiToggle.background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(if (emojiTrayOpen) Color.argb(34, 37, 99, 235) else colIconPillBg())
+                }
+                ivEmojiToggle.setImageDrawable(
+                    FzGlyph(if (emojiTrayOpen) "keyboard" else "smiley", if (emojiTrayOpen) ACCENT_BLUE else colIconTint())
+                )
             }
-            ivEmojiToggle.setImageDrawable(
-                FzGlyph(if (emojiTrayOpen) "keyboard" else "smiley", if (emojiTrayOpen) ACCENT_BLUE else colIconTint())
-            )
         }
 
         fun showGlassConfirmSheet(
@@ -5226,10 +5423,7 @@ internal object NovaChatUi {
                                 layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
                                 scaleType = ImageView.ScaleType.CENTER_CROP
                             }
-                            try {
-                                Glide.with(activity).asGif().load(gif.previewUrl)
-                                    .diskCacheStrategy(DiskCacheStrategy.ALL).override(220, 220).centerCrop().into(ivG)
-                            } catch (_: Throwable) {}
+                            loadSmoothGifIntoImageView(activity, ivG, gif.previewUrl, maxDimPx = 240, centerCrop = true)
                             cell.addView(ivG)
                             springTap(cell, 0.90f)
                             row.addView(cell)
@@ -5902,6 +6096,7 @@ internal object NovaChatUi {
         var openBubbleStudioInitialTab = 0
         lateinit var openChatBubbleStylePickerSheet: () -> Unit
         lateinit var openPinnedMessagesViewerDialog: () -> Unit
+        var openUnifiedMediaHubCb: ((String) -> Unit)? = null
         lateinit var enterChatSearchMode: () -> Unit
         lateinit var exitChatSearchMode: () -> Unit
 
@@ -6039,6 +6234,16 @@ internal object NovaChatUi {
                 openBubbleStudioInitialTab = 3
                 openChatBubbleStylePickerSheet()
             }
+            // 2e. Agreements & Promises Tab
+            val activeAgrCntMenu = getAgreementsWith(activity, friend.uid).count { it.status == "ACTIVE" || it.status == "PENDING" }
+            addMenuRow(
+                "contract",
+                if (activeAgrCntMenu > 0) "Agreements ($activeAgrCntMenu)" else "Agreements",
+                Color.parseColor("#D4AF37"),
+                fgCol
+            ) {
+                openUnifiedMediaHubCb?.invoke("AGREEMENT")
+            }
             // 3. Invite to Live Room
             addMenuRow("room_invite", "Invite to Live Room", if (isLight) Color.parseColor("#059669") else GREEN, fgCol) {
                 inviteFriendToRoom(activity, friend) { _, msg -> Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show() }
@@ -6136,12 +6341,7 @@ internal object NovaChatUi {
             }
             tvRecTimer.setTextColor(colTextPrimary())
             tvRecHint.setTextColor(colTextSub())
-            btnBack.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(colIconPillBg()) }
-            ivBackGlyph.setImageDrawable(FzGlyph("back", colIconTint()))
-            btnSearchChat.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(colIconPillBg()) }
-            ivSearchGlyph.setImageDrawable(FzGlyph("search", colIconTint()))
-            btnMenu.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(colIconPillBg()) }
-            ivMenuGlyph.setImageDrawable(FzGlyph("more_dots", colIconTint()))
+            syncHeaderMergedChrome()
             chatFrostedSearchHeader.updateStyle(
                 newCornerRadiusPx = dp(29).toFloat(),
                 newTintColor = if (isLight) Color.parseColor("#80FFFFFF") else Color.parseColor("#7412192A"),
@@ -6347,6 +6547,8 @@ internal object NovaChatUi {
             syncUnreadReactionFab()
             if (multiSelectActive) {
                 headerMergedCard.visibility = View.GONE
+                agreementBanner.visibility = View.GONE
+                headerLyricsDivider.visibility = View.GONE
                 pinnedBanner.visibility = View.GONE
                 roomLyricsBanner.visibility = View.GONE
                 headerPinDivider.visibility = View.GONE
@@ -6356,8 +6558,9 @@ internal object NovaChatUi {
                 multiSelectHeader.visibility = View.GONE
                 headerMergedCard.visibility = if (chatSearchActive) View.GONE else View.VISIBLE
                 if (!chatSearchActive) {
+                    refreshAgreementBannerCb?.invoke()
                     syncLiveRoomLyricsCb?.invoke()
-                    if (!roomLyricsActive) refreshPinnedBannerCb?.invoke(true)
+                    if (!agreementBannerActive && !roomLyricsActive) refreshPinnedBannerCb?.invoke(true)
                 }
             }
             val singleSelId = if (multiSelectActive && selectedMsgIds.size == 1) selectedMsgIds.first() else null
@@ -7947,13 +8150,14 @@ internal object NovaChatUi {
         }
 
         fun refreshPinnedBanner(keepCursor: Boolean = false) {
-            if (chatSearchActive || multiSelectActive || roomLyricsActive) {
+            if (chatSearchActive || multiSelectActive || roomLyricsActive || agreementBannerActive) {
                 if (pinnedBanner.visibility != View.GONE) {
                     pinnedBanner.visibility = View.GONE
                     syncHeaderMergedChrome()
                     updateMsgListBottomPadding()
                 }
                 if (chatSearchActive || multiSelectActive) {
+                    agreementBanner.visibility = View.GONE
                     roomLyricsBanner.visibility = View.GONE
                     headerPinDivider.visibility = View.GONE
                 }
@@ -8346,7 +8550,83 @@ internal object NovaChatUi {
             mainHandler.post(roomLyricsSyncTicker)
         }
 
-        syncLiveRoomLyricsCb = { evaluateAndSyncLiveRoomLyricsBar() }
+        fun refreshAgreementBannerNow() {
+            if (!dlg.isShowing || isClosingChat) return
+            if (chatSearchActive || multiSelectActive) {
+                if (agreementBanner.visibility != View.GONE) {
+                    agreementBanner.visibility = View.GONE
+                    syncHeaderMergedChrome()
+                    updateMsgListBottomPadding()
+                }
+                return
+            }
+            val state = evaluateActiveBannerAndDeadlines(activity, friend, allowAutoEmitMiss = true)
+            activeAgreementBannerState = state
+            if (state == null) {
+                if (agreementBannerActive || agreementBanner.visibility == View.VISIBLE) {
+                    agreementBannerActive = false
+                    agreementBanner.visibility = View.GONE
+                    syncHeaderMergedChrome()
+                    evaluateAndSyncLiveRoomLyricsBar()
+                    if (!roomLyricsActive) refreshPinnedBanner(keepCursor = true)
+                    updateMsgListBottomPadding()
+                }
+                return
+            }
+            val agr = state.agreement
+            val wasVis = agreementBanner.visibility == View.VISIBLE
+            agreementBannerActive = true
+            pinnedBanner.visibility = View.GONE
+
+            tvAgrBannerTitle.text = agr.title
+            val timeLeftStr = if (state.minsLeft <= 1) "Less than 1 min left" else "${state.minsLeft} min left"
+            if (state.isSignerActionable) {
+                tvAgrBannerSub.text = "Due by ${NovaChatAgreementEngine.formatMinutes12h(agr.deadlineMin)} • $timeLeftStr"
+                btnAgrBannerAction.text = "${agr.actionButtonText} ✓"
+                btnAgrBannerAction.setOnClickListener { v ->
+                    v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    completeAgreementToday(activity, friend, agr.id)
+                    agreementUiVersion++
+                    Toast.makeText(activity, "Agreement completed! 🎉", Toast.LENGTH_SHORT).show()
+                    refreshAgreementBannerNow()
+                }
+            } else {
+                tvAgrBannerSub.text = "Waiting for ${friend.name} • $timeLeftStr"
+                btnAgrBannerAction.text = "Remind"
+                btnAgrBannerAction.setOnClickListener { v ->
+                    v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    val sent = sendAgreementReminderPing(activity, friend, agr)
+                    Toast.makeText(
+                        activity,
+                        if (sent) "Reminder sent to ${friend.name}!" else "Reminder already sent recently",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+            agreementBanner.setOnClickListener {
+                openContractDetailSheet(activity, friend, agr, isLight, activeChatBubbleCfg, activeChatTypeface) {
+                    agreementUiVersion++
+                    refreshAgreementBannerNow()
+                    renderChatMessages(false)
+                }
+            }
+
+            if (!wasVis) {
+                agreementBanner.visibility = View.VISIBLE
+                syncHeaderMergedChrome()
+                agreementBanner.alpha = 0f
+                agreementBanner.translationY = -dp(6).toFloat()
+                agreementBanner.animate().alpha(1f).translationY(0f).setDuration(175L).setInterpolator(DecelerateInterpolator()).start()
+                updateMsgListBottomPadding()
+            } else {
+                syncHeaderMergedChrome()
+            }
+        }
+        refreshAgreementBannerCb = { refreshAgreementBannerNow() }
+
+        syncLiveRoomLyricsCb = {
+            evaluateAndSyncLiveRoomLyricsBar()
+        }
         pinnedBanner.setOnClickListener {
             val pinnedList = resolveActivePinnedMessagesOrdered()
             if (pinnedList.isEmpty()) { refreshPinnedBanner(); return@setOnClickListener }
@@ -8427,6 +8707,7 @@ internal object NovaChatUi {
 
             val tabs = listOf(
                 "ALL" to "All",
+                "AGREEMENT" to "Agreements",
                 "PHOTO" to "Photos",
                 "VIDEO" to "Videos",
                 "SONG" to "Songs",
@@ -8714,6 +8995,21 @@ internal object NovaChatUi {
                 }
 
                 when (activeTab) {
+                    "AGREEMENT" -> {
+                        populateAgreementsTabList(
+                            activity = activity,
+                            friend = friend,
+                            container = bodyCol,
+                            isLight = isLight,
+                            bubbleCfg = activeChatBubbleCfg,
+                            chatTypeface = activeChatTypeface
+                        ) {
+                            agreementUiVersion++
+                            renderHubTab()
+                            refreshAgreementBannerCb?.invoke()
+                            renderChatMessages(false)
+                        }
+                    }
                     "PHOTO" -> addGridVisuals(photos + albums)
                     "VIDEO" -> addGridVisuals(videos)
                     "SONG" -> addSongRows(songs)
@@ -8721,6 +9017,18 @@ internal object NovaChatUi {
                     "FILE" -> addFileRows(files)
                     "LINK" -> addLinkRows(links)
                     else -> {
+                        val allAgrs = getAgreementsWith(activity, friend.uid)
+                        if (allAgrs.isNotEmpty()) {
+                            addHubSectionLabel("AGREEMENTS (${allAgrs.size})")
+                            val agrWrap = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+                            populateAgreementsTabList(activity, friend, agrWrap, isLight, activeChatBubbleCfg, activeChatTypeface) {
+                                agreementUiVersion++
+                                renderHubTab()
+                                refreshAgreementBannerCb?.invoke()
+                                renderChatMessages(false)
+                            }
+                            bodyCol.addView(agrWrap)
+                        }
                         val visAll = (photos + videos + albums).sortedByDescending { it.tsMs }
                         if (visAll.isNotEmpty()) { addHubSectionLabel("PHOTOS & VIDEOS (${visAll.size})"); addGridVisuals(visAll.take(12)) }
                         if (songs.isNotEmpty()) { addHubSectionLabel("SONGS (${songs.size})"); addSongRows(songs.take(8)) }
@@ -8756,6 +9064,7 @@ internal object NovaChatUi {
             hDlg.window?.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
             hDlg.show()
         }
+        openUnifiedMediaHubCb = { tab -> openUnifiedMediaHubDialog(tab) }
 
         fun openMediaWithTgMenu(m: DirectChatMessage, albumIdx: Int = -1) {
             val showAllCb: () -> Unit = { openUnifiedMediaHubDialog("PHOTO") }
@@ -8977,10 +9286,11 @@ internal object NovaChatUi {
                             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
                             scaleType = ImageView.ScaleType.CENTER_CROP
                         }
-                        try {
-                            if (pm.mediaType == "GIF") Glide.with(activity).asGif().load(thumbAny).centerCrop().into(iv)
-                            else Glide.with(activity).load(thumbAny).override(720, 540).centerCrop().into(iv)
-                        } catch (_: Throwable) {}
+                        if (pm.mediaType == "GIF") {
+                            loadSmoothGifIntoImageView(activity, iv, thumbAny, maxDimPx = 560, centerCrop = true)
+                        } else {
+                            try { Glide.with(activity).load(thumbAny).override(720, 540).centerCrop().into(iv) } catch (_: Throwable) {}
+                        }
                         imgBox.addView(iv)
                         if (pm.mediaType == "VIDEO") {
                             imgBox.addView(FrameLayout(activity).apply {
@@ -10689,6 +10999,32 @@ internal object NovaChatUi {
                 }
                 pCard.addView(pFoot)
                 bubbleStack.addView(pCard)
+            } else if (m.mediaType == "AGREEMENT_CARD" || m.mediaType == "AGREEMENT_DONE" || m.mediaType == "AGREEMENT_MISS") {
+                val agrCard = buildAgreementMessageCardView(
+                    activity = activity,
+                    friend = friend,
+                    msg = m,
+                    isMine = isMine,
+                    isLight = isLight,
+                    bubbleCfg = activeChatBubbleCfg,
+                    chatTypeface = activeChatTypeface,
+                    onViewContract = { agrObj ->
+                        openContractDetailSheet(activity, friend, agrObj, isLight, activeChatBubbleCfg, activeChatTypeface) {
+                            agreementUiVersion++
+                            refreshAgreementBannerCb?.invoke()
+                            renderChatMessages(false)
+                        }
+                    },
+                    onSignNow = { agrObj ->
+                        signAgreement(activity, friend, agrObj.id)
+                        agreementUiVersion++
+                        Toast.makeText(activity, "Agreement Signed & Active!", Toast.LENGTH_SHORT).show()
+                        refreshAgreementBannerCb?.invoke()
+                        renderChatMessages(false)
+                    }
+                )
+                wireBubbleTapAndLongPress(agrCard)
+                bubbleStack.addView(agrCard)
             } else if (m.mediaType == "GIF") {
                 val dims = m.mediaFileName.split("x")
                 val gw = (dims.getOrNull(0)?.toIntOrNull() ?: 320).coerceIn(120, 900)
@@ -10733,14 +11069,7 @@ internal object NovaChatUi {
                 val gifSrc: Any? = m.mediaLocalPath.takeIf { it.isNotBlank() && java.io.File(it).exists() }?.let { java.io.File(it) }
                     ?: m.mediaUrl.takeIf { it.startsWith("http") }
                 if (gifSrc != null) {
-                    try {
-                        Glide.with(activity)
-                            .asGif()
-                            .load(gifSrc)
-                            .diskCacheStrategy(DiskCacheStrategy.ALL)
-                            .centerCrop()
-                            .into(ivGif)
-                    } catch (_: Throwable) {}
+                    loadSmoothGifIntoImageView(activity, ivGif, gifSrc, maxDimPx = 560, centerCrop = true)
                 }
                 gifFrame.addView(ivGif)
 
@@ -12411,7 +12740,8 @@ internal object NovaChatUi {
             val err = mediaTransferErrors[m.id].orEmpty()
             val hasRx = if (m.reactionsJson.length > 2) 1 else 0
             val igProc = NovaIgBridge.igProcessingMsgIds.contains(m.id) || m.mediaType == "IG_PROCESSING"
-            return "${m.text}|${m.useMarkdown}|${m.editedAtMs}|${m.songId}|${m.songTitle}|${m.isAiReply}|${m.aiBlocksJson.length}|${m.replyToId}|${m.replyIsQuote}|${m.roomInviteCode}|${m.mediaType}|${m.mediaUrl}|${m.mediaLocalPath}|${m.mediaSizeBytes}|${m.albumItemsJson.length}|${m.isForwarded}|${m.isViewOnce}|${m.viewOnceOpenedAtMs}|${m.voiceDurationMs}|$uploading|$err|$hasRx|$activeChatFontKey|${activeChatBubbleCfg.styleId}|${activeChatBubbleCfg.customMineColor}|${activeChatBubbleCfg.customPeerColor}|${activeChatBubbleCfg.customQuoteColor}|${activeChatBubbleCfg.quoteThemeId}|${activeChatBubbleCfg.quoteIconId}|$igProc|$activeSearchQueryText"
+            val agrVer = if (m.mediaType.startsWith("AGREEMENT_")) agreementUiVersion else 0
+            return "${m.text}|${m.useMarkdown}|${m.editedAtMs}|${m.songId}|${m.songTitle}|${m.isAiReply}|${m.aiBlocksJson.length}|${m.replyToId}|${m.replyIsQuote}|${m.roomInviteCode}|${m.mediaType}|${m.mediaUrl}|${m.mediaLocalPath}|${m.mediaSizeBytes}|${m.albumItemsJson.length}|${m.isForwarded}|${m.isViewOnce}|${m.viewOnceOpenedAtMs}|${m.voiceDurationMs}|$uploading|$err|$hasRx|$activeChatFontKey|${activeChatBubbleCfg.styleId}|${activeChatBubbleCfg.customMineColor}|${activeChatBubbleCfg.customPeerColor}|${activeChatBubbleCfg.customQuoteColor}|${activeChatBubbleCfg.quoteThemeId}|${activeChatBubbleCfg.quoteIconId}|${activeChatBubbleCfg.chromeMode}|${activeChatBubbleCfg.chromeStyleId}|${activeChatBubbleCfg.chromeCustomColor}|$agrVer|$igProc|$activeSearchQueryText"
         }
 
         val smoothMsgCurve = PathInterpolator(0.20f, 0.95f, 0.25f, 1f)
@@ -12815,6 +13145,7 @@ internal object NovaChatUi {
                         val lv = chatList.lastVisiblePosition.coerceAtMost(displayRows.lastIndex)
                         var consumedAny = false
                         for (p in fv..lv) {
+                            if (p !in displayRows.indices) continue
                             val r = displayRows[p]
                             if (r is ChatListRow.MsgRow && pendingReacts.contains(r.msg.id)) {
                                 consumeUnreadReactionMsgId(activity, friend.uid, r.msg.id)
@@ -13388,53 +13719,90 @@ internal object NovaChatUi {
                     chromeStyleId = chosenChromeStyleId,
                     chromeCustomColor = chosenChromeCol
                 )
+                previewChatCol.clipChildren = false; previewChatCol.clipToPadding = false
                 val prc = resolveChatChromeStyle(draftCfg, isLight, hasSubBanner = false, focused = false)
-                val miniHeadBase = GradientDrawable().apply {
-                    cornerRadius = dp(14).toFloat()
-                    setColor(prc.tintColor)
-                    setStroke(dp(1), prc.strokeColor)
+                val miniHeadBg: Drawable = if (prc.enabled) {
+                    SculptedChatChromeDrawable(activity, prc, isLight = isLight, isFooter = false, cornerRadiusPx = dp(18).toFloat())
+                } else {
+                    GradientDrawable().apply { cornerRadius = dp(18).toFloat(); setColor(prc.tintColor); setStroke(dp(1), prc.strokeColor) }
                 }
-                val miniHeadBg: Drawable = if (prc.enabled && prc.styleId != "DEFAULT") {
-                    LayerDrawable(arrayOf(miniHeadBase, ChatChromeOverlayDrawable(activity, prc.styleId, prc.accentColor, isLight, isFooter = false)))
-                } else miniHeadBase
                 previewChatCol.addView(LinearLayout(activity).apply {
                     orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    clipChildren = false; clipToPadding = false
                     background = miniHeadBg
-                    setPadding(dp(10), dp(5), dp(10), dp(5))
-                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) }
-                    addView(View(activity).apply {
-                        layoutParams = LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginEnd = dp(7) }
-                        background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(if (prc.enabled) prc.accentColor else ACCENT_BLUE) }
+                    setPadding(dp(9), dp(6), dp(9), dp(6))
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        topMargin = dp(4); bottomMargin = dp(7)
+                    }
+                    addView(FrameLayout(activity).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(20), dp(20)).apply { marginEnd = dp(7) }
+                        background = GradientDrawable().apply {
+                            shape = GradientDrawable.OVAL
+                            setColor(if (prc.enabled) prc.btnFillColor else colIconPillBg())
+                            if (prc.enabled) setStroke(dp(1), prc.btnStrokeColor)
+                        }
+                        addView(ImageView(activity).apply {
+                            layoutParams = FrameLayout.LayoutParams(dp(11), dp(11), Gravity.CENTER)
+                            setImageDrawable(FzGlyph("back", if (prc.enabled) prc.iconTintColor else colIconTint()))
+                        })
                     })
                     addView(TextView(activity).apply {
                         text = "${friend.name.take(14)}  •  ${formatChatChromeLabel(draftCfg)}"
-                        setTextColor(colTextPrimary()); textSize = 10.2f; setTypeface(null, Typeface.BOLD)
+                        setTextColor(colTextPrimary()); textSize = 10.4f; setTypeface(null, Typeface.BOLD)
                         maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    })
+                    addView(FrameLayout(activity).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(20), dp(20))
+                        background = GradientDrawable().apply {
+                            shape = GradientDrawable.OVAL
+                            setColor(if (prc.enabled) prc.btnFillColor else colIconPillBg())
+                            if (prc.enabled) setStroke(dp(1), prc.btnStrokeColor)
+                        }
+                        addView(ImageView(activity).apply {
+                            layoutParams = FrameLayout.LayoutParams(dp(11), dp(11), Gravity.CENTER)
+                            setImageDrawable(FzGlyph("more_dots", if (prc.enabled) prc.iconTintColor else colIconTint()))
+                        })
                     })
                 })
                 previewChatCol.addView(buildPreviewSampleBubble(chosenId, false, "Receiver bubble look kaisa hai?", "9:14 PM"))
                 previewChatCol.addView(buildPreviewSampleBubble(chosenId, true, "Sender bubble + custom color ✨", "9:15 PM"))
-                val miniFootBase = GradientDrawable().apply {
-                    cornerRadius = dp(13).toFloat()
-                    setColor(prc.tintColor)
-                    setStroke(dp(1), prc.strokeColor)
+                val miniFootBg: Drawable = if (prc.enabled) {
+                    SculptedChatChromeDrawable(activity, prc, isLight = isLight, isFooter = true, cornerRadiusPx = dp(18).toFloat())
+                } else {
+                    GradientDrawable().apply { cornerRadius = dp(18).toFloat(); setColor(prc.tintColor); setStroke(dp(1), prc.strokeColor) }
                 }
-                val miniFootBg: Drawable = if (prc.enabled && prc.styleId != "DEFAULT") {
-                    LayerDrawable(arrayOf(miniFootBase, ChatChromeOverlayDrawable(activity, prc.styleId, prc.accentColor, isLight, isFooter = true)))
-                } else miniFootBase
                 previewChatCol.addView(LinearLayout(activity).apply {
                     orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    clipChildren = false; clipToPadding = false
                     background = miniFootBg
-                    setPadding(dp(10), dp(4), dp(8), dp(4))
-                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                    setPadding(dp(8), dp(5), dp(7), dp(5))
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) }
+                    addView(FrameLayout(activity).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(20), dp(20)).apply { marginEnd = dp(6) }
+                        background = GradientDrawable().apply {
+                            shape = GradientDrawable.OVAL
+                            setColor(if (prc.enabled) prc.btnFillColor else colIconPillBg())
+                            if (prc.enabled) setStroke(dp(1), prc.btnStrokeColor)
+                        }
+                        addView(ImageView(activity).apply {
+                            layoutParams = FrameLayout.LayoutParams(dp(11), dp(11), Gravity.CENTER)
+                            setImageDrawable(FzGlyph("smiley", if (prc.enabled) prc.iconTintColor else colIconTint()))
+                        })
+                    })
                     addView(TextView(activity).apply {
                         text = "Message ${friend.name.take(10)}..."
                         setTextColor(colTextSub()); textSize = 9.8f
                         layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                     })
-                    addView(View(activity).apply {
-                        layoutParams = LinearLayout.LayoutParams(dp(14), dp(14))
-                        background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(if (prc.enabled) prc.accentColor else ACCENT_BLUE) }
+                    addView(FrameLayout(activity).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(24), dp(24))
+                        background = if (prc.enabled) SculptedSendButtonDrawable(activity, prc, isLight)
+                        else GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(ACCENT_BLUE) }
+                        addView(ImageView(activity).apply {
+                            layoutParams = FrameLayout.LayoutParams(dp(11), dp(11), Gravity.CENTER)
+                            setImageDrawable(FzGlyph("send", if (prc.enabled) prc.sendIconTint else Color.WHITE))
+                        })
                     })
                 })
             }
@@ -14699,6 +15067,8 @@ internal object NovaChatUi {
             activeSearchDateLabel = ""
             if (emojiTrayOpen) setEmojiTrayVisible(false)
             headerMergedCard.visibility = View.GONE
+            agreementBanner.visibility = View.GONE
+            headerLyricsDivider.visibility = View.GONE
             pinnedBanner.visibility = View.GONE
             roomLyricsBanner.visibility = View.GONE
             headerPinDivider.visibility = View.GONE
@@ -14733,8 +15103,9 @@ internal object NovaChatUi {
                 chatSearchHeader.visibility = View.GONE
                 headerMergedCard.visibility = if (multiSelectActive) View.GONE else View.VISIBLE
                 syncSearchChromeUi()
+                refreshAgreementBannerCb?.invoke()
                 syncLiveRoomLyricsCb?.invoke()
-                if (!roomLyricsActive) refreshPinnedBanner(keepCursor = true)
+                if (!agreementBannerActive && !roomLyricsActive) refreshPinnedBanner(keepCursor = true)
                 if (hadQuery) renderChatMessages(false)
                 try {
                     val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
@@ -15551,6 +15922,18 @@ internal object NovaChatUi {
                 openChatBubbleStylePickerSheet()
             }
 
+            val profAgrCount = getAgreementsWith(activity, friend.uid).count { it.status == "ACTIVE" || it.status == "PENDING" }
+            addSettingsRow(
+                iconKind = "contract",
+                iconTint = Color.parseColor("#D4AF37"),
+                title = "Agreements & Promises",
+                subtitle = if (profAgrCount > 0) "$profAgrCount active — view contracts, streaks & schedules" else "Create daily, weekly, one-time or mutual agreements",
+                showDividerTop = true
+            ) {
+                pDlg.dismiss()
+                openUnifiedMediaHubDialog("AGREEMENT")
+            }
+
             addSettingsRow(
                 iconKind = "sparkle",
                 iconTint = Color.parseColor("#F5D67B"),
@@ -16292,6 +16675,25 @@ internal object NovaChatUi {
         }
         mainHandler.postDelayed(liveRoomLyricsPoll, 380L)
 
+        val agreementSyncListener: (String) -> Unit = { changedKey ->
+            if (changedKey == fKey && dlg.isShowing && !isClosingChat) {
+                agreementUiVersion++
+                refreshAgreementBannerCb?.invoke()
+                rowViewCache.evictAll()
+                renderChatMessages(false)
+            }
+        }
+        chatAgreementListeners.add(agreementSyncListener)
+
+        val agreementClockPoll = object : Runnable {
+            override fun run() {
+                if (!dlg.isShowing || isClosingChat) return
+                refreshAgreementBannerCb?.invoke()
+                mainHandler.postDelayed(this, 15_000L)
+            }
+        }
+        mainHandler.postDelayed(agreementClockPoll, 260L)
+
         val mediaProgListener: (String, Int, String) -> Unit = { mid, pct, lbl ->
             renderedProgressRings[mid]?.let { (box, ring, tv) ->
                 ring.progress = pct
@@ -16567,6 +16969,8 @@ internal object NovaChatUi {
             mainHandler.removeCallbacks(presenceHeartbeat)
             mainHandler.removeCallbacks(roomLyricsSyncTicker)
             mainHandler.removeCallbacks(liveRoomLyricsPoll)
+            mainHandler.removeCallbacks(agreementClockPoll)
+            chatAgreementListeners.remove(agreementSyncListener)
             roomLyricsEq.isPlayingLive = false
             try {
                 val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
@@ -16649,6 +17053,7 @@ internal object NovaChatUi {
             chatPinListeners.remove(pinSyncListener)
             chatWallpaperListeners.remove(wallpaperSyncListener)
             chatBubbleStyleListeners.remove(bubbleStyleSyncListener)
+            chatAgreementListeners.remove(agreementSyncListener)
             iosEmojiReadyListeners.remove(iosEmojiReadyListener)
             voicePlaybackListeners.remove(voicePlayUiListener)
             mediaProgressListeners.remove(mediaProgListener)
@@ -16663,6 +17068,7 @@ internal object NovaChatUi {
             mainHandler.removeCallbacks(presenceHeartbeat)
             mainHandler.removeCallbacks(roomLyricsSyncTicker)
             mainHandler.removeCallbacks(liveRoomLyricsPoll)
+            mainHandler.removeCallbacks(agreementClockPoll)
             roomLyricsEq.isPlayingLive = false
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 (backInvokedCb as? android.window.OnBackInvokedCallback)?.let { cb ->

@@ -1512,19 +1512,22 @@ internal object NovaChatStickersEngine {
 
     private val MD_PILL_SIMPLE_RX = Regex("""\[\[[a-zA-Z]+:[^\]]+\]\]""")
     private val MD_BLOCK_PROMPT_RX = Regex("""(?m)^(#{1,6}\s+\S|>{1,4}\s+\S|\s*[-*+]\s+\[[ xX]\]\s+\S)""")
-    private val MD_INLINE_MATH_RX = MD_INLINE_MATH_RX
-    private val MD_CURRENCY_NUM_RX = MD_CURRENCY_NUM_RX
-    private val MD_STASH_PROTECT_RX = MD_STASH_PROTECT_RX
+    private val MD_INLINE_MATH_RX = Regex("""(?<!\$)\$(?!\$)([^$\n]+?)(?<!\$)\$(?!\$)""")
+    private val MD_CURRENCY_NUM_RX = Regex("""^\d[\d,.\s]*(?:[kKmMbB])?$""")
+    private val MD_STASH_PROTECT_RX = Regex(
+        "\uE020C\\d+\uE021|\uE022E\\d+\uE023|`[^`\\n]+`|https?://[^\\s)\\]]+|www\\.[^\\s)\\]]+",
+        RegexOption.IGNORE_CASE
+    )
     private val MD_LINE_HEADING_RX = Regex("""^(#{1,6})\s+(.+)$""")
     private val MD_LINE_DIVIDER_RX = Regex("""^([-*_])\1{2,}$""")
     private val MD_LINE_QUOTE_RX = Regex("""^(>{1,4})\s*(.*)$""")
     private val MD_LINE_TASK_RX = Regex("""^(\s*)[-*+]\s+\[([ xX])\]\s+(.+)$""")
     private val MD_LINE_BULLET_RX = Regex("""^(\s*)[-*+]\s+(.+)$""")
-    private val MD_STRIP_EMPH_RX = MD_STRIP_EMPH_RX
-    private val MD_STRIP_EMPH_STRIKE_RX = MD_STRIP_EMPH_STRIKE_RX
-    private val MD_BOXED_UNI_RX = MD_BOXED_UNI_RX
-    private val MD_PILL_TONE_RX = MD_PILL_TONE_RX
-    private val MD_CODE_TOK_RX = MD_CODE_TOK_RX
+    private val MD_STRIP_EMPH_RX = Regex("""[*_]+""")
+    private val MD_STRIP_EMPH_STRIKE_RX = Regex("""[*_~]+""")
+    private val MD_BOXED_UNI_RX = Regex("""⟪([^⟫\n]+)⟫""")
+    private val MD_PILL_TONE_RX = Regex("""\[\[([a-zA-Z]+):([^\]\n]+)\]\]""")
+    private val MD_CODE_TOK_RX = Regex("\uE020C(\\d+)\uE021")
 
     internal fun hasMarkdownSyntaxForPrompt(raw: String): Boolean {
         val len = raw.length

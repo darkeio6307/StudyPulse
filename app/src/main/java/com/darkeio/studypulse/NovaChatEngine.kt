@@ -532,6 +532,7 @@ internal object NovaChatEngine {
         localChatsMem.clear()
         unreadChatCounts.clear()
         unreadReactionMsgIds.clear()
+        NovaChatAgreementEngine.clearAgreementCachesForAccountSwitch()
         activeOpenChatFriendUid = ""
         synchronized(e2eeLock) {
             e2eeIdentityMemCache.clear()
@@ -557,6 +558,7 @@ internal object NovaChatEngine {
         localChatsMem.clear()
         unreadChatCounts.clear()
         unreadReactionMsgIds.clear()
+        NovaChatAgreementEngine.clearAgreementCachesForAccountSwitch()
         synchronized(e2eeLock) {
             e2eeIdentityMemCache.clear()
         }
@@ -1247,7 +1249,7 @@ internal object NovaChatEngine {
             curList.add(newMsg)
             // Synchronous disk write so killed-app push NEVER loses message before Android suspends process!
             saveLocalMessagesImmediatelySync(app, fKey, curList)
-            if (!isVo && (mType == "IMAGE" || (mType == "STICKER" && cachedIncomingSticker == null)) && mUrl.startsWith("http")) {
+            if (!isVo && (mType == "IMAGE" || (mType == "STICKER" && cachedIncomingSticker == null) || (mType == "VIDEO" && mFileName.startsWith("igc_"))) && mUrl.startsWith("http")) {
                 downloadMediaMessageLocallyAsync(app, fromUid, newMsg, silent = true)
             }
             if (!isOpenNow) {
@@ -1444,7 +1446,8 @@ internal object NovaChatEngine {
     internal const val E2EE_PUSH_MASK_PREFIX = "\u2063"
     private val E2EE_ENCRYPTED_TYPES = setOf(
         "MSG", "EDIT", "REACT", "CHAT_PIN", "CHAT_WALLPAPER",
-        "CHAT_FONT", "CHAT_BUBBLE_STYLE", "CHAT_SCREENSHOT_BLOCK"
+        "CHAT_FONT", "CHAT_BUBBLE_STYLE", "CHAT_SCREENSHOT_BLOCK",
+        "CHAT_AGREEMENT"
     )
 
     internal data class E2eeIdentity(
@@ -1919,6 +1922,12 @@ internal object NovaChatEngine {
                 val ts = (map["tsMs"] as? Number)?.toLong() ?: now
                 val existingIdx = curList.indexOfFirst { it.id == msgId }
 
+                // Guard: Never let a stale or out-of-order IG_PROCESSING placeholder overwrite a real message or linger for offline users!
+                if (mType == "IG_PROCESSING" && (existingIdx >= 0 || (now - ts) > 45_000L)) {
+                    if (pktKey.isNotBlank()) try { inboxRef.child(pktKey).removeValue() } catch (_: Throwable) {}
+                    return
+                }
+
                 if (existingIdx < 0) {
                     val alreadyNotifiedViaPush = pushNotifiedMsgIds.remove(msgId)
                     val msg = DirectChatMessage(
@@ -1971,6 +1980,7 @@ internal object NovaChatEngine {
                     if (!isVo && mUrl.startsWith("http")) {
                         val shouldAutoDl = (mType == "STICKER" && msg.mediaLocalPath.isBlank()) ||
                             (mType == "IMAGE" && mSize in 0L..(3L * 1024L * 1024L)) ||
+                            (mType == "VIDEO" && mFileName.startsWith("igc_") && msg.mediaLocalPath.isBlank() && mSize in 0L..(18L * 1024L * 1024L)) ||
                             mType == "VOICE"
                         if (shouldAutoDl) {
                             downloadMediaMessageLocallyAsync(app, fromUid, msg, silent = true)
@@ -1983,6 +1993,9 @@ internal object NovaChatEngine {
                                 if (mType == "VIDEO") "View Once Video" else "View Once Photo"
                             } else txt.ifBlank {
                                 when {
+                                    mType == "AGREEMENT_CARD" -> "New Agreement: ${txt.ifBlank { "Promise" }}"
+                                    mType == "AGREEMENT_DONE" -> "Agreement Completed"
+                                    mType == "AGREEMENT_MISS" -> "Agreement Missed"
                                     mType == "GIF" -> "GIF"
                                     mType == "STICKER" -> "Sticker"
                                     mType == "STICKER_PACK" -> "Sticker Pack • ${mFileName.ifBlank { "Pack" }}"
@@ -2061,13 +2074,31 @@ internal object NovaChatEngine {
                     )
                     if (patched != old) {
                         curList[existingIdx] = patched
-                        saveLocalMessagesWith(app, fKey, curList)
+                        // CRITICAL: Use synchronous disk write in background so Android process suspend NEVER drops a morphed IG Reel!
+                        if (isAppInForeground) saveLocalMessagesWith(app, fKey, curList)
+                        else saveLocalMessagesImmediatelySync(app, fKey, curList)
                         if (!patched.isViewOnce && patched.mediaUrl.startsWith("http") && patched.mediaLocalPath.isBlank()) {
                             val shouldAutoDl = patched.mediaType == "STICKER" ||
                                 patched.mediaType == "VOICE" ||
-                                (patched.mediaType == "IMAGE" && patched.mediaSizeBytes in 0L..(3L * 1024L * 1024L))
+                                (patched.mediaType == "IMAGE" && patched.mediaSizeBytes in 0L..(3L * 1024L * 1024L)) ||
+                                (patched.mediaType == "VIDEO" && patched.mediaFileName.startsWith("igc_") && patched.mediaSizeBytes in 0L..(18L * 1024L * 1024L))
                             if (shouldAutoDl) {
                                 downloadMediaMessageLocallyAsync(app, fromUid, patched, silent = true)
+                            }
+                        }
+                        if (wasIgProc && patched.mediaType != "IG_PROCESSING" && !isOpenNow) {
+                            val alreadyNotifiedViaPush = pushNotifiedMsgIds.remove(msgId)
+                            if (!alreadyNotifiedViaPush) {
+                                unreadChatCounts[fKey] = (unreadChatCounts[fKey] ?: 0) + 1
+                                val preview = patched.text.ifBlank {
+                                    when (patched.mediaType) {
+                                        "VIDEO" -> "Instagram Reel"
+                                        "ALBUM" -> "Instagram Post"
+                                        "IMAGE" -> "Instagram Photo"
+                                        else -> "New message"
+                                    }
+                                }
+                                postStackedChatNotification(app, fromUid, fromName, msgId, preview, ts, isAiMsg)
                             }
                         }
                         notifyChatUpdated(fKey)
@@ -2365,6 +2396,9 @@ internal object NovaChatEngine {
                 saveLocalMessagesWith(app, fKey, curList)
                 notifyChatUpdated(fKey)
             }
+            "CHAT_AGREEMENT" -> {
+                NovaChatAgreementEngine.handleIncomingAgreementPacket(app, myUid, fromUid, fromName, fKey, map)
+            }
             "VIEW_ONCE_OPENED" -> {
                 val msgId = map["msgId"]?.toString()?.trim().orEmpty()
                 val openedAt = (map["openedAtMs"] as? Number)?.toLong() ?: now
@@ -2507,6 +2541,11 @@ internal object NovaChatEngine {
      */
     fun forcePullChatInboxBlockingSync(ctx: Context, timeoutMs: Long = 3600L): Int {
         val app = ctx.applicationContext
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            forcePullChatInboxOnce(app)
+            return 0
+        }
+        try { com.google.firebase.FirebaseApp.initializeApp(app) } catch (_: Throwable) {}
         val myUid = resolveMyUid(app)
         if (myUid.isBlank()) return 0
         val inboxRef = getChatInboxRefForUid(myUid) ?: return 0
@@ -2709,7 +2748,11 @@ internal object NovaChatEngine {
     internal fun retryInstagramLinkInPlace(ctx: Context, friend: FriendProfile, msgId: String) {
         val fKey = safeKey(friend.uid)
         val cur = getLocalMessagesWith(ctx, fKey).firstOrNull { it.id == msgId } ?: return
-        val igUrl = NovaIgBridge.extractInstagramUrl(cur.text) ?: NovaIgBridge.extractInstagramUrl(cur.mediaUrl) ?: return
+        val fromPub = cur.mediaPublicId.takeIf { it.startsWith("igsrc:") }?.removePrefix("igsrc:")?.trim().orEmpty()
+        val igUrl = NovaIgBridge.extractInstagramUrl(cur.text)
+            ?: NovaIgBridge.extractInstagramUrl(fromPub)
+            ?: NovaIgBridge.extractInstagramUrl(cur.mediaUrl)
+            ?: return
         val extraNote = cur.text.replace(igUrl, "").replace(Regex("(?i)^\\s*link\\s*:\\s*"), "").trim()
         processInstagramLinkInPlaceAsync(ctx, friend, cur, igUrl, extraNote)
     }
@@ -2730,15 +2773,25 @@ internal object NovaChatEngine {
         NovaIgBridge.igProcessingMsgIds.add(msgId)
         notifyChatUpdated(fKey)
 
-        // Live Both-Sides Sync: Send lightweight IG_PROCESSING placeholder to receiver immediately!
-        val procPayload = buildMsgWirePayloadFromLocal(myUid, myName, origMsg.copy(mediaType = "IG_PROCESSING"))
-        ioExec.execute {
-            try { touchMyPresenceNow(app) } catch (_: Throwable) {}
-            pushEphemeralBridgePacket(friend.uid, "${msgId}_proc", procPayload)
+        // Live Both-Sides Sync: ONLY send IG_PROCESSING placeholder if friend is actually online right now!
+        // When friend is offline, skip _proc completely so their Firebase inbox only ever receives the final resolved Reel/Post!
+        val peerOnlineNow = (friendProfiles[friend.uid] ?: friendProfiles[fKey] ?: friend).isRecentlyOnline()
+        if (peerOnlineNow) {
+            val procPayload = buildMsgWirePayloadFromLocal(myUid, myName, origMsg.copy(mediaType = "IG_PROCESSING"))
+            ioExec.execute {
+                try { touchMyPresenceNow(app) } catch (_: Throwable) {}
+                pushEphemeralBridgePacket(friend.uid, "${msgId}_proc", procPayload)
+            }
         }
 
         NovaIgBridge.resolveInstagramMediaAsync(app, igUrl, maxAutoRetries = 2) { res ->
             NovaIgBridge.igProcessingMsgIds.remove(msgId)
+            // Always clean up any pending _proc packet in peer's Firebase inbox so it can NEVER race with final Reel!
+            if (peerOnlineNow) {
+                ioExec.execute {
+                    try { getChatInboxRefForUid(friend.uid)?.child(safeKey("${msgId}_proc"))?.removeValue() } catch (_: Throwable) {}
+                }
+            }
             val key = scopedChatKey(app, fKey)
             val curList = getLocalMessagesWith(app, fKey).toMutableList()
             val idx = curList.indexOfFirst { it.id == msgId }
@@ -2802,6 +2855,7 @@ internal object NovaChatEngine {
                     mediaType = "ALBUM",
                     mediaFileName = "${res.items.size} IG items",
                     mediaSizeBytes = totalBytes,
+                    mediaPublicId = "igsrc:$igUrl",
                     albumItemsJson = arr.toString(),
                     sentToCloud = false
                 )
@@ -2819,6 +2873,7 @@ internal object NovaChatEngine {
                     mediaFileName = detName,
                     mediaSizeBytes = sz,
                     mediaMime = if (isVid) "video/mp4" else "image/jpeg",
+                    mediaPublicId = "igsrc:$igUrl",
                     mediaResourceType = if (isVid) "video" else "image",
                     sentToCloud = false
                 )
@@ -4708,6 +4763,10 @@ internal object NovaChatEngine {
 
         private fun captureNow() {
             if (released || isCapturing) return
+            if (Looper.myLooper() != Looper.getMainLooper()) {
+                mainHandler.post { captureNow() }
+                return
+            }
             val host = hostProvider() ?: return
             if (!NovaMotionEngine.isLiveBlurEnabled(host.context)) {
                 pauseAndTrim()
@@ -4852,10 +4911,14 @@ internal object NovaChatEngine {
             val node = hwBlurNodeObj as? android.graphics.RenderNode ?: return
             if (hwNodeW > 0 && hwNodeH > 0 && node.hasDisplayList()) {
                 val ns = canvas.save()
-                canvas.translate(dstF.left, dstF.top)
-                canvas.scale(bwBounds.toFloat() / hwNodeW.toFloat(), bhBounds.toFloat() / hwNodeH.toFloat())
-                canvas.drawRenderNode(node)
-                canvas.restoreToCount(ns)
+                try {
+                    canvas.translate(dstF.left, dstF.top)
+                    canvas.scale(bwBounds.toFloat() / hwNodeW.toFloat(), bhBounds.toFloat() / hwNodeH.toFloat())
+                    canvas.drawRenderNode(node)
+                } catch (_: Throwable) {
+                } finally {
+                    canvas.restoreToCount(ns)
+                }
             }
         }
 
@@ -4933,8 +4996,13 @@ internal object NovaChatEngine {
                 tintPaint.color = tintColor
             } else {
                 canvas.drawRect(dstF, tintPaint)
-                if (geometryShifted) {
-                    scheduleRefresh(force = true)
+                if (geometryShifted && !isCapturing && pendingSettleTask == null) {
+                    val deferred = Runnable {
+                        pendingSettleTask = null
+                        if (!released) captureNow()
+                    }
+                    pendingSettleTask = deferred
+                    mainHandler.post(deferred)
                 }
             }
 
@@ -6143,6 +6211,17 @@ internal class FzGlyph(private val kind: String, tint: Int) : Drawable() {
                     cubicTo(20.6f, 12.6f, 17.6f, 15.9f, 12f, 20.0f)
                     close()
                 }, stroke)
+            }
+            "contract" -> {
+                canvas.drawRoundRect(RectF(4.6f, 3.0f, 17.6f, 20.6f), 2.2f, 2.2f, stroke)
+                canvas.drawLine(7.8f, 7.6f, 14.4f, 7.6f, stroke)
+                canvas.drawLine(7.8f, 11.2f, 14.4f, 11.2f, stroke)
+                canvas.drawLine(7.8f, 14.8f, 11.8f, 14.8f, stroke)
+                canvas.drawCircle(17.2f, 17.0f, 3.2f, fill)
+                val ck = Paint(stroke).apply { color = Color.parseColor("#0B0C10"); strokeWidth = 1.65f }
+                canvas.drawPath(Path().apply {
+                    moveTo(15.7f, 17.0f); lineTo(16.8f, 18.2f); lineTo(18.8f, 15.8f)
+                }, ck)
             }
             "sparkle" -> {
                 canvas.drawPath(Path().apply {

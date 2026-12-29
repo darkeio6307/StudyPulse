@@ -6602,7 +6602,7 @@ internal object NovaChatStickersEngine {
     @Volatile private var cachedGifConfig: GifApiConfig? = null
     @Volatile private var gifConfigSyncAttached = false
     private val gifQueryCache = ConcurrentHashMap<String, Pair<Long, List<GifItem>>>()
-    private val gifExec = Executors.newFixedThreadPool(2, bgThreadFactory("NovaGif"))
+    private val gifExec = Executors.newFixedThreadPool(4, bgThreadFactory("NovaGif"))
 
     private fun gifPrefs(ctx: Context) =
         ctx.applicationContext.getSharedPreferences("nova_gif_engine_v1", Context.MODE_PRIVATE)
@@ -7035,9 +7035,10 @@ internal object NovaChatStickersEngine {
         }
     }
 
-    // ================= ZERO-FLICKER SKIA GIF LOADER (FIXES GLIDE DELTA-FRAME FLICKER!) =================
+    // ================= ZERO-FLICKER SKIA GIF LOADER (INSTANT-PLAY + ZERO GLIDE OVERWRITE!) =================
 
     private val gifDiskInFlight = ConcurrentHashMap<String, CopyOnWriteArrayList<(java.io.File?) -> Unit>>()
+    private val gifPreviewFallbackCache = ConcurrentHashMap<String, java.io.File>()
 
     private fun gifCacheDir(ctx: Context): java.io.File {
         val dir = java.io.File(ctx.applicationContext.cacheDir, "nova_gif_cache_v1")
@@ -7050,7 +7051,12 @@ internal object NovaChatStickersEngine {
         return java.io.File(gifCacheDir(ctx), "g_$hex.gif")
     }
 
-    private fun downloadGifToCacheAsync(ctx: Context, url: String, onDone: (java.io.File?) -> Unit) {
+    private fun downloadGifToCacheAsync(
+        ctx: Context,
+        url: String,
+        highPriority: Boolean = false,
+        onDone: (java.io.File?) -> Unit
+    ) {
         val dest = resolveGifCacheFileForUrl(ctx, url)
         if (dest.exists() && dest.length() > 256L) {
             onDone(dest)
@@ -7060,7 +7066,8 @@ internal object NovaChatStickersEngine {
         waiters.add(onDone)
         if (waiters.size > 1) return
 
-        gifExec.execute {
+        val exec = if (highPriority) mediaIoExec else gifExec
+        exec.execute {
             var outFile: java.io.File? = null
             var conn: HttpURLConnection? = null
             try {
@@ -7108,10 +7115,11 @@ internal object NovaChatStickersEngine {
     }
 
     /**
-     * Zero-Flicker 144Hz GIF Player for Chat Bubbles, GIF Picker & Pinned Previews:
+     * Zero-Flicker 144Hz Instant-Play GIF Player for Chat Bubbles, GIF Picker & Pinned Previews:
      * - Android 9+ (API 28+): Native Skia ImageDecoder -> AnimatedImageDrawable (properly composites
-     *   partial/delta GIF frames — 100% eliminates Glide's black-half flicker!).
-     * - Android < 9: Glide with DiskCacheStrategy.DATA + dontTransform() so frame disposal stays intact.
+     *   partial/delta GIF frames — 100% eliminates Glide's black-half flicker AND static-frame overwrite!).
+     * - Instantly animates cached picker preview (0ms) while full-res GIF downloads on fast lane.
+     * - Re-triggers dr.start() on post-layout & window attach so newly sent ListView rows animate immediately.
      */
     internal fun loadSmoothGifIntoImageView(
         ctx: Context,
@@ -7121,6 +7129,7 @@ internal object NovaChatStickersEngine {
         centerCrop: Boolean = true
     ) {
         if (src == null) return
+        val app = ctx.applicationContext
         iv.scaleType = if (centerCrop) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.FIT_CENTER
         val tagKey = "smooth_gif|$src|$maxDimPx"
         if (iv.tag == tagKey && iv.drawable != null) {
@@ -7128,6 +7137,11 @@ internal object NovaChatStickersEngine {
                 val curDr = iv.drawable
                 if (curDr is android.graphics.drawable.AnimatedImageDrawable && !curDr.isRunning) {
                     try { curDr.start() } catch (_: Throwable) {}
+                    iv.post {
+                        if (iv.drawable === curDr && !curDr.isRunning) {
+                            try { curDr.start() } catch (_: Throwable) {}
+                        }
+                    }
                 }
             }
             return
@@ -7136,7 +7150,7 @@ internal object NovaChatStickersEngine {
 
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
             try {
-                val req = Glide.with(ctx)
+                val req = Glide.with(app)
                     .asGif()
                     .load(src)
                     .diskCacheStrategy(DiskCacheStrategy.DATA)
@@ -7147,7 +7161,7 @@ internal object NovaChatStickersEngine {
             return
         }
 
-        fun decodeAndBindFileApi28(file: java.io.File) {
+        fun decodeAndBindFileApi28(file: java.io.File, isPreviewFallback: Boolean = false) {
             stickerDecodeExec.execute {
                 try {
                     if (iv.tag != tagKey || !file.exists() || file.length() < 64L) return@execute
@@ -7169,14 +7183,27 @@ internal object NovaChatStickersEngine {
                     }
                     mainHandler.post {
                         if (iv.tag != tagKey) return@post
+                        // If full-res already bound before this slower preview finished, never downgrade!
+                        if (isPreviewFallback && iv.drawable is android.graphics.drawable.AnimatedImageDrawable) return@post
+                        // Clear any stray Glide target on this ImageView so a late bitmap NEVER freezes the GIF!
+                        try { Glide.with(app).clear(iv) } catch (_: Throwable) {}
                         iv.setImageDrawable(dr)
                         if (dr is android.graphics.drawable.AnimatedImageDrawable) {
                             dr.repeatCount = android.graphics.drawable.AnimatedImageDrawable.REPEAT_INFINITE
                             try { dr.start() } catch (_: Throwable) {}
+                            iv.post {
+                                if (iv.drawable === dr && !dr.isRunning) {
+                                    try { dr.start() } catch (_: Throwable) {}
+                                }
+                            }
                             iv.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
                                 override fun onViewAttachedToWindow(v: View) {
                                     if (iv.drawable === dr) {
-                                        try { dr.start() } catch (_: Throwable) {}
+                                        v.post {
+                                            if (iv.drawable === dr) {
+                                                try { dr.start() } catch (_: Throwable) {}
+                                            }
+                                        }
                                     } else {
                                         v.removeOnAttachStateChangeListener(this)
                                     }
@@ -7192,12 +7219,14 @@ internal object NovaChatStickersEngine {
                         }
                     }
                 } catch (_: Throwable) {
-                    mainHandler.post {
-                        if (iv.tag == tagKey) {
-                            try {
-                                Glide.with(ctx).asGif().load(file)
-                                    .diskCacheStrategy(DiskCacheStrategy.DATA).dontTransform().into(iv)
-                            } catch (_: Throwable) {}
+                    if (!isPreviewFallback) {
+                        mainHandler.post {
+                            if (iv.tag == tagKey) {
+                                try {
+                                    Glide.with(app).asGif().load(file)
+                                        .diskCacheStrategy(DiskCacheStrategy.DATA).dontTransform().into(iv)
+                                } catch (_: Throwable) {}
+                            }
                         }
                     }
                 }
@@ -7208,18 +7237,26 @@ internal object NovaChatStickersEngine {
             is java.io.File -> decodeAndBindFileApi28(src)
             is String -> {
                 if (src.startsWith("http", ignoreCase = true)) {
-                    val cached = resolveGifCacheFileForUrl(ctx, src)
+                    val cached = resolveGifCacheFileForUrl(app, src)
                     if (cached.exists() && cached.length() > 256L) {
                         decodeAndBindFileApi28(cached)
                     } else {
-                        try {
-                            val pre = Glide.with(ctx).asBitmap().load(src).diskCacheStrategy(DiskCacheStrategy.DATA)
-                            if (maxDimPx > 0) pre.override(maxDimPx, maxDimPx).centerCrop().into(iv)
-                            else pre.centerCrop().into(iv)
-                        } catch (_: Throwable) {}
-                        downloadGifToCacheAsync(ctx, src) { file ->
+                        // Instant 0ms live animated playback using already-cached picker preview while full GIF downloads!
+                        gifPreviewFallbackCache[src]?.takeIf { it.exists() && it.length() > 256L }?.let { prevF ->
+                            decodeAndBindFileApi28(prevF, isPreviewFallback = true)
+                        }
+                        downloadGifToCacheAsync(app, src, highPriority = maxDimPx >= 400) { file ->
                             if (file != null && iv.tag == tagKey) {
                                 decodeAndBindFileApi28(file)
+                            } else if (file == null && iv.tag == tagKey) {
+                                mainHandler.post {
+                                    if (iv.tag == tagKey) {
+                                        try {
+                                            Glide.with(app).asGif().load(src)
+                                                .diskCacheStrategy(DiskCacheStrategy.DATA).dontTransform().into(iv)
+                                        } catch (_: Throwable) {}
+                                    }
+                                }
                             }
                         }
                     }
@@ -7249,6 +7286,13 @@ internal object NovaChatStickersEngine {
         val msgId = "gif_${now}_${(100..999).random()}"
         val dimTag = "${gif.width.coerceIn(100, 900)}x${gif.height.coerceIn(100, 900)}"
         recordRecentGif(app, gif)
+        if (gif.previewUrl.startsWith("http")) {
+            val prevFile = resolveGifCacheFileForUrl(app, gif.previewUrl)
+            if (prevFile.exists() && prevFile.length() > 256L) {
+                gifPreviewFallbackCache[gif.fullUrl] = prevFile
+            }
+        }
+        downloadGifToCacheAsync(app, gif.fullUrl, highPriority = true) {}
 
         val msg = DirectChatMessage(
             id = msgId,

@@ -2119,6 +2119,7 @@ internal object NovaChatMediaEngine {
             var conn: HttpURLConnection? = null
             var savedFile: java.io.File? = null
             var wasCancelled = false
+            var refreshedIgMediaUrl = ""
             try {
                 val safeName = msg.mediaFileName.replace(Regex("[^A-Za-z0-9._-]"), "_").takeLast(44).ifBlank {
                     when (msg.mediaType) {
@@ -2156,7 +2157,6 @@ internal object NovaChatMediaEngine {
                     listOf(msg.mediaUrl)
                 }
                 var activeRespCode = -1
-                var refreshedIgMediaUrl = ""
                 for (candUrl in downloadCandidates) {
                     if (cancelledMediaTransfers.contains(msg.id)) { wasCancelled = true; break }
                     unregisterTransferConn(msg.id, conn)

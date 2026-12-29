@@ -1786,7 +1786,7 @@ internal object NovaChatUi {
         }
         springTap(markdownTogglePill, 0.92f)
 
-        // TG-Style Floating Emoji-to-Sticker Suggestion Strip (Non-focus-stealing so keyboard stays smoothly open!)
+        // TG-Style Floating Emoji-to-Sticker Suggestion Strip with Side (X) Dismiss Button (Non-focus-stealing!)
         val stickerSuggestRow = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1796,10 +1796,21 @@ internal object NovaChatUi {
             isHorizontalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
             isFocusable = false; isFocusableInTouchMode = false
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             addView(stickerSuggestRow)
         }
+        val ivCloseStickerSuggest = ImageView(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER)
+        }
+        val btnCloseStickerSuggest = FrameLayout(activity).apply {
+            isFocusable = false; isFocusableInTouchMode = false
+            layoutParams = LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginStart = dp(7) }
+            addView(ivCloseStickerSuggest)
+        }
+        springTap(btnCloseStickerSuggest, 0.86f)
         val stickerSuggestCard = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
             visibility = View.GONE
             elevation = dp(7).toFloat()
             isFocusable = false; isFocusableInTouchMode = false
@@ -1808,6 +1819,7 @@ internal object NovaChatUi {
                 bottomMargin = dp(7)
             }
             addView(stickerSuggestScroll)
+            addView(btnCloseStickerSuggest)
         }
         composerDock.addView(stickerSuggestCard)
 
@@ -1869,6 +1881,93 @@ internal object NovaChatUi {
         replyPreviewBar.addView(ivEditBannerGlyph)
         replyPreviewBar.addView(replyTextCol)
         replyPreviewBar.addView(btnReplyCancel)
+
+        // SHARED-IN-CHAT SONG MINI CONTROL BAR (Opens in Reply Slot ONLY when a song sent in chat plays!)
+        var activeChatSharedTrack: NovaTrack? = null
+        var sharedSongUserSeeking = false
+        var loadedSharedSongArtUrl = ""
+
+        val sharedSongControlBar = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            setPadding(dp(11), dp(7), dp(9), dp(6))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        val ivSharedSongArt = ImageView(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(9) }
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(9).toFloat()) }
+            }
+            clipToOutline = true
+        }
+        val sharedSongCenterCol = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
+        }
+        val sharedSongTopRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val tvSharedSongTitle = TextView(activity).apply {
+            text = ""
+            textSize = 11.8f; setTypeface(null, Typeface.BOLD)
+            maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
+        }
+        val tvSharedSongTime = TextView(activity).apply {
+            text = "0:00"
+            textSize = 9.4f; setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+        }
+        sharedSongTopRow.addView(tvSharedSongTitle)
+        sharedSongTopRow.addView(tvSharedSongTime)
+
+        val sbSharedSongSeek = android.widget.SeekBar(activity).apply {
+            max = 1000
+            progress = 0
+            setPadding(dp(2), dp(2), dp(2), dp(2))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(18)).apply {
+                topMargin = dp(1)
+            }
+        }
+        sharedSongCenterCol.addView(sharedSongTopRow)
+        sharedSongCenterCol.addView(sbSharedSongSeek)
+
+        val ivMiniReplyGlyph = ImageView(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER)
+        }
+        val btnMiniReplyBadge = FrameLayout(activity).apply {
+            visibility = View.GONE
+            isFocusable = false
+            layoutParams = LinearLayout.LayoutParams(dp(30), dp(30)).apply { marginEnd = dp(5) }
+            addView(ivMiniReplyGlyph)
+        }
+        val ivSharedSongPlayPause = ImageView(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER)
+        }
+        val btnSharedSongPlayPause = FrameLayout(activity).apply {
+            isFocusable = false
+            layoutParams = LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginEnd = dp(5) }
+            addView(ivSharedSongPlayPause)
+        }
+        val ivSharedSongClose = ImageView(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(12), dp(12), Gravity.CENTER)
+        }
+        val btnSharedSongClose = FrameLayout(activity).apply {
+            isFocusable = false
+            layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
+            addView(ivSharedSongClose)
+        }
+        springTap(btnMiniReplyBadge, 0.86f)
+        springTap(btnSharedSongPlayPause, 0.86f)
+        springTap(btnSharedSongClose, 0.86f)
+
+        sharedSongControlBar.addView(ivSharedSongArt)
+        sharedSongControlBar.addView(sharedSongCenterCol)
+        sharedSongControlBar.addView(btnMiniReplyBadge)
+        sharedSongControlBar.addView(btnSharedSongPlayPause)
+        sharedSongControlBar.addView(btnSharedSongClose)
 
         val composerStripDivider = View(activity).apply {
             visibility = View.GONE
@@ -2034,7 +2133,7 @@ internal object NovaChatUi {
         }
 
         fun syncComposerMergedChrome(focusedStroke: Boolean = false) {
-            val stripVis = replyPreviewBar.visibility == View.VISIBLE
+            val stripVis = replyPreviewBar.visibility == View.VISIBLE || sharedSongControlBar.visibility == View.VISIBLE
             val hasTxt = etMsg.text?.toString()?.isNotBlank() == true
             val isFoc = focusedStroke || hasTxt
             val rc = resolveChatChromeStyle(activeChatBubbleCfg, isLight, hasSubBanner = stripVis, focused = isFoc)
@@ -2093,8 +2192,36 @@ internal object NovaChatUi {
             }
             composerPill.background = null
             replyPreviewBar.background = null
+            sharedSongControlBar.background = null
+            if (sharedSongControlBar.visibility == View.VISIBLE) {
+                val accCol = if (rc.enabled) rc.accentColor else ACCENT_SKY
+                tvSharedSongTitle.setTextColor(colTextPrimary())
+                tvSharedSongTime.setTextColor(colTextSub())
+                sbSharedSongSeek.progressTintList = android.content.res.ColorStateList.valueOf(accCol)
+                sbSharedSongSeek.thumbTintList = android.content.res.ColorStateList.valueOf(accCol)
+                btnSharedSongPlayPause.background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(if (rc.enabled) rc.btnFillColor else ACCENT_BLUE)
+                    if (rc.enabled) setStroke(dp(1), rc.btnStrokeColor)
+                }
+                val isPlayNow = NovaMusicEngine.isPlaying || NovaMusicEngine.isLoading
+                ivSharedSongPlayPause.setImageDrawable(FzGlyph(if (isPlayNow) "pause" else "play", if (rc.enabled) rc.iconTintColor else Color.WHITE))
+                btnSharedSongClose.background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(if (rc.enabled) rc.btnFillColor else colIconPillBg())
+                    if (rc.enabled) setStroke(dp(1), rc.btnStrokeColor)
+                }
+                ivSharedSongClose.setImageDrawable(FzGlyph("close", if (rc.enabled) rc.iconTintColor else colIconTint()))
+                btnMiniReplyBadge.background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.argb(46, Color.red(accCol), Color.green(accCol), Color.blue(accCol)))
+                    setStroke(dp(1), accCol)
+                }
+                ivMiniReplyGlyph.setImageDrawable(FzGlyph("reply_arrow", accCol))
+            }
         }
         composerPill.addView(btnEmojiToggle); composerPill.addView(btnAttachMedia); composerPill.addView(etMsg); composerPill.addView(btnSend)
+        composerUnifiedCard.addView(sharedSongControlBar)
         composerUnifiedCard.addView(replyPreviewBar)
         composerUnifiedCard.addView(composerStripDivider)
         composerUnifiedCard.addView(composerPill)
@@ -2436,7 +2563,7 @@ internal object NovaChatUi {
         }
         fun updateMsgListBottomPadding() {
             val trayH = if (emojiTrayOpen) (resolveTrayHeight() + dp(2)) else 0
-            val replyH = if (replyPreviewBar.visibility == View.VISIBLE) dp(46) else 0
+            val replyH = if (replyPreviewBar.visibility == View.VISIBLE || sharedSongControlBar.visibility == View.VISIBLE) dp(48) else 0
             val measuredWrapH = if (chatSearchActive) dp(70) + lastEffBottom else floatingBottomWrap.height
             val targetBottom = if (measuredWrapH > dp(44)) {
                 measuredWrapH + dp(2)
@@ -2502,6 +2629,7 @@ internal object NovaChatUi {
             ivEditBannerGlyph.visibility = View.GONE
             replyAccentStrip.visibility = View.VISIBLE
             replyPreviewBar.visibility = View.GONE
+            if (activeChatSharedTrack != null) sharedSongControlBar.visibility = View.VISIBLE
             if (restoreDraft) {
                 val saved = preEditSavedDraft
                 preEditSavedDraft = ""
@@ -2527,6 +2655,8 @@ internal object NovaChatUi {
             activeReplyTarget = null
             activeReplyCustomQuote = null
             activeEditTarget = target
+            sharedSongControlBar.visibility = View.GONE
+            btnMiniReplyBadge.visibility = View.GONE
             replyAccentStrip.visibility = View.GONE
             ivEditBannerGlyph.visibility = View.VISIBLE
             ivEditBannerGlyph.setImageDrawable(FzGlyph("edit_pen", ACCENT_SKY))
@@ -2561,26 +2691,143 @@ internal object NovaChatUi {
             } catch (_: Throwable) {}
         }
 
+        val sharedSongSeekTicker = object : Runnable {
+            override fun run() {
+                if (!dlg.isShowing || isClosingChat || sharedSongControlBar.visibility != View.VISIBLE || activeChatSharedTrack == null) return
+                val dur = NovaMusicEngine.getDurationMs().coerceAtLeast(1)
+                val pos = NovaMusicEngine.getCurrentPositionMs().coerceIn(0, dur)
+                if (!sharedSongUserSeeking) {
+                    sbSharedSongSeek.progress = ((pos.toLong() * 1000L) / dur.toLong()).toInt().coerceIn(0, 1000)
+                }
+                val posLbl = formatVideoDurationShort(pos.toLong()).ifBlank { "0:00" }
+                val durLbl = formatVideoDurationShort(dur.toLong()).ifBlank { "0:00" }
+                tvSharedSongTime.text = "$posLbl / $durLbl"
+                if (NovaMusicEngine.isPlaying || NovaMusicEngine.isLoading) {
+                    mainHandler.postDelayed(this, 320L)
+                }
+            }
+        }
+
+        fun syncSharedSongControlBar() {
+            val st = activeChatSharedTrack
+            if (st == null || activeEditTarget != null) {
+                mainHandler.removeCallbacks(sharedSongSeekTicker)
+                if (sharedSongControlBar.visibility != View.GONE) {
+                    sharedSongControlBar.visibility = View.GONE
+                    btnMiniReplyBadge.visibility = View.GONE
+                }
+                if (activeReplyTarget != null && activeEditTarget == null) {
+                    replyPreviewBar.visibility = View.VISIBLE
+                }
+                if (activeReplyTarget == null) {
+                    etMsg.hint = "Message ${friend.name}... (or @NovaAI)"
+                }
+                syncComposerMergedChrome()
+                updateMsgListBottomPadding()
+                return
+            }
+            val wasHidden = sharedSongControlBar.visibility != View.VISIBLE
+            tvSharedSongTitle.text = st.title.ifBlank { "Shared Track" }
+            val artUrl = st.artworkUrl.orEmpty().trim()
+            if (artUrl != loadedSharedSongArtUrl || ivSharedSongArt.drawable == null) {
+                loadedSharedSongArtUrl = artUrl
+                if (artUrl.startsWith("http", ignoreCase = true)) {
+                    try { Glide.with(activity).load(artUrl).override(96, 96).centerCrop().into(ivSharedSongArt) } catch (_: Throwable) {}
+                } else {
+                    ivSharedSongArt.setBackgroundColor(ACCENT_BLUE)
+                    ivSharedSongArt.setImageDrawable(FzGlyph("music_note", Color.WHITE))
+                }
+            }
+            // When shared song bar is open, keep normal reply strip hidden and show compact side Reply icon instead!
+            if (activeEditTarget == null) replyPreviewBar.visibility = View.GONE
+            val rTarget = activeReplyTarget
+            if (rTarget != null) {
+                btnMiniReplyBadge.visibility = View.VISIBLE
+                etMsg.hint = "Reply to ${resolveReplySenderLabel(rTarget)}..."
+            } else {
+                btnMiniReplyBadge.visibility = View.GONE
+                etMsg.hint = "Message ${friend.name}... (or @NovaAI)"
+            }
+            sharedSongControlBar.visibility = View.VISIBLE
+            if (wasHidden) {
+                sharedSongControlBar.alpha = 0f
+                sharedSongControlBar.translationY = dp(8).toFloat()
+                sharedSongControlBar.animate().alpha(1f).translationY(0f).setDuration(155L).setInterpolator(DecelerateInterpolator()).start()
+            }
+            syncComposerMergedChrome()
+            updateMsgListBottomPadding()
+            mainHandler.removeCallbacks(sharedSongSeekTicker)
+            mainHandler.post(sharedSongSeekTicker)
+        }
+
+        sbSharedSongSeek.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: android.widget.SeekBar?, progress: Int, fromUser: Boolean) {
+                if (fromUser) {
+                    val dur = NovaMusicEngine.getDurationMs().coerceAtLeast(1)
+                    val targetMs = ((dur.toLong() * progress.toLong()) / 1000L).toInt()
+                    tvSharedSongTime.text = "${formatVideoDurationShort(targetMs.toLong()).ifBlank { "0:00" }} / ${formatVideoDurationShort(dur.toLong()).ifBlank { "0:00" }}"
+                }
+            }
+            override fun onStartTrackingTouch(sb: android.widget.SeekBar?) { sharedSongUserSeeking = true }
+            override fun onStopTrackingTouch(sb: android.widget.SeekBar?) {
+                sharedSongUserSeeking = false
+                val dur = NovaMusicEngine.getDurationMs().coerceAtLeast(1)
+                val targetMs = ((dur.toLong() * (sb?.progress ?: 0).toLong()) / 1000L).toInt()
+                try { NovaMusicEngine.seekTo(targetMs) } catch (_: Throwable) {}
+                mainHandler.removeCallbacks(sharedSongSeekTicker)
+                mainHandler.post(sharedSongSeekTicker)
+            }
+        })
+        btnSharedSongPlayPause.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            NovaMusicEngine.togglePlayPause(activity)
+            syncSharedSongControlBar()
+        }
+        btnSharedSongClose.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            val st = activeChatSharedTrack
+            val cur = NovaMusicEngine.currentTrack
+            val sameNow = st != null && cur != null && (cur.id == st.id || cur.title.equals(st.title, true))
+            if (sameNow && NovaMusicEngine.isPlaying) {
+                NovaMusicEngine.togglePlayPause(activity)
+            }
+            activeChatSharedTrack = null
+            syncSharedSongControlBar()
+        }
+
         fun setReplyTarget(target: DirectChatMessage?, openKeyboard: Boolean = true, customQuote: String? = null) {
             if (target != null && activeEditTarget != null) {
                 cancelInlineEditMessage(restoreDraft = true)
             }
             activeReplyTarget = target
             activeReplyCustomQuote = customQuote?.trim()?.takeIf { it.isNotBlank() }
+            val songBarActive = activeChatSharedTrack != null && activeEditTarget == null
             if (target == null) {
                 if (activeEditTarget == null) {
                     replyPreviewBar.visibility = View.GONE
                 }
+                btnMiniReplyBadge.visibility = View.GONE
+                etMsg.hint = "Message ${friend.name}... (or @NovaAI)"
             } else {
                 replyAccentStrip.visibility = View.VISIBLE
                 ivEditBannerGlyph.visibility = View.GONE
                 val isPartial = activeReplyCustomQuote != null
                 tvReplyTitle.text = if (isPartial) "Quoting ${resolveReplySenderLabel(target)}" else "Replying to ${resolveReplySenderLabel(target)}"
                 tvReplySub.text = activeReplyCustomQuote?.let { "\"$it\"" } ?: resolveReplyPreviewLine(target)
-                replyPreviewBar.visibility = View.VISIBLE
-                replyPreviewBar.alpha = 0f
-                replyPreviewBar.translationY = dp(8).toFloat()
-                replyPreviewBar.animate().alpha(1f).translationY(0f).setDuration(145L).setInterpolator(DecelerateInterpolator()).start()
+                if (songBarActive) {
+                    // Shared Song Control Bar stays in reply slot — show ONLY the compact Reply icon on the side!
+                    replyPreviewBar.visibility = View.GONE
+                    btnMiniReplyBadge.visibility = View.VISIBLE
+                    btnMiniReplyBadge.scaleX = 0.72f; btnMiniReplyBadge.scaleY = 0.72f
+                    btnMiniReplyBadge.animate().scaleX(1f).scaleY(1f).setDuration(155L).setInterpolator(OvershootInterpolator(1.5f)).start()
+                    etMsg.hint = "Reply to ${resolveReplySenderLabel(target)}..."
+                } else {
+                    btnMiniReplyBadge.visibility = View.GONE
+                    replyPreviewBar.visibility = View.VISIBLE
+                    replyPreviewBar.alpha = 0f
+                    replyPreviewBar.translationY = dp(8).toFloat()
+                    replyPreviewBar.animate().alpha(1f).translationY(0f).setDuration(145L).setInterpolator(DecelerateInterpolator()).start()
+                }
                 if (openKeyboard) {
                     if (emojiTrayOpen) {
                         emojiTrayOpen = false
@@ -2596,12 +2843,18 @@ internal object NovaChatUi {
             syncComposerMergedChrome()
             updateMsgListBottomPadding()
         }
+        btnMiniReplyBadge.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            setReplyTarget(null, openKeyboard = false)
+            Toast.makeText(activity, "Reply cancelled", Toast.LENGTH_SHORT).show()
+        }
         btnReplyCancel.setOnClickListener {
             if (activeEditTarget != null) cancelInlineEditMessage(restoreDraft = true)
             else setReplyTarget(null, openKeyboard = false)
         }
 
         var lastStickerSuggestKey = ""
+        var dismissedStickerSuggestKey = ""
         fun hideEmojiStickerSuggestions() {
             lastStickerSuggestKey = ""
             if (stickerSuggestCard.visibility != View.GONE) {
@@ -2610,8 +2863,14 @@ internal object NovaChatUi {
                 updateMsgListBottomPadding()
             }
         }
+        btnCloseStickerSuggest.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            dismissedStickerSuggestKey = lastStickerSuggestKey
+            hideEmojiStickerSuggestions()
+        }
 
         fun refreshEmojiStickerSuggestions(rawInput: String) {
+            if (rawInput.isBlank()) dismissedStickerSuggestKey = ""
             if (emojiTrayOpen || rawInput.isBlank() || !containsPossibleEmojiChar(rawInput)) {
                 hideEmojiStickerSuggestions()
                 return
@@ -2628,6 +2887,7 @@ internal object NovaChatUi {
                 hideEmojiStickerSuggestions()
                 return
             }
+            if (triggerStr == dismissedStickerSuggestKey) return
             if (triggerStr == lastStickerSuggestKey && stickerSuggestCard.visibility == View.VISIBLE) return
             val matches = findStickersMatchingEmojiInput(activity, triggerStr, 18)
             if (matches.isEmpty()) {
@@ -6007,20 +6267,26 @@ internal object NovaChatUi {
 
             if (same && (NovaMusicEngine.isPlaying || NovaMusicEngine.isLoading || optimisticallyPlayingThis)) {
                 fcOptimisticId = ""; fcOptimisticTitle = ""; fcOptimisticUntilMs = 0L
+                activeChatSharedTrack = trkObj
                 NovaMusicEngine.togglePlayPause(activity)
                 syncFriendChatPlayIcons()
+                syncSharedSongControlBar()
             } else if (same) {
                 // Instant 0ms resume of the same paused track (no restart / re-buffer!)
                 fcOptimisticId = trkObj.id
                 fcOptimisticTitle = trkObj.title
                 fcOptimisticUntilMs = now + 2200L
+                activeChatSharedTrack = trkObj
                 syncFriendChatPlayIcons()
+                syncSharedSongControlBar()
                 NovaMusicEngine.togglePlayPause(activity)
             } else {
                 fcOptimisticId = trkObj.id
                 fcOptimisticTitle = trkObj.title
                 fcOptimisticUntilMs = now + 4500L
+                activeChatSharedTrack = trkObj
                 syncFriendChatPlayIcons()
+                syncSharedSongControlBar()
                 if (trkObj.streamUrl.startsWith("http")) {
                     NovaSpotifyTasteEngine.playSearchTrackWithYtRadio(activity, trkObj)
                 } else {
@@ -6032,12 +6298,16 @@ internal object NovaChatUi {
                             fcOptimisticId = found.id
                             fcOptimisticTitle = found.title
                             fcOptimisticUntilMs = System.currentTimeMillis() + 4500L
+                            activeChatSharedTrack = found
                             NovaSpotifyTasteEngine.playSearchTrackWithYtRadio(activity, found)
                         } else {
                             fcOptimisticUntilMs = 0L
                             onPlaySong(trkObj)
                         }
-                        if (dlg.isShowing) syncFriendChatPlayIcons()
+                        if (dlg.isShowing) {
+                            syncFriendChatPlayIcons()
+                            syncSharedSongControlBar()
+                        }
                     }
                 }
             }
@@ -6052,6 +6322,16 @@ internal object NovaChatUi {
                     if (trk.id == fcOptimisticId || trk.title.equals(fcOptimisticTitle, true)) {
                         fcOptimisticUntilMs = 0L
                     }
+                }
+                val shTrk = activeChatSharedTrack
+                if (shTrk != null) {
+                    val stillOptimistic = System.currentTimeMillis() < fcOptimisticUntilMs
+                    val matchesShared = trk == null || trk.id == shTrk.id || trk.title.equals(shTrk.title, true)
+                    if (!matchesShared && !stillOptimistic) {
+                        // User switched to a different track outside chat -> auto-hide chat shared-song bar!
+                        activeChatSharedTrack = null
+                    }
+                    syncSharedSongControlBar()
                 }
                 syncFriendChatPlayIcons()
                 syncLiveRoomLyricsCb?.invoke()
@@ -6434,6 +6714,12 @@ internal object NovaChatUi {
                 setColor(if (isLight) Color.parseColor("#FAFFFFFF") else Color.parseColor("#F2141B2B"))
                 setStroke(dp(1), colHeaderStroke())
             }
+            btnCloseStickerSuggest.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(colIconPillBg())
+                setStroke(dp(1), colHeaderStroke())
+            }
+            ivCloseStickerSuggest.setImageDrawable(FzGlyph("close", colIconTint()))
             tvAiSuggestLbl.setTextColor(if (isLight) ACCENT_BLUE else GOLD_BRIGHT)
             styleMarkdownTogglePill()
             tvReplyTitle.setTextColor(if (isLight) ACCENT_BLUE else Color.parseColor("#93C5FD"))
@@ -13140,7 +13426,7 @@ internal object NovaChatUi {
                 if (!isUserActivelyScrolling) {
                     refreshChatChromeBlur(force = true, fastScroll = false)
                     val pendingReacts = getUnreadReactionMsgIdsFor(friend.uid)
-                    if (pendingReacts.isNotEmpty() && displayRows.isNotEmpty()) {
+                    if (pendingReacts.isNotEmpty() && displayRows.isNotEmpty() && isAppInForeground) {
                         val fv = chatList.firstVisiblePosition.coerceAtLeast(0)
                         val lv = chatList.lastVisiblePosition.coerceAtMost(displayRows.lastIndex)
                         var consumedAny = false
@@ -16797,6 +17083,38 @@ internal object NovaChatUi {
         }
         voicePlaybackListeners.add(voicePlayUiListener)
 
+        fun consumeVisibleUnreadReactionsNow(): Boolean {
+            if (!dlg.isShowing || isClosingChat || !isAppInForeground || chatSearchActive || multiSelectActive) return false
+            val pendingReacts = getUnreadReactionMsgIdsFor(friend.uid)
+            if (pendingReacts.isEmpty() || displayRows.isEmpty()) return false
+            var consumedAny = false
+            val fv = chatList.firstVisiblePosition.coerceAtLeast(0)
+            val lv = chatList.lastVisiblePosition.coerceAtMost(displayRows.lastIndex)
+            if (chatList.childCount > 0 && fv <= lv) {
+                for (p in fv..lv) {
+                    if (p !in displayRows.indices) continue
+                    val r = displayRows[p]
+                    if (r is ChatListRow.MsgRow && pendingReacts.contains(r.msg.id)) {
+                        consumeUnreadReactionMsgId(activity, friend.uid, r.msg.id)
+                        consumedAny = true
+                    }
+                }
+            }
+            // Also auto-clear if user is sitting at bottom and reaction landed on one of the bottom visible messages!
+            val nearBottom = chatList.childCount == 0 || lv >= (displayRows.lastIndex - 1)
+            if (nearBottom) {
+                val startIdx = (displayRows.lastIndex - 6).coerceAtLeast(0)
+                for (p in startIdx..displayRows.lastIndex) {
+                    val r = displayRows[p]
+                    if (r is ChatListRow.MsgRow && pendingReacts.contains(r.msg.id)) {
+                        consumeUnreadReactionMsgId(activity, friend.uid, r.msg.id)
+                        consumedAny = true
+                    }
+                }
+            }
+            return consumedAny
+        }
+
         var pendingChatRenderScheduled = false
         val coalescedChatRenderTask = Runnable {
             pendingChatRenderScheduled = false
@@ -16805,7 +17123,13 @@ internal object NovaChatUi {
                 markChatReadWith(activity, friend.uid)
             }
             renderChatMessages(true)
+            consumeVisibleUnreadReactionsNow()
             syncUnreadReactionFab()
+            chatList.post {
+                if (dlg.isShowing && !isClosingChat) {
+                    if (consumeVisibleUnreadReactionsNow()) syncUnreadReactionFab()
+                }
+            }
             if (activePinnedIds.isNotEmpty() || getPinnedMessageIdsFor(activity, friend.uid).isNotEmpty()) {
                 refreshPinnedBanner()
             }
@@ -16970,6 +17294,7 @@ internal object NovaChatUi {
             mainHandler.removeCallbacks(roomLyricsSyncTicker)
             mainHandler.removeCallbacks(liveRoomLyricsPoll)
             mainHandler.removeCallbacks(agreementClockPoll)
+            mainHandler.removeCallbacks(sharedSongSeekTicker)
             chatAgreementListeners.remove(agreementSyncListener)
             roomLyricsEq.isPlayingLive = false
             try {
@@ -17069,6 +17394,7 @@ internal object NovaChatUi {
             mainHandler.removeCallbacks(roomLyricsSyncTicker)
             mainHandler.removeCallbacks(liveRoomLyricsPoll)
             mainHandler.removeCallbacks(agreementClockPoll)
+            mainHandler.removeCallbacks(sharedSongSeekTicker)
             roomLyricsEq.isPlayingLive = false
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 (backInvokedCb as? android.window.OnBackInvokedCallback)?.let { cb ->
@@ -17130,6 +17456,12 @@ internal object NovaChatUi {
                 if (dlg.isShowing && !isClosingChat && !activity.isFinishing && !activity.isDestroyed) {
                     renderChatMessages(true)
                     refreshPinnedBanner()
+                    chatList.post {
+                        if (dlg.isShowing && !isClosingChat) {
+                            consumeVisibleUnreadReactionsNow()
+                            syncUnreadReactionFab()
+                        }
+                    }
                     rootFrame.postDelayed({ refreshChatChromeBlur(true) }, 220L)
                 }
             }, 18L)
@@ -17140,6 +17472,12 @@ internal object NovaChatUi {
                     if (dlg.isShowing && !isClosingChat && !activity.isFinishing && !activity.isDestroyed) {
                         renderChatMessages(true)
                         refreshPinnedBanner()
+                        chatList.post {
+                            if (dlg.isShowing && !isClosingChat) {
+                                consumeVisibleUnreadReactionsNow()
+                                syncUnreadReactionFab()
+                            }
+                        }
                         rootFrame.postDelayed({ refreshChatChromeBlur(true) }, 220L)
                     }
                 }

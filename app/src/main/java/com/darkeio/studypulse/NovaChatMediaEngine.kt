@@ -1809,11 +1809,29 @@ internal object NovaChatMediaEngine {
     ): Triple<String, String, String>? {
         val fileBytesLen = file.length().coerceAtLeast(1L)
         val endpoint = "https://api.cloudinary.com/v1_1/$CLOUDINARY_CLOUD_NAME/$resourceType/upload"
-        val cleanMime = mimeType.ifBlank {
-            when (resourceType) {
-                "video" -> "video/mp4"
-                "image" -> "image/jpeg"
-                else -> "application/octet-stream"
+        val isBlockedRawExt = resourceType == "raw" && (
+            file.name.endsWith(".pdf", ignoreCase = true) ||
+            file.name.endsWith(".zip", ignoreCase = true) ||
+            mimeType.contains("pdf", ignoreCase = true) ||
+            mimeType.contains("zip", ignoreCase = true)
+        )
+        // Cloudinary free-tier blocks delivery of raw .pdf/.zip URLs (HTTP 401) by default!
+        // Uploading the exact untouched bytes with a neutral .bin wire name keeps delivery 100% public & instant,
+        // while the receiver still saves it locally with the real mediaFileName (e.g. Notes.pdf)!
+        val wireFileName = if (isBlockedRawExt) {
+            "np_doc_${System.currentTimeMillis()}_${(100..999).random()}.bin"
+        } else {
+            file.name
+        }
+        val cleanMime = if (isBlockedRawExt) {
+            "application/octet-stream"
+        } else {
+            mimeType.ifBlank {
+                when (resourceType) {
+                    "video" -> "video/mp4"
+                    "image" -> "image/jpeg"
+                    else -> "application/octet-stream"
+                }
             }
         }
 
@@ -1834,7 +1852,7 @@ internal object NovaChatMediaEngine {
                 append("Content-Disposition: form-data; name=\"folder\"\r\n\r\n")
                 append("novapulse_chat_media\r\n")
                 append("--$boundary\r\n")
-                append("Content-Disposition: form-data; name=\"file\"; filename=\"${file.name}\"\r\n")
+                append("Content-Disposition: form-data; name=\"file\"; filename=\"$wireFileName\"\r\n")
                 append("Content-Type: $cleanMime\r\n\r\n")
             }.toByteArray(Charsets.UTF_8)
             val tailBytes = "\r\n--$boundary--\r\n".toByteArray(Charsets.UTF_8)
@@ -2056,6 +2074,24 @@ internal object NovaChatMediaEngine {
         }
     }
 
+    private val pendingMediaDownloadCbs = ConcurrentHashMap<String, CopyOnWriteArrayList<(java.io.File?) -> Unit>>()
+
+    internal fun hasPdfMagicHeader(file: java.io.File): Boolean {
+        if (!file.exists() || file.length() < 32L) return false
+        return try {
+            val head = ByteArray(minOf(1024L, file.length()).toInt())
+            val n = java.io.FileInputStream(file).use { it.read(head) }
+            if (n < 5) return false
+            val s = String(head, 0, n, Charsets.ISO_8859_1)
+            s.contains("%PDF-")
+        } catch (_: Throwable) { false }
+    }
+
+    internal fun isValidLocalChatMediaFile(mediaType: String, file: java.io.File): Boolean {
+        if (!file.exists() || file.length() <= 0L) return false
+        return if (mediaType == "PDF") hasPdfMagicHeader(file) else true
+    }
+
     internal fun downloadMediaMessageLocallyAsync(
         ctx: Context,
         friendUid: String,
@@ -2067,9 +2103,11 @@ internal object NovaChatMediaEngine {
         val fKey = safeKey(friendUid)
         if (msg.mediaLocalPath.isNotBlank()) {
             val ex = java.io.File(msg.mediaLocalPath)
-            if (ex.exists() && ex.length() > 0L) {
+            if (isValidLocalChatMediaFile(msg.mediaType, ex)) {
                 mainHandler.post { onReady?.invoke(ex) }
                 return
+            } else if (ex.exists()) {
+                try { ex.delete() } catch (_: Throwable) {}
             }
         }
         if (msg.mediaType == "STICKER") {
@@ -2090,8 +2128,17 @@ internal object NovaChatMediaEngine {
             mainHandler.post { onReady?.invoke(null) }
             return
         }
-        if (mediaTransferProgress.containsKey(msg.id)) return
+        if (mediaTransferProgress.containsKey(msg.id)) {
+            if (onReady != null) {
+                pendingMediaDownloadCbs.computeIfAbsent(msg.id) { CopyOnWriteArrayList() }.add(onReady)
+            }
+            return
+        }
+        if (onReady != null) {
+            pendingMediaDownloadCbs.computeIfAbsent(msg.id) { CopyOnWriteArrayList() }.add(onReady)
+        }
         cancelledMediaTransfers.remove(msg.id)
+        mediaTransferErrors.remove(msg.id)
         if (msg.mediaFileName.startsWith("igc_")) {
             val cachedIg = findCachedIgMediaFile(app, msg.mediaFileName)
             if (cachedIg != null) {
@@ -2120,8 +2167,9 @@ internal object NovaChatMediaEngine {
             var savedFile: java.io.File? = null
             var wasCancelled = false
             var refreshedIgMediaUrl = ""
+            var failReason = ""
             try {
-                val safeName = msg.mediaFileName.replace(Regex("[^A-Za-z0-9._-]"), "_").takeLast(44).ifBlank {
+                val rawSafeName = msg.mediaFileName.replace(Regex("[^A-Za-z0-9._-]"), "_").takeLast(44).ifBlank {
                     when (msg.mediaType) {
                         "IMAGE" -> "photo.jpg"
                         "VIDEO" -> "video.mp4"
@@ -2131,6 +2179,9 @@ internal object NovaChatMediaEngine {
                         else -> "file.bin"
                     }
                 }
+                val safeName = if (msg.mediaType == "PDF" && !rawSafeName.endsWith(".pdf", ignoreCase = true)) {
+                    "${rawSafeName.take(38)}.pdf"
+                } else rawSafeName
                 val stickerHashKey = if (msg.mediaType == "STICKER") {
                     extractStickerHashFromFileName(msg.mediaFileName).ifBlank { computeStringHash16(msg.mediaUrl) }
                 } else ""
@@ -2150,11 +2201,25 @@ internal object NovaChatMediaEngine {
                         java.io.File(getChatMediaDir(app), "dl_${msg.id}_$safeName")
                 }
                 val tmp = java.io.File(dst.parentFile ?: getChatMediaDir(app), "tmp_${msg.id}_$safeName")
-                val downloadCandidates = if (msg.mediaType == "VIDEO") {
-                    val h264Url = buildCloudinaryPlayableVideoUrl(msg.mediaUrl)
-                    if (h264Url != msg.mediaUrl) listOf(h264Url, msg.mediaUrl) else listOf(msg.mediaUrl)
-                } else {
-                    listOf(msg.mediaUrl)
+                val downloadCandidates = when (msg.mediaType) {
+                    "VIDEO" -> {
+                        val h264Url = buildCloudinaryPlayableVideoUrl(msg.mediaUrl)
+                        if (h264Url != msg.mediaUrl) listOf(h264Url, msg.mediaUrl) else listOf(msg.mediaUrl)
+                    }
+                    "PDF", "FILE" -> {
+                        val cands = ArrayList<String>(3)
+                        cands.add(msg.mediaUrl)
+                        if (msg.mediaUrl.contains("res.cloudinary.com", ignoreCase = true)) {
+                            if (msg.mediaUrl.contains("/raw/upload/") && !msg.mediaUrl.contains("fl_attachment")) {
+                                cands.add(msg.mediaUrl.replaceFirst("/raw/upload/", "/raw/upload/fl_attachment/"))
+                            }
+                            if (msg.mediaUrl.contains("/image/upload/") && !msg.mediaUrl.contains("fl_attachment")) {
+                                cands.add(msg.mediaUrl.replaceFirst("/image/upload/", "/image/upload/fl_attachment/"))
+                            }
+                        }
+                        cands.distinct()
+                    }
+                    else -> listOf(msg.mediaUrl)
                 }
                 var activeRespCode = -1
                 for (candUrl in downloadCandidates) {
@@ -2165,10 +2230,18 @@ internal object NovaChatMediaEngine {
                         connectTimeout = 15_000
                         readTimeout = 90_000
                         instanceFollowRedirects = true
+                        setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) NovaPulse")
+                        setRequestProperty("Accept", "*/*")
                     }
                     registerTransferConn(msg.id, conn)
                     activeRespCode = try { conn.responseCode } catch (_: Throwable) { -1 }
                     if (activeRespCode in 200..299) break
+                    failReason = when (activeRespCode) {
+                        401, 403 -> "Blocked by CDN (HTTP $activeRespCode)"
+                        404, 410 -> "File expired (HTTP $activeRespCode)"
+                        -1 -> "Network error"
+                        else -> "HTTP $activeRespCode"
+                    }
                 }
                 // Auto-Refresh expired Instagram Reel/Post CDN URL seamlessly when receiver opens it hours later!
                 if (!wasCancelled && activeRespCode !in 200..299 && msg.mediaPublicId.startsWith("igsrc:")) {
@@ -2224,13 +2297,29 @@ internal object NovaChatMediaEngine {
                     if (wasCancelled) {
                         try { tmp.delete() } catch (_: Throwable) {}
                     } else if (tmp.exists() && tmp.length() > 0L) {
-                        if (dst.exists()) dst.delete()
-                        tmp.renameTo(dst)
-                        savedFile = dst
-                        if (msg.mediaType == "VIDEO" && dst.exists() && dst.length() > 512L) {
+                        if (msg.mediaType == "PDF" && !hasPdfMagicHeader(tmp)) {
+                            failReason = "Invalid PDF received"
+                            try { tmp.delete() } catch (_: Throwable) {}
+                        } else {
+                            if (dst.exists()) try { dst.delete() } catch (_: Throwable) {}
+                            val moved = try { tmp.renameTo(dst) } catch (_: Throwable) { false }
+                            if (!moved) {
+                                try {
+                                    tmp.copyTo(dst, overwrite = true)
+                                    tmp.delete()
+                                } catch (_: Throwable) {}
+                            }
+                            if (dst.exists() && dst.length() > 0L) {
+                                savedFile = dst
+                            } else {
+                                failReason = "Could not save file locally"
+                                try { tmp.delete() } catch (_: Throwable) {}
+                            }
+                        }
+                        if (savedFile != null && msg.mediaType == "VIDEO" && dst.exists() && dst.length() > 512L) {
                             try { extractVideoThumbSync(app, msg.id, dst.absolutePath) } catch (_: Throwable) {}
                         }
-                        if (msg.mediaType == "STICKER" && dst.exists() && dst.length() > 100L) {
+                        if (savedFile != null && msg.mediaType == "STICKER" && dst.exists() && dst.length() > 100L) {
                             val realHash = computeFileHash16(dst)
                             if (stickerHashKey.isNotBlank()) saveCachedStickerCloudUrl(app, stickerHashKey, msg.mediaUrl)
                             if (realHash.isNotBlank()) saveCachedStickerCloudUrl(app, realHash, msg.mediaUrl)
@@ -2243,7 +2332,8 @@ internal object NovaChatMediaEngine {
                         }
                     }
                 }
-            } catch (_: Throwable) {
+            } catch (e: Throwable) {
+                if (!wasCancelled) mediaTransferErrors[msg.id] = e.message?.take(48) ?: "Download failed"
             } finally {
                 unregisterTransferConn(msg.id, conn)
                 try { conn?.disconnect() } catch (_: Throwable) {}
@@ -2256,6 +2346,7 @@ internal object NovaChatMediaEngine {
 
             val finalF = savedFile
             if (finalF != null) {
+                mediaTransferErrors.remove(msg.id)
                 val cur = getLocalMessagesWith(app, fKey).toMutableList()
                 val idx = cur.indexOfFirst { it.id == msg.id }
                 if (idx >= 0) {
@@ -2273,9 +2364,19 @@ internal object NovaChatMediaEngine {
                 }
                 notifyChatUpdated(fKey)
             } else if (!wasCancelled) {
+                if (!silent && !mediaTransferErrors.containsKey(msg.id)) {
+                    mediaTransferErrors[msg.id] = failReason.ifBlank { "Download failed" }
+                }
                 notifyChatUpdated(fKey)
             }
-            mainHandler.post { onReady?.invoke(finalF) }
+            val cbs = pendingMediaDownloadCbs.remove(msg.id)
+            mainHandler.post {
+                if (cbs != null) {
+                    for (cb in cbs) {
+                        try { cb.invoke(finalF) } catch (_: Throwable) {}
+                    }
+                }
+            }
         }
     }
 
@@ -2668,16 +2769,32 @@ internal object NovaChatMediaEngine {
     }
 
     internal fun resolveChatFileProviderUri(activity: Activity, file: java.io.File): Uri? {
+        if (!file.exists() || file.length() <= 0L) return null
         val auth = "${activity.packageName}.fileprovider"
+        fun isReadable(u: Uri): Boolean {
+            return try {
+                activity.contentResolver.openFileDescriptor(u, "r")?.use { it.statSize > 0L || file.length() > 0L } ?: false
+            } catch (_: Throwable) { false }
+        }
         try {
-            return FileProvider.getUriForFile(activity, auth, file)
+            val direct = FileProvider.getUriForFile(activity, auth, file)
+            if (isReadable(direct)) return direct
         } catch (_: Throwable) {}
         val altDirs = listOfNotNull(activity.cacheDir, activity.externalCacheDir, activity.getExternalFilesDir(null))
+        val safeTargetName = file.name.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "shared_${System.currentTimeMillis()}.pdf" }
         for (d in altDirs) {
             try {
-                val target = java.io.File(java.io.File(d, "shared_media").apply { mkdirs() }, file.name)
+                val sub = java.io.File(d, "shared_media").apply { mkdirs() }
+                val target = java.io.File(sub, safeTargetName)
                 if (!target.exists() || target.length() != file.length()) file.copyTo(target, overwrite = true)
-                return FileProvider.getUriForFile(activity, auth, target)
+                val u = FileProvider.getUriForFile(activity, auth, target)
+                if (isReadable(u)) return u
+            } catch (_: Throwable) {}
+            try {
+                val rootTarget = java.io.File(d, safeTargetName)
+                if (!rootTarget.exists() || rootTarget.length() != file.length()) file.copyTo(rootTarget, overwrite = true)
+                val u2 = FileProvider.getUriForFile(activity, auth, rootTarget)
+                if (isReadable(u2)) return u2
             } catch (_: Throwable) {}
         }
         return Uri.fromFile(file)
@@ -3899,13 +4016,29 @@ internal object NovaChatMediaEngine {
             return
         }
 
+        // Always read freshest DB state so a newly finished background download opens immediately!
+        val latestMsg = getLocalMessagesWith(activity, friendUid).firstOrNull { it.id == m.id } ?: m
+
         fun openDocNow(localFile: java.io.File) {
-            if (m.mediaType == "PDF") {
+            if (!localFile.exists() || localFile.length() <= 0L) {
+                Toast.makeText(activity, "File missing locally — tap again to re-download", Toast.LENGTH_SHORT).show()
+                return
+            }
+            if (latestMsg.mediaType == "PDF") {
+                if (!hasPdfMagicHeader(localFile)) {
+                    Toast.makeText(activity, "PDF file is damaged or incomplete", Toast.LENGTH_LONG).show()
+                    return
+                }
                 try {
                     val contentUri = resolveChatFileProviderUri(activity, localFile) ?: Uri.fromFile(localFile)
+                    try {
+                        activity.grantUriPermission(activity.packageName, contentUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    } catch (_: Throwable) {}
                     val intent = Intent(activity, PdfReaderActivity::class.java).apply {
+                        setDataAndType(contentUri, "application/pdf")
+                        clipData = ClipData.newRawUri("pdf", contentUri)
                         putExtra(PdfReaderActivity.EXTRA_PDF_URI, contentUri.toString())
-                        putExtra(PdfReaderActivity.EXTRA_PDF_TITLE, m.mediaFileName.ifBlank { "Chat PDF" })
+                        putExtra(PdfReaderActivity.EXTRA_PDF_TITLE, latestMsg.mediaFileName.ifBlank { "Chat PDF" })
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     }
                     activity.startActivity(intent)
@@ -3916,27 +4049,44 @@ internal object NovaChatMediaEngine {
                 try {
                     val contentUri = resolveChatFileProviderUri(activity, localFile) ?: return
                     val intent = Intent(Intent.ACTION_VIEW).apply {
-                        setDataAndType(contentUri, m.mediaMime.ifBlank { "*/*" })
+                        setDataAndType(contentUri, latestMsg.mediaMime.ifBlank { "*/*" })
+                        clipData = ClipData.newRawUri("file", contentUri)
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
                     }
-                    activity.startActivity(Intent.createChooser(intent, "Open ${m.mediaFileName.ifBlank { "File" }}"))
+                    activity.startActivity(Intent.createChooser(intent, "Open ${latestMsg.mediaFileName.ifBlank { "File" }}"))
                 } catch (_: Throwable) {
                     Toast.makeText(activity, "No app installed to open this file", Toast.LENGTH_SHORT).show()
                 }
             }
         }
 
-        val existing = m.mediaLocalPath.takeIf { it.isNotBlank() }?.let { java.io.File(it) }
-        if (existing != null && existing.exists() && existing.length() > 0L) {
+        val existing = latestMsg.mediaLocalPath.takeIf { it.isNotBlank() }?.let { java.io.File(it) }
+        if (existing != null && isValidLocalChatMediaFile(latestMsg.mediaType, existing)) {
             openDocNow(existing)
-        } else if (m.mediaUrl.startsWith("http")) {
-            Toast.makeText(activity, "Downloading ${m.mediaFileName.ifBlank { "file" }}...", Toast.LENGTH_SHORT).show()
-            downloadMediaMessageLocallyAsync(activity, friendUid, m, silent = false) { f ->
-                if (f != null && f.exists()) openDocNow(f)
-                else Toast.makeText(activity, "File expired or download failed", Toast.LENGTH_SHORT).show()
-            }
         } else {
-            Toast.makeText(activity, "File not ready yet", Toast.LENGTH_SHORT).show()
+            if (existing != null && existing.exists()) {
+                try { existing.delete() } catch (_: Throwable) {}
+            }
+            if (latestMsg.mediaUrl.startsWith("http")) {
+                val alreadyBusy = mediaTransferProgress.containsKey(latestMsg.id)
+                Toast.makeText(
+                    activity,
+                    if (alreadyBusy) "Finishing download of ${latestMsg.mediaFileName.ifBlank { "PDF" }}..."
+                    else "Downloading ${latestMsg.mediaFileName.ifBlank { "file" }}...",
+                    Toast.LENGTH_SHORT
+                ).show()
+                downloadMediaMessageLocallyAsync(activity, friendUid, latestMsg.copy(mediaLocalPath = ""), silent = false) { f ->
+                    if (f != null && isValidLocalChatMediaFile(latestMsg.mediaType, f)) {
+                        openDocNow(f)
+                    } else {
+                        val reason = mediaTransferErrors[latestMsg.id].orEmpty()
+                        val msgTxt = if (reason.isNotBlank()) "Download failed: $reason" else "File expired or download failed — ask sender to resend"
+                        Toast.makeText(activity, msgTxt, Toast.LENGTH_LONG).show()
+                    }
+                }
+            } else {
+                Toast.makeText(activity, "File not ready yet", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 

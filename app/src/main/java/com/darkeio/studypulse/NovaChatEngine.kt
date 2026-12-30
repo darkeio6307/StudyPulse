@@ -302,6 +302,10 @@ internal object NovaChatEngine {
     internal val chatBubbleStyleListeners = CopyOnWriteArrayList<(String, ChatBubbleConfig) -> Unit>()
     internal val voicePlaybackListeners = CopyOnWriteArrayList<(String, Boolean, Int, Int, Float) -> Unit>()
     internal val pendingChatFileWrites = ConcurrentHashMap<String, Boolean>()
+    private val chatFileIoLock = Any()
+    private val inboxPacketLock = Any()
+    private val consumedInboxPktKeys = ConcurrentHashMap<String, Long>()
+    private val inboxSyncExec = Executors.newFixedThreadPool(2, bgThreadFactory("NovaChatInbox"))
     internal var lastFriendsCacheSaveMs = 0L
 
     internal fun dispatchMediaProgressInPlace(msgId: String, pct: Int, subLabel: String) {
@@ -540,6 +544,7 @@ internal object NovaChatEngine {
         e2eePeerKeyMemCache.clear()
         e2eeResendRequestedIds.clear()
         e2eeResentMsgIds.clear()
+        consumedInboxPktKeys.clear()
         synchronized(stickerPacksLock) {
             cachedStickerPacks = null
             cachedStickerPacksUid = ""
@@ -564,6 +569,7 @@ internal object NovaChatEngine {
         }
         e2eeResendRequestedIds.clear()
         e2eeResentMsgIds.clear()
+        consumedInboxPktKeys.clear()
         try { NovaFriendZone.pushMyProfileAndPresence(app, force = true) } catch (_: Throwable) {}
         synchronized(stickerPacksLock) {
             cachedStickerPacks = null
@@ -647,38 +653,45 @@ internal object NovaChatEngine {
 
     fun getLocalMessagesWith(ctx: Context, friendUid: String): List<DirectChatMessage> {
         val key = scopedChatKey(ctx, friendUid)
-        localChatsMem[key]?.let { return it.toList() }
-        val list = ArrayList<DirectChatMessage>()
-        try {
-            val dbFile = getChatDbFile(ctx, key)
-            val raw = when {
-                dbFile.exists() && dbFile.length() > 2L -> dbFile.readText(Charsets.UTF_8)
-                else -> {
-                    val legacy = chatPrefs(ctx).getString("chat_$key", "[]") ?: "[]"
-                    if (legacy.length > 2) {
-                        val app = ctx.applicationContext
-                        ioExec.execute {
-                            try {
-                                val tmp = java.io.File(getChatDbDir(app), "${dbFile.name}.tmp")
-                                tmp.writeText(legacy, Charsets.UTF_8)
-                                if (dbFile.exists()) dbFile.delete()
-                                tmp.renameTo(dbFile)
-                                chatPrefs(app).edit().remove("chat_$key").apply()
-                            } catch (_: Throwable) {}
+        synchronized(chatFileIoLock) {
+            localChatsMem[key]?.let { return it.toList() }
+            val list = ArrayList<DirectChatMessage>()
+            try {
+                val dbFile = getChatDbFile(ctx, key)
+                val raw = when {
+                    dbFile.exists() && dbFile.length() > 2L -> dbFile.readText(Charsets.UTF_8)
+                    else -> {
+                        val legacy = chatPrefs(ctx).getString("chat_$key", "[]") ?: "[]"
+                        if (legacy.length > 2) {
+                            val app = ctx.applicationContext
+                            ioExec.execute {
+                                synchronized(chatFileIoLock) {
+                                    try {
+                                        val tmp = java.io.File(getChatDbDir(app), "${dbFile.name}.tmp")
+                                        tmp.writeText(legacy, Charsets.UTF_8)
+                                        if (dbFile.exists()) dbFile.delete()
+                                        if (!tmp.renameTo(dbFile)) {
+                                            dbFile.writeText(legacy, Charsets.UTF_8)
+                                            tmp.delete()
+                                        }
+                                        chatPrefs(app).edit().remove("chat_$key").apply()
+                                    } catch (_: Throwable) {}
+                                }
+                            }
                         }
+                        legacy
                     }
-                    legacy
                 }
-            }
-            val arr = JSONArray(raw)
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                parseChatMessageObj(o)?.let { list.add(it) }
-            }
-        } catch (_: Throwable) {}
-        val sorted = list.sortedBy { it.tsMs }.toMutableList()
-        localChatsMem[key] = sorted
-        return sorted.toList()
+                val arr = JSONArray(raw)
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    parseChatMessageObj(o)?.let { list.add(it) }
+                }
+            } catch (_: Throwable) {}
+            val sorted = list.sortedBy { it.tsMs }.toMutableList()
+            localChatsMem[key] = sorted
+            return sorted.toList()
+        }
     }
 
     fun getLastChatMessageWith(ctx: Context, friendUid: String): DirectChatMessage? =
@@ -691,7 +704,40 @@ internal object NovaChatEngine {
             try {
                 Thread.sleep(90L)
                 pendingChatFileWrites.remove(key)
-                val snap = localChatsMem[key]?.toList() ?: return@execute
+                val snap = synchronized(chatFileIoLock) { localChatsMem[key]?.toList() } ?: return@execute
+                writeChatListToDiskSync(app, key, snap)
+            } catch (_: Throwable) {
+                pendingChatFileWrites.remove(key)
+            }
+        }
+    }
+
+    internal fun appendLocalMessageFast(ctx: Context, friendUid: String, msg: DirectChatMessage) {
+        val key = scopedChatKey(ctx, friendUid)
+        synchronized(chatFileIoLock) {
+            val existing = localChatsMem[key]
+            if (existing != null) {
+                existing.add(msg)
+            } else {
+                val loaded = getLocalMessagesWith(ctx, friendUid).toMutableList()
+                loaded.add(msg)
+                localChatsMem[key] = loaded
+            }
+        }
+        scheduleChatFileWrite(ctx, key)
+    }
+
+    internal fun dispatchStatusTickO1(fKey: String, msgId: String, delMs: Long, rdMs: Long, sent: Boolean) {
+        mainHandler.post {
+            for (sl in activeChatStatusListeners) {
+                try { sl.invoke(fKey, msgId, delMs, rdMs, sent) } catch (_: Throwable) {}
+            }
+        }
+    }
+
+    internal fun writeChatListToDiskSync(app: Context, key: String, snap: List<DirectChatMessage>): Boolean {
+        return synchronized(chatFileIoLock) {
+            try {
                 val arr = JSONArray()
                 for (m in snap) {
                     arr.put(JSONObject().apply {
@@ -736,107 +782,40 @@ internal object NovaChatEngine {
                         if (m.useMarkdown) put("useMarkdown", true)
                     })
                 }
+                val serialized = arr.toString()
                 val dbFile = getChatDbFile(app, key)
                 val tmp = java.io.File(getChatDbDir(app), "${dbFile.name}.tmp")
-                tmp.writeText(arr.toString(), Charsets.UTF_8)
+                tmp.writeText(serialized, Charsets.UTF_8)
                 if (dbFile.exists()) dbFile.delete()
-                tmp.renameTo(dbFile)
+                if (!tmp.renameTo(dbFile)) {
+                    dbFile.writeText(serialized, Charsets.UTF_8)
+                    try { tmp.delete() } catch (_: Throwable) {}
+                }
+                dbFile.exists() && dbFile.length() >= 2L
             } catch (_: Throwable) {
-                pendingChatFileWrites.remove(key)
+                false
             }
         }
-    }
-
-    internal fun appendLocalMessageFast(ctx: Context, friendUid: String, msg: DirectChatMessage) {
-        val key = scopedChatKey(ctx, friendUid)
-        val existing = localChatsMem[key]
-        if (existing != null) {
-            existing.add(msg)
-            scheduleChatFileWrite(ctx, key)
-        } else {
-            val loaded = getLocalMessagesWith(ctx, friendUid).toMutableList()
-            loaded.add(msg)
-            localChatsMem[key] = loaded
-            scheduleChatFileWrite(ctx, key)
-        }
-    }
-
-    internal fun dispatchStatusTickO1(fKey: String, msgId: String, delMs: Long, rdMs: Long, sent: Boolean) {
-        mainHandler.post {
-            for (sl in activeChatStatusListeners) {
-                try { sl.invoke(fKey, msgId, delMs, rdMs, sent) } catch (_: Throwable) {}
-            }
-        }
-    }
-
-    internal fun writeChatListToDiskSync(app: Context, key: String, snap: List<DirectChatMessage>) {
-        try {
-            val arr = JSONArray()
-            for (m in snap) {
-                arr.put(JSONObject().apply {
-                    put("id", m.id)
-                    put("senderUid", m.senderUid)
-                    put("text", m.text)
-                    put("tsMs", m.tsMs)
-                    if (m.editedAtMs > 0L) put("editedAtMs", m.editedAtMs)
-                    if (m.deliveredAtMs > 0L) put("deliveredAtMs", m.deliveredAtMs)
-                    if (m.readAtMs > 0L) put("readAtMs", m.readAtMs)
-                    if (m.songId.isNotBlank()) put("songId", m.songId)
-                    if (m.songTitle.isNotBlank()) put("songTitle", m.songTitle)
-                    if (m.songArtist.isNotBlank()) put("songArtist", m.songArtist)
-                    if (m.songArtUrl.isNotBlank()) put("songArtUrl", m.songArtUrl)
-                    if (m.songStreamUrl.isNotBlank()) put("songStreamUrl", m.songStreamUrl)
-                    if (m.sentToCloud) put("sentToCloud", true)
-                    if (m.isAiReply) put("isAiReply", true)
-                    if (m.aiBlocksJson.isNotBlank() && m.aiBlocksJson != "[]") put("aiBlocksJson", m.aiBlocksJson)
-                    if (m.aiSongsJson.isNotBlank() && m.aiSongsJson != "[]") put("aiSongsJson", m.aiSongsJson)
-                    if (m.reactionsJson.isNotBlank() && m.reactionsJson != "{}") put("reactionsJson", m.reactionsJson)
-                    if (m.replyToId.isNotBlank()) put("replyToId", m.replyToId)
-                    if (m.replyToSender.isNotBlank()) put("replyToSender", m.replyToSender)
-                    if (m.replyToPreview.isNotBlank()) put("replyToPreview", m.replyToPreview)
-                    if (m.replyIsQuote) put("replyIsQuote", true)
-                    if (m.roomInviteCode.isNotBlank()) put("roomInviteCode", m.roomInviteCode)
-                    if (m.roomInviteName.isNotBlank()) put("roomInviteName", m.roomInviteName)
-                    if (m.mediaType.isNotBlank()) put("mediaType", m.mediaType)
-                    if (m.mediaUrl.isNotBlank()) put("mediaUrl", m.mediaUrl)
-                    if (m.mediaLocalPath.isNotBlank()) put("mediaLocalPath", m.mediaLocalPath)
-                    if (m.mediaFileName.isNotBlank()) put("mediaFileName", m.mediaFileName)
-                    if (m.mediaSizeBytes > 0L) put("mediaSizeBytes", m.mediaSizeBytes)
-                    if (m.mediaMime.isNotBlank()) put("mediaMime", m.mediaMime)
-                    if (m.mediaPublicId.isNotBlank()) put("mediaPublicId", m.mediaPublicId)
-                    if (m.mediaResourceType.isNotBlank()) put("mediaResourceType", m.mediaResourceType)
-                    if (m.albumItemsJson.isNotBlank() && m.albumItemsJson != "[]") put("albumItemsJson", m.albumItemsJson)
-                    if (m.isSystemMsg) put("isSystemMsg", true)
-                    if (m.isForwarded) put("isForwarded", true)
-                    if (m.voiceDurationMs > 0L) put("voiceDurationMs", m.voiceDurationMs)
-                    if (m.voiceWaveform.isNotBlank()) put("voiceWaveform", m.voiceWaveform)
-                    if (m.isViewOnce) put("isViewOnce", true)
-                    if (m.viewOnceOpenedAtMs > 0L) put("viewOnceOpenedAtMs", m.viewOnceOpenedAtMs)
-                    if (m.useMarkdown) put("useMarkdown", true)
-                })
-            }
-            val dbFile = getChatDbFile(app, key)
-            val tmp = java.io.File(getChatDbDir(app), "${dbFile.name}.tmp")
-            tmp.writeText(arr.toString(), Charsets.UTF_8)
-            if (dbFile.exists()) dbFile.delete()
-            tmp.renameTo(dbFile)
-        } catch (_: Throwable) {}
     }
 
     internal fun saveLocalMessagesWith(ctx: Context, friendUid: String, list: List<DirectChatMessage>) {
         val key = scopedChatKey(ctx, friendUid)
         // UNLIMITED CHAT HISTORY (Thousands / Lakhs of messages, ZERO 180-message cap!)
         val sorted = list.sortedBy { it.tsMs }.toMutableList()
-        localChatsMem[key] = sorted
+        synchronized(chatFileIoLock) {
+            localChatsMem[key] = sorted
+        }
         scheduleChatFileWrite(ctx, key)
     }
 
-    internal fun saveLocalMessagesImmediatelySync(ctx: Context, friendUid: String, list: List<DirectChatMessage>) {
+    internal fun saveLocalMessagesImmediatelySync(ctx: Context, friendUid: String, list: List<DirectChatMessage>): Boolean {
         val app = ctx.applicationContext
         val key = scopedChatKey(app, friendUid)
         val sorted = list.sortedBy { it.tsMs }.toMutableList()
-        localChatsMem[key] = sorted
-        writeChatListToDiskSync(app, key, sorted)
+        synchronized(chatFileIoLock) {
+            localChatsMem[key] = sorted
+        }
+        return writeChatListToDiskSync(app, key, sorted)
     }
 
     fun getUnreadChatCountFor(friendUid: String): Int = unreadChatCounts[safeKey(friendUid)] ?: 0
@@ -1190,24 +1169,24 @@ internal object NovaChatEngine {
             (albJson == "[]" || albJson.length <= 2))
 
         val curList = getLocalMessagesWith(app, fKey).toMutableList()
+        var decryptedPulledText = ""
         if (isHollowMediaPush) {
-            if (curList.none { it.id == msgId }) {
-                if (pushNotifiedMsgIds.add(msgId) && !isOpenNow) {
+            val missingBeforePull = curList.none { it.id == msgId }
+            val addedToPushDedup = if (missingBeforePull) pushNotifiedMsgIds.add(msgId) else false
+            // Always pull server-first from Firebase chatInbox for E2EE & hollow media pushes!
+            // NEVER send a fake DELIVERED_ACK until the real message is decrypted & saved on disk!
+            try { forcePullChatInboxBlockingSync(app, 4200L) } catch (_: Throwable) {}
+            val pulledMsg = getLocalMessagesWith(app, fKey).firstOrNull { it.id == msgId }
+            if (pulledMsg != null) {
+                if (isE2eeMaskedPush && mType != "STICKER" && mType != "GIF" && mType != "VOICE" && !isVo) {
+                    decryptedPulledText = pulledMsg.text.trim()
+                }
+                if (addedToPushDedup && !isOpenNow) {
                     unreadChatCounts[fKey] = (unreadChatCounts[fKey] ?: 0) + 1
                 }
-                pushEphemeralBridgePacket(
-                    targetUid = fromUid,
-                    pktId = "ack_${msgId}_${now}",
-                    payload = hashMapOf<String, Any>(
-                        "type" to (if (isOpenNow) "READ_ACK" else "DELIVERED_ACK"),
-                        "fromUid" to myUid,
-                        "msgId" to msgId,
-                        "ackAtMs" to now
-                    )
-                )
-            }
-            if (isE2eeMaskedPush) {
-                try { forcePullChatInboxBlockingSync(app, 3600L) } catch (_: Throwable) {}
+            } else if (addedToPushDedup && !isOpenNow) {
+                // Message is still safely queued in Firebase chatInbox — show unread badge without sending fake DELIVERED_ACK!
+                unreadChatCounts[fKey] = (unreadChatCounts[fKey] ?: 0) + 1
             }
         } else if (curList.none { it.id == msgId }) {
             val cleanPushText = if (mType == "STICKER" || mType == "GIF" || mType == "VOICE") "" else text
@@ -1269,9 +1248,10 @@ internal object NovaChatEngine {
         }
 
         if (isOpenNow) return true
+        val effectivePreviewText = decryptedPulledText.ifBlank { text }
         val preview = if (isVo) {
             if (mType == "VIDEO") "View Once Video" else "View Once Photo"
-        } else text.ifBlank {
+        } else effectivePreviewText.ifBlank {
             when {
                 mType == "GIF" -> "GIF"
                 mType == "STICKER" -> "Sticker"
@@ -1403,7 +1383,9 @@ internal object NovaChatEngine {
     }
 
     /**
-     * Opens a friend's chat directly (used when user taps a stacked chat notification!).
+     * Opens a friend's chat directly (used by stacked chat notifications AND Home Screen Chat Shortcuts!).
+     * Hydrates cached friend profile immediately for cold starts, prevents duplicate dialogs,
+     * and strictly enforces Chat Lock / Hidden Chat security gates before showing messages.
      */
     fun openChatByUidWhenReady(
         activity: Activity,
@@ -1412,14 +1394,17 @@ internal object NovaChatEngine {
         onPlaySong: (NovaTrack) -> Unit = { NovaSpotifyTasteEngine.playSearchTrackWithYtRadio(activity, it) }
     ) {
         val cleanUid = friendUid.trim()
-        if (cleanUid.isBlank()) return
+        if (cleanUid.isBlank() || activity.isFinishing || activity.isDestroyed) return
+        val fKey = safeKey(cleanUid)
         clearChatNotificationForFriend(activity, cleanUid)
-        val existing = friendProfiles[cleanUid] ?: friendProfiles[safeKey(cleanUid)]
-        if (existing != null) {
-            NovaChatUi.openFriendChatDialog(activity, existing, onPlaySong = onPlaySong)
+        attachIncomingChatBridgeOnly(activity)
+        if (activeOpenChatFriendUid == fKey) {
+            forcePullChatInboxOnce(activity)
             return
         }
-        val stub = FriendProfile(
+        hydrateFriendsFromLocalCache(activity)
+        val existing = friendProfiles[cleanUid] ?: friendProfiles[fKey]
+        val targetFriend = existing ?: FriendProfile(
             uid = cleanUid,
             friendCode = "",
             name = fallbackName.ifBlank { "Friend" },
@@ -1436,8 +1421,158 @@ internal object NovaChatEngine {
             roomName = "",
             lastSeenMs = System.currentTimeMillis()
         )
-        fetchFriendProfileOnce(cleanUid)
-        NovaChatUi.openFriendChatDialog(activity, stub, onPlaySong = onPlaySong)
+        if (existing == null) fetchFriendProfileOnce(cleanUid)
+        // If chat is hidden (even without explicit lock toggle), still require security gate from outside shortcuts!
+        if (!isFriendChatLocked(activity, targetFriend.uid) && isFriendChatHidden(activity, targetFriend.uid)) {
+            showChatSecurityGate(
+                activity = activity,
+                title = "Private Chat",
+                subtitle = "Verify to open chat with ${targetFriend.name}",
+                lightMode = isChatLightTheme(activity)
+            ) {
+                NovaChatUi.openFriendChatDialog(activity, targetFriend, onPlaySong = onPlaySong)
+            }
+            return
+        }
+        NovaChatUi.openFriendChatDialog(activity, targetFriend, onPlaySong = onPlaySong)
+    }
+
+    private fun buildAdaptiveShortcutBitmapSync(ctx: Context, friend: FriendProfile): Bitmap {
+        val sizePx = 216
+        val out = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val rawUrl = (friendProfiles[friend.uid]?.photoUrl?.takeIf { it.isNotBlank() } ?: friend.photoUrl).trim()
+
+        var loadedBmp: Bitmap? = null
+        if (rawUrl.isNotBlank()) {
+            try {
+                val model: Any? = when {
+                    rawUrl.startsWith("http", ignoreCase = true) -> rawUrl
+                    rawUrl.startsWith("content://", ignoreCase = true) || rawUrl.startsWith("file://", ignoreCase = true) -> Uri.parse(rawUrl)
+                    java.io.File(rawUrl).exists() -> java.io.File(rawUrl)
+                    else -> null
+                }
+                if (model != null) {
+                    loadedBmp = Glide.with(ctx.applicationContext)
+                        .asBitmap()
+                        .load(model)
+                        .override(sizePx, sizePx)
+                        .centerCrop()
+                        .submit()
+                        .get(3500L, TimeUnit.MILLISECONDS)
+                }
+            } catch (_: Throwable) {
+                loadedBmp = null
+            }
+        }
+
+        if (loadedBmp != null && !loadedBmp.isRecycled) {
+            val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            canvas.drawBitmap(loadedBmp, null, RectF(0f, 0f, sizePx.toFloat(), sizePx.toFloat()), bmpPaint)
+            val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = RadialGradient(
+                    sizePx * 0.5f, sizePx * 0.5f, sizePx * 0.54f,
+                    intArrayOf(Color.TRANSPARENT, Color.TRANSPARENT, Color.parseColor("#38000000")),
+                    floatArrayOf(0f, 0.72f, 1f), Shader.TileMode.CLAMP
+                )
+            }
+            canvas.drawRect(0f, 0f, sizePx.toFloat(), sizePx.toFloat(), rim)
+            return out
+        }
+
+        val palettes = arrayOf(
+            intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#2563EB")),
+            intArrayOf(Color.parseColor("#F472B6"), Color.parseColor("#DB2777")),
+            intArrayOf(Color.parseColor("#34D399"), Color.parseColor("#059669")),
+            intArrayOf(Color.parseColor("#A78BFA"), Color.parseColor("#6D28D9")),
+            intArrayOf(Color.parseColor("#FBBF24"), Color.parseColor("#D97706"))
+        )
+        val pal = palettes[(friend.uid.hashCode() and 0x7FFFFFFF) % palettes.size]
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(0f, 0f, sizePx.toFloat(), sizePx.toFloat(), pal[0], pal[1], Shader.TileMode.CLAMP)
+        }
+        canvas.drawRect(0f, 0f, sizePx.toFloat(), sizePx.toFloat(), bgPaint)
+        val initial = friend.name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "C"
+        val txtPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textAlign = Paint.Align.CENTER
+            textSize = sizePx * 0.34f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val fm = txtPaint.fontMetrics
+        val baseline = (sizePx * 0.5f) - (fm.ascent + fm.descent) * 0.5f
+        canvas.drawText(initial, sizePx * 0.5f, baseline, txtPaint)
+        return out
+    }
+
+    /**
+     * Pins a direct Home Screen Chat Shortcut (WhatsApp/Telegram style) for this friend!
+     * Tapping the Home Screen icon launches straight into this friend's chat — and respects Chat Lock / PIN / Biometric!
+     */
+    internal fun pinChatShortcutToHomeScreen(activity: Activity, friend: FriendProfile) {
+        val app = activity.applicationContext
+        val freshFriend = friendProfiles[friend.uid] ?: friendProfiles[safeKey(friend.uid)] ?: friend
+        val cleanName = freshFriend.name.trim().ifBlank { "Chat" }
+        val scId = "nova_chat_sc_${safeKey(freshFriend.uid)}"
+        val launchIntent = Intent(app, MainActivity::class.java).apply {
+            action = Intent.ACTION_MAIN
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra("open_chat_friend_uid", freshFriend.uid)
+            putExtra("open_chat_friend_name", cleanName)
+            putExtra("from_chat_shortcut", true)
+        }
+
+        ioExec.execute {
+            val iconBmp = try { buildAdaptiveShortcutBitmapSync(app, freshFriend) } catch (_: Throwable) { null }
+            mainHandler.post {
+                if (activity.isFinishing || activity.isDestroyed) return@post
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        val sm = activity.getSystemService(android.content.pm.ShortcutManager::class.java)
+                        if (sm == null || !sm.isRequestPinShortcutSupported) {
+                            Toast.makeText(activity, "Your launcher doesn't allow Home Screen shortcuts (check App Info permissions)", Toast.LENGTH_LONG).show()
+                            return@post
+                        }
+                        val iconObj = if (iconBmp != null) {
+                            android.graphics.drawable.Icon.createWithAdaptiveBitmap(iconBmp)
+                        } else {
+                            android.graphics.drawable.Icon.createWithResource(app, R.mipmap.ic_launcher)
+                        }
+                        val scInfo = android.content.pm.ShortcutInfo.Builder(app, scId)
+                            .setShortLabel(cleanName.take(20))
+                            .setLongLabel("Chat with $cleanName")
+                            .setIcon(iconObj)
+                            .setIntent(launchIntent)
+                            .build()
+
+                        val alreadyPinned = try { sm.pinnedShortcuts.any { it.id == scId } } catch (_: Throwable) { false }
+                        if (alreadyPinned) {
+                            try { sm.updateShortcuts(listOf(scInfo)) } catch (_: Throwable) {}
+                            Toast.makeText(activity, "$cleanName shortcut is already on Home Screen (updated!)", Toast.LENGTH_SHORT).show()
+                        } else {
+                            val ok = sm.requestPinShortcut(scInfo, null)
+                            if (ok) {
+                                Toast.makeText(activity, "Adding $cleanName shortcut to Home Screen...", Toast.LENGTH_SHORT).show()
+                            } else {
+                                Toast.makeText(activity, "Allow 'Create Home screen shortcuts' in App Info > Permissions", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    } else {
+                        @Suppress("DEPRECATION")
+                        val addIntent = Intent("com.android.launcher.action.INSTALL_SHORTCUT").apply {
+                            putExtra(Intent.EXTRA_SHORTCUT_INTENT, launchIntent)
+                            putExtra(Intent.EXTRA_SHORTCUT_NAME, cleanName.take(20))
+                            if (iconBmp != null) putExtra(Intent.EXTRA_SHORTCUT_ICON, iconBmp)
+                            putExtra("duplicate", false)
+                        }
+                        activity.sendBroadcast(addIntent)
+                        Toast.makeText(activity, "Chat shortcut added to Home Screen!", Toast.LENGTH_SHORT).show()
+                    }
+                } catch (_: Throwable) {
+                    Toast.makeText(activity, "Could not add Home Screen shortcut — check launcher permissions", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
     }
 
     // ================= ZERO-BUG END-TO-END ENCRYPTION (ECDH P-256 + AES-256-GCM + SELF-HEALING RESEND) =================
@@ -1849,9 +1984,25 @@ internal object NovaChatEngine {
     }
 
     internal fun processSingleInboxPacket(app: Context, myUid: String, inboxRef: DatabaseReference, ch: DataSnapshot) {
+        synchronized(inboxPacketLock) {
+            processSingleInboxPacketLocked(app, myUid, inboxRef, ch)
+        }
+    }
+
+    private fun processSingleInboxPacketLocked(app: Context, myUid: String, inboxRef: DatabaseReference, ch: DataSnapshot) {
         val pktKey = ch.key.orEmpty()
         val rawMap = ch.value as? Map<*, *> ?: return
         val now = System.currentTimeMillis()
+        if (pktKey.isNotBlank()) {
+            val prevDone = consumedInboxPktKeys[pktKey] ?: 0L
+            if (prevDone > 0L && (now - prevDone) < 15_000L) return
+            if (consumedInboxPktKeys.size > 240) {
+                val cutoff = now - 30_000L
+                for ((k, t) in consumedInboxPktKeys.entries) {
+                    if (t < cutoff) consumedInboxPktKeys.remove(k)
+                }
+            }
+        }
         val rawType = rawMap["type"]?.toString()?.uppercase(Locale.ENGLISH).orEmpty()
         val rawFromUid = rawMap["fromUid"]?.toString()?.trim().orEmpty()
         if (rawFromUid.isBlank() || rawFromUid == myUid) {
@@ -1864,26 +2015,42 @@ internal object NovaChatEngine {
         val map: Map<*, *> = if (isE2eePacket) {
             val decrypted = decryptBridgeEnvelopeForMe(app, myUid, rawMap)
             if (decrypted == null) {
+                // CRITICAL: If our local E2EE identity isn't ready yet (cold start / auth init),
+                // NEVER delete the packet from Firebase — leave it queued safely for the next pull!
+                val myIdentity = getOrCreateMyE2eeIdentity(app) ?: return
                 val failedMsgId = rawMap["msgId"]?.toString()?.trim().orEmpty()
-                if (rawType == "MSG" && failedMsgId.isNotBlank() && e2eeResendRequestedIds.add(failedMsgId)) {
-                    val (myPub, myKid) = getMyE2eePublicKeyAndId(app)
-                    if (myPub.isNotBlank()) {
-                        try { NovaFriendZone.pushMyProfileAndPresence(app, force = true) } catch (_: Throwable) {}
-                        pushEphemeralBridgePacket(
-                            targetUid = rawFromUid,
-                            pktId = "rekey_${failedMsgId}_$now",
-                            payload = hashMapOf<String, Any>(
-                                "type" to "E2EE_RESEND_REQ",
-                                "fromUid" to myUid,
-                                "msgId" to failedMsgId,
-                                "newPubKey" to myPub,
-                                "newKeyId" to myKid,
-                                "tsMs" to now
-                            )
-                        )
+                if (rawType == "MSG" && failedMsgId.isNotBlank()) {
+                    if (e2eeResendRequestedIds.add(failedMsgId)) {
+                        val myPub = myIdentity.pubB64
+                        val myKid = myIdentity.keyId
+                        if (myPub.isNotBlank()) {
+                            try { NovaFriendZone.pushMyProfileAndPresence(app, force = true) } catch (_: Throwable) {}
+                            pushEphemeralBridgePacket(
+                                targetUid = rawFromUid,
+                                pktId = "rekey_${failedMsgId}_$now",
+                                payload = hashMapOf<String, Any>(
+                                    "type" to "E2EE_RESEND_REQ",
+                                    "fromUid" to myUid,
+                                    "msgId" to failedMsgId,
+                                    "newPubKey" to myPub,
+                                    "newKeyId" to myKid,
+                                    "tsMs" to now
+                                )
+                            ) { reqOk, _ ->
+                                if (reqOk) {
+                                    if (pktKey.isNotBlank()) try { inboxRef.child(pktKey).removeValue() } catch (_: Throwable) {}
+                                } else {
+                                    // Retry later if network failed while requesting resend
+                                    e2eeResendRequestedIds.remove(failedMsgId)
+                                }
+                            }
+                        }
+                    } else if (pktKey.isNotBlank()) {
+                        try { inboxRef.child(pktKey).removeValue() } catch (_: Throwable) {}
                     }
+                } else if (pktKey.isNotBlank()) {
+                    try { inboxRef.child(pktKey).removeValue() } catch (_: Throwable) {}
                 }
-                if (pktKey.isNotBlank()) try { inboxRef.child(pktKey).removeValue() } catch (_: Throwable) {}
                 return
             }
             decrypted
@@ -1896,6 +2063,7 @@ internal object NovaChatEngine {
         val fromName = map["fromName"]?.toString()?.trim().orEmpty().ifBlank { rawMap["fromName"]?.toString()?.trim().orEmpty() }
         val fKey = safeKey(fromUid)
         val curList = getLocalMessagesWith(app, fKey).toMutableList()
+        var diskWriteSucceeded = true
         when (type) {
             "MSG" -> {
                 val msgId = map["msgId"]?.toString().orEmpty().ifBlank { pktKey }
@@ -1975,8 +2143,7 @@ internal object NovaChatEngine {
                     )
                     if (mType == "IG_PROCESSING") NovaIgBridge.igProcessingMsgIds.add(msgId)
                     curList.add(msg)
-                    if (isAppInForeground) saveLocalMessagesWith(app, fKey, curList)
-                    else saveLocalMessagesImmediatelySync(app, fKey, curList)
+                    diskWriteSucceeded = saveLocalMessagesImmediatelySync(app, fKey, curList)
                     if (!isVo && mUrl.startsWith("http")) {
                         val shouldAutoDl = (mType == "STICKER" && msg.mediaLocalPath.isBlank()) ||
                             (mType == "IMAGE" && mSize in 0L..(3L * 1024L * 1024L)) ||
@@ -2075,9 +2242,8 @@ internal object NovaChatEngine {
                     )
                     if (patched != old) {
                         curList[existingIdx] = patched
-                        // CRITICAL: Use synchronous disk write in background so Android process suspend NEVER drops a morphed IG Reel!
-                        if (isAppInForeground) saveLocalMessagesWith(app, fKey, curList)
-                        else saveLocalMessagesImmediatelySync(app, fKey, curList)
+                        // Always commit atomically to disk before deleting the packet from Firebase inbox!
+                        diskWriteSucceeded = saveLocalMessagesImmediatelySync(app, fKey, curList)
                         if (!patched.isViewOnce && patched.mediaUrl.startsWith("http") && patched.mediaLocalPath.isBlank()) {
                             val shouldAutoDl = patched.mediaType == "STICKER" ||
                                 patched.mediaType == "VOICE" ||
@@ -2462,8 +2628,9 @@ internal object NovaChatEngine {
                 }
             }
         }
-        // Delete packet from Firebase ephemeral inbox immediately after local save!
-        if (pktKey.isNotBlank()) {
+        // Delete packet from Firebase ephemeral inbox ONLY AFTER confirmed local save!
+        if (diskWriteSucceeded && pktKey.isNotBlank()) {
+            consumedInboxPktKeys[pktKey] = now
             try { inboxRef.child(pktKey).removeValue() } catch (_: Throwable) {}
         }
     }
@@ -2495,8 +2662,9 @@ internal object NovaChatEngine {
     internal fun attachEphemeralChatBridgeListener(ctx: Context) {
         val myUid = resolveMyUid(ctx)
         if (myUid.isBlank()) return
-        if (chatBridgeAttachedUid == myUid && chatInboxChildListener != null) return
         val app = ctx.applicationContext
+        try { FirebaseDatabase.getInstance().goOnline() } catch (_: Throwable) {}
+        if (chatBridgeAttachedUid == myUid && chatInboxChildListener != null) return
         val inboxRef = getChatInboxRefForUid(myUid) ?: return
 
         detachEphemeralChatBridgeListener()
@@ -2505,18 +2673,29 @@ internal object NovaChatEngine {
 
         val listener = object : ChildEventListener {
             override fun onChildAdded(snapshot: DataSnapshot, previousChildName: String?) {
-                try { processSingleInboxPacket(app, myUid, inboxRef, snapshot) } catch (_: Throwable) {}
+                inboxSyncExec.execute {
+                    try { processSingleInboxPacket(app, myUid, inboxRef, snapshot) } catch (_: Throwable) {}
+                }
             }
             override fun onChildChanged(snapshot: DataSnapshot, previousChildName: String?) {
-                try { processSingleInboxPacket(app, myUid, inboxRef, snapshot) } catch (_: Throwable) {}
+                inboxSyncExec.execute {
+                    try { processSingleInboxPacket(app, myUid, inboxRef, snapshot) } catch (_: Throwable) {}
+                }
             }
             override fun onChildRemoved(snapshot: DataSnapshot) {}
             override fun onChildMoved(snapshot: DataSnapshot, previousChildName: String?) {}
-            override fun onCancelled(error: DatabaseError) {}
+            override fun onCancelled(error: DatabaseError) {
+                if (chatInboxChildListener === this) {
+                    chatInboxChildListener = null
+                    chatBridgeAttachedUid = ""
+                }
+            }
         }
         chatInboxRef = inboxRef
         chatInboxChildListener = listener
         inboxRef.addChildEventListener(listener)
+        // Immediately pull any queued offline backlog server-first so stale local cache never hides messages!
+        forcePullChatInboxOnce(app)
     }
 
     internal fun forcePullChatInboxOnce(ctx: Context) {
@@ -2525,63 +2704,69 @@ internal object NovaChatEngine {
         val myUid = resolveMyUid(ctx)
         if (myUid.isBlank()) return
         val app = ctx.applicationContext
+        try { FirebaseDatabase.getInstance().goOnline() } catch (_: Throwable) {}
         val inboxRef = getChatInboxRefForUid(myUid) ?: return
-        inboxRef.addListenerForSingleValueEvent(object : ValueEventListener {
-            override fun onDataChange(snapshot: DataSnapshot) {
-                for (ch in snapshot.children) {
-                    try { processSingleInboxPacket(app, myUid, inboxRef, ch) } catch (_: Throwable) {}
+        inboxRef.get().addOnCompleteListener(inboxSyncExec) { task ->
+            if (task.isSuccessful) {
+                val snap = task.result
+                if (snap != null) {
+                    for (ch in snap.children) {
+                        try { processSingleInboxPacket(app, myUid, inboxRef, ch) } catch (_: Throwable) {}
+                    }
                 }
+            } else {
+                // Fallback if .get() hit a transient timeout while realtime socket still has cached children
+                inboxRef.addListenerForSingleValueEvent(object : ValueEventListener {
+                    override fun onDataChange(snapshot: DataSnapshot) {
+                        inboxSyncExec.execute {
+                            for (ch in snapshot.children) {
+                                try { processSingleInboxPacket(app, myUid, inboxRef, ch) } catch (_: Throwable) {}
+                            }
+                        }
+                    }
+                    override fun onCancelled(error: DatabaseError) {}
+                })
             }
-            override fun onCancelled(error: DatabaseError) {}
-        })
+        }
     }
 
     /**
-     * Synchronous inbox pull for background push / killed-app wake:
-     * Waits up to [timeoutMs] for Firebase chatInbox to deliver & decrypt pending E2EE packets
-     * and flushes updated chat files to disk immediately before Android suspends the process!
+     * Synchronous server-first inbox pull for background push / killed-app wake:
+     * Uses Firebase `.get()` (server-first, bypassing stale empty offline cache!) and waits up to
+     * [timeoutMs] for pending E2EE packets to decrypt & commit atomically to disk before suspension.
      */
-    fun forcePullChatInboxBlockingSync(ctx: Context, timeoutMs: Long = 3600L): Int {
+    fun forcePullChatInboxBlockingSync(ctx: Context, timeoutMs: Long = 4200L): Int {
         val app = ctx.applicationContext
         if (Looper.myLooper() == Looper.getMainLooper()) {
             forcePullChatInboxOnce(app)
             return 0
         }
         try { com.google.firebase.FirebaseApp.initializeApp(app) } catch (_: Throwable) {}
+        try { FirebaseDatabase.getInstance().goOnline() } catch (_: Throwable) {}
         val myUid = resolveMyUid(app)
         if (myUid.isBlank()) return 0
         val inboxRef = getChatInboxRefForUid(myUid) ?: return 0
         val latch = CountDownLatch(1)
         var processedCount = 0
-        val touchedFriends = LinkedHashSet<String>()
         try {
-            inboxRef.addListenerForSingleValueEvent(object : ValueEventListener {
-                override fun onDataChange(snapshot: DataSnapshot) {
-                    try {
-                        for (ch in snapshot.children) {
-                            val map = ch.value as? Map<*, *>
-                            val fromU = map?.get("fromUid")?.toString()?.trim().orEmpty()
-                            if (fromU.isNotBlank()) touchedFriends.add(safeKey(fromU))
-                            try {
-                                processSingleInboxPacket(app, myUid, inboxRef, ch)
-                                processedCount++
-                            } catch (_: Throwable) {}
+            inboxRef.get().addOnCompleteListener(inboxSyncExec) { task ->
+                try {
+                    if (task.isSuccessful) {
+                        val snap = task.result
+                        if (snap != null) {
+                            for (ch in snap.children) {
+                                try {
+                                    processSingleInboxPacket(app, myUid, inboxRef, ch)
+                                    processedCount++
+                                } catch (_: Throwable) {}
+                            }
                         }
-                        for (fk in touchedFriends) {
-                            try {
-                                val cur = getLocalMessagesWith(app, fk)
-                                if (cur.isNotEmpty()) saveLocalMessagesImmediatelySync(app, fk, cur)
-                            } catch (_: Throwable) {}
-                        }
-                    } finally {
-                        latch.countDown()
                     }
-                }
-                override fun onCancelled(error: DatabaseError) {
+                } finally {
                     latch.countDown()
                 }
-            })
-            latch.await(timeoutMs.coerceIn(1000L, 6000L), TimeUnit.MILLISECONDS)
+            }
+            latch.await(timeoutMs.coerceIn(1500L, 6500L), TimeUnit.MILLISECONDS)
         } catch (_: Throwable) {}
         return processedCount
     }
@@ -2666,38 +2851,45 @@ internal object NovaChatEngine {
             return msg
         }
 
-        // Fire High-Priority Push IMMEDIATELY in parallel on dedicated chatPushExec (ZERO wait behind Firebase WebSocket!)
         val pushPreviewText = cleanText.ifBlank {
             if (msg.roomInviteCode.isNotBlank()) "Live Room Invite: ${msg.roomInviteName.ifBlank { msg.roomInviteCode }}" else ""
         }
-        triggerVercelChatPushAsync(
-            app = app,
-            friend = friend,
-            msgId = msgId,
-            text = pushPreviewText,
-            song = song,
-            tsMs = now,
-            isAiReply = false,
-            roomInviteCode = msg.roomInviteCode,
-            roomInviteName = msg.roomInviteName
-        )
 
         // 100% off-thread Firebase RTDB bridge dispatch so the Send tap frame stays locked at 144Hz!
+        // Fire High-Priority Push ONLY AFTER Firebase chatInbox commit succeeds so background push wake
+        // is guaranteed to find the E2EE packet waiting on the server (ZERO push-vs-RTDB race)!
         ioExec.execute {
             try { touchMyPresenceNow(app) } catch (_: Throwable) {}
             pushEphemeralBridgePacket(friend.uid, msgId, payload) { ok, err ->
                 if (ok) {
+                    triggerVercelChatPushAsync(
+                        app = app,
+                        friend = friend,
+                        msgId = msgId,
+                        text = pushPreviewText,
+                        song = song,
+                        tsMs = now,
+                        isAiReply = false,
+                        roomInviteCode = msg.roomInviteCode,
+                        roomInviteName = msg.roomInviteName
+                    )
                     val key = scopedChatKey(app, fKey)
-                    val mem = localChatsMem[key]
-                    if (mem != null) {
-                        val idx = mem.indexOfLast { it.id == msgId }
-                        if (idx >= 0 && !mem[idx].sentToCloud) {
-                            val patched = mem[idx].copy(sentToCloud = true)
-                            mem[idx] = patched
-                            scheduleChatFileWrite(app, key)
-                            // O(1) single-icon tick update (ZERO renderChatMessages rebuild/diff!)
-                            dispatchStatusTickO1(fKey, msgId, patched.deliveredAtMs, patched.readAtMs, true)
+                    var updatedPatched: DirectChatMessage? = null
+                    synchronized(chatFileIoLock) {
+                        val mem = localChatsMem[key]
+                        if (mem != null) {
+                            val idx = mem.indexOfLast { it.id == msgId }
+                            if (idx >= 0 && !mem[idx].sentToCloud) {
+                                val patched = mem[idx].copy(sentToCloud = true)
+                                mem[idx] = patched
+                                updatedPatched = patched
+                            }
                         }
+                    }
+                    updatedPatched?.let { patched ->
+                        scheduleChatFileWrite(app, key)
+                        // O(1) single-icon tick update (ZERO renderChatMessages rebuild/diff!)
+                        dispatchStatusTickO1(fKey, msgId, patched.deliveredAtMs, patched.readAtMs, true)
                     }
                 } else {
                     mainHandler.post {
@@ -6236,6 +6428,21 @@ internal class FzGlyph(private val kind: String, tint: Int) : Drawable() {
                 }, fill)
                 canvas.drawCircle(18.4f, 5.6f, 1.35f, fill)
                 canvas.drawCircle(5.6f, 18.4f, 1.15f, fill)
+            }
+            "shortcut_home" -> {
+                canvas.drawPath(Path().apply {
+                    moveTo(13.2f, 4.6f); lineTo(6.8f, 4.6f)
+                    quadTo(4.4f, 4.6f, 4.4f, 7.0f)
+                    lineTo(4.4f, 17.2f)
+                    quadTo(4.4f, 19.6f, 6.8f, 19.6f)
+                    lineTo(17.0f, 19.6f)
+                    quadTo(19.4f, 19.6f, 19.4f, 17.2f)
+                    lineTo(19.4f, 10.8f)
+                }, stroke)
+                canvas.drawLine(11.2f, 12.8f, 19.4f, 4.6f, stroke)
+                canvas.drawPath(Path().apply {
+                    moveTo(14.4f, 4.6f); lineTo(19.4f, 4.6f); lineTo(19.4f, 9.6f)
+                }, stroke)
             }
         }
         canvas.restore()

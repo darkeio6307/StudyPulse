@@ -1487,13 +1487,13 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        // 3.4s Animated NovaPulse Launch Splash + Full Engine Warm-up (Wallpapers, 400 Stickers, iOS Emojis, TLS)
-        // Automatically skipped if launched directly from a stacked chat notification so chat opens in 0ms!
-        if (intent?.getStringExtra("open_chat_friend_uid").isNullOrBlank()) {
+        // Fast 850ms Animated NovaPulse Launch Splash — skipped instantly for Chat Shortcuts & Chat Notifications!
+        val isDirectChatLaunch = extractDirectChatLaunchParams(intent) != null
+        if (!isDirectChatLaunch) {
             safeRun("launchSplash") {
                 unlockHighRefreshRate()
                 isLaunchSplashShowing = true
-                NovaChatEngine.showNovaPulseLaunchSplash(this, minDurationMs = 3400L) {
+                NovaChatEngine.showNovaPulseLaunchSplash(this, minDurationMs = 850L) {
                     isLaunchSplashShowing = false
                     if (uiInitialized && !isFinishing && !isDestroyed) {
                         NovaPremiumSystem.checkAndShowPendingGiftCard(this)
@@ -1603,13 +1603,16 @@ class MainActivity : AppCompatActivity() {
             safeRun("switchTabMusic") { switchTab(2) }
             safeRun("onlyMusicDeepLinks") {
                 val u = intent?.data
-                if (u != null && (
+                if (extractDirectChatLaunchParams(intent) != null ||
+                    intent?.getBooleanExtra("open_friend_zone", false) == true ||
+                    (u != null && (
                         u.host.equals("room", true) || u.host.equals("playlist", true) || u.host.equals("song", true) ||
                         u.host.equals("premium_submit", true) || u.host.equals("premium", true) ||
                         u.host.equals("admin_payments", true) || u.host.equals("quiz", true) ||
+                        u.host.equals("direct_chat", true) ||
                         !u.getQueryParameter("room").isNullOrBlank() || !u.getQueryParameter("playlist").isNullOrBlank() ||
                         !u.getQueryParameter("song").isNullOrBlank() || !u.getQueryParameter("s").isNullOrBlank()
-                    )
+                    ))
                 ) {
                     handleWidgetLaunchIntent(intent)
                 }
@@ -1644,11 +1647,13 @@ class MainActivity : AppCompatActivity() {
             }
             safeRun("widgetIntent") { handleWidgetLaunchIntent(intent) }
             safeRun("weather") { fetchAndDisplayWeather(showErrorToast = false, forceNetwork = false) }
-            mainHandler.postDelayed({
-                if (uiInitialized && !isFinishing && !isDestroyed && !isOnlyMusicModeEnabled()) {
-                    maybeShowStartupPopupNews()
-                }
-            }, 950L)
+            if (!isDirectChatLaunch) {
+                mainHandler.postDelayed({
+                    if (uiInitialized && !isFinishing && !isDestroyed && !isOnlyMusicModeEnabled()) {
+                        maybeShowStartupPopupNews()
+                    }
+                }, 950L)
+            }
             if (isCacheExpired("update_check_ts", 6L * 3_600_000L)) {
                 mainHandler.postDelayed({
                     if (uiInitialized && !isFinishing && !isDestroyed && !isOnlyMusicModeEnabled()) {
@@ -6639,19 +6644,8 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        if (loginOverlay == null) {
-            loginOverlay = NovaCloudHub.buildGoogleLoginOverlay(
-                activity = this,
-                rootFrame = rootFrame,
-                onLaunchGoogleSignIn = {
-                    val signInIntent = NovaCloudHub.buildGoogleSignInIntent(this)
-                    if (signInIntent != null) {
-                        googleSignInLauncher.launch(signInIntent)
-                    } else {
-                        Toast.makeText(this, "Google Sign-In unavailable on this device", Toast.LENGTH_LONG).show()
-                    }
-                }
-            )
+        if (!NovaCloudHub.isSignedIn()) {
+            ensureLoginOverlay()
         }
 
         syncCloudAuthUiState()
@@ -7499,15 +7493,34 @@ class MainActivity : AppCompatActivity() {
         hideOverlayClean(liveRoomsOverlay)
     }
 
+    private fun ensureLoginOverlay(): FrameLayout? {
+        loginOverlay?.let { return it }
+        val rootFrame = fullPlayerOverlay.parent as? FrameLayout ?: return null
+        val ov = NovaCloudHub.buildGoogleLoginOverlay(
+            activity = this,
+            rootFrame = rootFrame,
+            onLaunchGoogleSignIn = {
+                val signInIntent = NovaCloudHub.buildGoogleSignInIntent(this)
+                if (signInIntent != null) {
+                    googleSignInLauncher.launch(signInIntent)
+                } else {
+                    Toast.makeText(this, "Google Sign-In unavailable on this device", Toast.LENGTH_LONG).show()
+                }
+            }
+        )
+        loginOverlay = ov
+        return ov
+    }
+
     private fun syncCloudAuthUiState() {
         val user = NovaCloudHub.getCurrentUser()
         val isAdmin = NovaCloudHub.isCurrentUserAdmin()
 
-        loginOverlay?.let { lov ->
-            if (user != null) {
-                hideOverlayClean(lov)
-            } else if (lov.visibility != View.VISIBLE) {
-                showOverlayClean(lov)
+        if (user != null) {
+            loginOverlay?.let { hideOverlayClean(it) }
+        } else {
+            ensureLoginOverlay()?.let { lov ->
+                if (lov.visibility != View.VISIBLE) showOverlayClean(lov)
             }
         }
         btnTopAdmin?.visibility = if (isAdmin) View.VISIBLE else View.GONE
@@ -11621,7 +11634,7 @@ class MainActivity : AppCompatActivity() {
             syncCloudAuthUiState()
             renderDeveloperProfile()
             refreshWidgetsAsync(force = true)
-            loginOverlay?.let { lov -> showOverlayClean(lov) }
+            ensureLoginOverlay()?.let { lov -> showOverlayClean(lov) }
             Toast.makeText(this@MainActivity, "Signed out — Your data is safely vaulted!", Toast.LENGTH_SHORT).show()
         }
     }
@@ -12951,7 +12964,44 @@ class MainActivity : AppCompatActivity() {
     }
     // ================= WIDGET LAUNCH HANDLERS =================
 
+    private fun extractDirectChatLaunchParams(intent: Intent?): Pair<String, String>? {
+        if (intent == null) return null
+        val extraUid = intent.getStringExtra("open_chat_friend_uid")?.trim().orEmpty()
+        if (extraUid.isNotBlank()) {
+            return extraUid to intent.getStringExtra("open_chat_friend_name")?.trim().orEmpty()
+        }
+        val d = intent.data ?: return null
+        if (d.scheme.equals("novapulse", true) && d.host.equals("direct_chat", true)) {
+            val uid = d.getQueryParameter("uid")?.trim().orEmpty()
+            if (uid.isNotBlank()) {
+                return uid to d.getQueryParameter("name")?.trim().orEmpty()
+            }
+        }
+        return null
+    }
+
     private fun handleWidgetLaunchIntent(intent: Intent?) {
+        val directChat = extractDirectChatLaunchParams(intent)
+        if (directChat != null) {
+            val (chatFriendUid, chatFriendName) = directChat
+            intent?.removeExtra("open_chat_friend_uid")
+            intent?.removeExtra("open_chat_friend_name")
+            intent?.removeExtra("from_chat_shortcut")
+            if (intent?.data?.host.equals("direct_chat", true)) {
+                intent?.data = null
+            }
+            ensureFriendZoneInitialized()
+            NovaFriendZone.attachIncomingChatBridgeOnly(this)
+            window.decorView.post {
+                if (!isFinishing && !isDestroyed) {
+                    NovaFriendZone.openChatByUidWhenReady(this, chatFriendUid, chatFriendName) { trk ->
+                        NovaSpotifyTasteEngine.playSearchTrackWithYtRadio(this, trk)
+                    }
+                }
+            }
+            return
+        }
+
         val incomingData = intent?.data
         if (incomingData != null) {
             val scheme = incomingData.scheme?.lowercase(Locale.ENGLISH) ?: ""
@@ -13064,23 +13114,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        val chatFriendUid = intent?.getStringExtra("open_chat_friend_uid")?.trim().orEmpty()
-        if (chatFriendUid.isNotBlank()) {
-            val chatFriendName = intent?.getStringExtra("open_chat_friend_name")?.trim().orEmpty()
-            intent?.removeExtra("open_chat_friend_uid")
-            intent?.removeExtra("open_chat_friend_name")
-            switchTab(2)
-            ensureFriendZoneInitialized()
-            ensureSpotifyMusicUi()?.openFriendZone()
-            mainHandler.postDelayed({
-                if (!isFinishing && !isDestroyed) {
-                    NovaFriendZone.openChatByUidWhenReady(this, chatFriendUid, chatFriendName) { trk ->
-                        NovaSpotifyTasteEngine.playSearchTrackWithYtRadio(this, trk)
-                    }
-                }
-            }, 240L)
-            return
-        }
+
         if (intent?.getBooleanExtra("open_friend_zone", false) == true) {
             intent.removeExtra("open_friend_zone")
             switchTab(2)

@@ -1249,7 +1249,7 @@ internal object NovaChatEngine {
             curList.add(newMsg)
             // Synchronous disk write so killed-app push NEVER loses message before Android suspends process!
             saveLocalMessagesImmediatelySync(app, fKey, curList)
-            if (!isVo && (mType == "IMAGE" || (mType == "STICKER" && cachedIncomingSticker == null) || (mType == "VIDEO" && mFileName.startsWith("igc_"))) && mUrl.startsWith("http")) {
+            if (!isVo && (mType == "IMAGE" || mType == "PDF" || (mType == "STICKER" && cachedIncomingSticker == null) || (mType == "VIDEO" && mFileName.startsWith("igc_"))) && mUrl.startsWith("http")) {
                 downloadMediaMessageLocallyAsync(app, fromUid, newMsg, silent = true)
             }
             if (!isOpenNow) {
@@ -1980,6 +1980,7 @@ internal object NovaChatEngine {
                     if (!isVo && mUrl.startsWith("http")) {
                         val shouldAutoDl = (mType == "STICKER" && msg.mediaLocalPath.isBlank()) ||
                             (mType == "IMAGE" && mSize in 0L..(3L * 1024L * 1024L)) ||
+                            (mType == "PDF" && mSize in 0L..CHAT_RAW_FILE_MAX_BYTES) ||
                             (mType == "VIDEO" && mFileName.startsWith("igc_") && msg.mediaLocalPath.isBlank() && mSize in 0L..(18L * 1024L * 1024L)) ||
                             mType == "VOICE"
                         if (shouldAutoDl) {
@@ -2080,6 +2081,7 @@ internal object NovaChatEngine {
                         if (!patched.isViewOnce && patched.mediaUrl.startsWith("http") && patched.mediaLocalPath.isBlank()) {
                             val shouldAutoDl = patched.mediaType == "STICKER" ||
                                 patched.mediaType == "VOICE" ||
+                                (patched.mediaType == "PDF" && patched.mediaSizeBytes in 0L..CHAT_RAW_FILE_MAX_BYTES) ||
                                 (patched.mediaType == "IMAGE" && patched.mediaSizeBytes in 0L..(3L * 1024L * 1024L)) ||
                                 (patched.mediaType == "VIDEO" && patched.mediaFileName.startsWith("igc_") && patched.mediaSizeBytes in 0L..(18L * 1024L * 1024L))
                             if (shouldAutoDl) {

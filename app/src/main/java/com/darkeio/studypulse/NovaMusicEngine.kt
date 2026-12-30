@@ -628,14 +628,22 @@ object NovaMusicEngine {
     @Volatile
     private var djFxHydrated: Boolean = false
 
+    private data class PlayerAudioFxBundle(
+        val sessionId: Int,
+        var bassBoost: BassBoost? = null,
+        var virtualizer: Virtualizer? = null,
+        var equalizer: Equalizer? = null,
+        var dynamicsObj: Any? = null, // DynamicsProcessing (API 28+)
+        var presetReverb: PresetReverb? = null,
+        var reverbAuxAttached: Boolean = false
+    )
+
     private val audioFxLock = Any()
-    private var audioFxSessionId: Int = -1
-    private var bassBoostFx: BassBoost? = null
-    private var virtualizerFx: Virtualizer? = null
-    private var equalizerFx: Equalizer? = null
-    private var dynamicsFxObj: Any? = null // DynamicsProcessing (API 28+)
-    private var presetReverbFx: PresetReverb? = null
-    private var reverbAuxSessionAttached: Boolean = false
+    private val sessionAudioFxMap = HashMap<Int, PlayerAudioFxBundle>()
+    private var activeAudioFxSessionId: Int = -1
+    @Volatile private var focusDuckMultiplier: Float = 1.0f
+    private var autoUnduckRunnable: Runnable? = null
+    private var focusVolumeRampRunnable: Runnable? = null
 
     // Live 8D 360° Spatial Orbit Engine
     private var orbit8dRunnable: Runnable? = null
@@ -712,9 +720,55 @@ object NovaMusicEngine {
     @Volatile
     private var userExplicitlyPaused: Boolean = false
 
+    private fun cancelFocusDuckTimers() {
+        autoUnduckRunnable?.let { mainHandler.removeCallbacks(it) }
+        autoUnduckRunnable = null
+        focusVolumeRampRunnable?.let { mainHandler.removeCallbacks(it) }
+        focusVolumeRampRunnable = null
+    }
+
+    private fun smoothRampFocusDuckTo(targetMult: Float, durationMs: Int) {
+        focusVolumeRampRunnable?.let { mainHandler.removeCallbacks(it) }
+        focusVolumeRampRunnable = null
+        val target = targetMult.coerceIn(0.15f, 1.0f)
+        val startVal = focusDuckMultiplier
+        if (kotlin.math.abs(target - startVal) < 0.015f) {
+            focusDuckMultiplier = target
+            if (!isCrossfading && !isPeeking && volumeFadeInRunnable == null) {
+                try { player?.let { applyStereoVolWith8d(it, 1.0f) } } catch (_: Throwable) {}
+            }
+            return
+        }
+        val startAt = android.os.SystemClock.uptimeMillis()
+        val durF = durationMs.toFloat().coerceAtLeast(100f)
+        val task = object : Runnable {
+            override fun run() {
+                val p = ((android.os.SystemClock.uptimeMillis() - startAt).toFloat() / durF).coerceIn(0f, 1f)
+                focusDuckMultiplier = (startVal + (target - startVal) * p).coerceIn(0.15f, 1.0f)
+                if (!isCrossfading && !isPeeking && volumeFadeInRunnable == null) {
+                    try { player?.let { applyStereoVolWith8d(it, 1.0f) } } catch (_: Throwable) {}
+                }
+                if (p >= 1f) {
+                    focusVolumeRampRunnable = null
+                } else {
+                    mainHandler.postDelayed(this, 36L)
+                }
+            }
+        }
+        focusVolumeRampRunnable = task
+        mainHandler.post(task)
+    }
+
+    private fun resetFocusDuckForFreshTrack() {
+        cancelFocusDuckTimers()
+        focusDuckMultiplier = 1.0f
+    }
+
     private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         when (focusChange) {
             AudioManager.AUDIOFOCUS_LOSS -> {
+                cancelFocusDuckTimers()
+                focusDuckMultiplier = 1.0f
                 pausedByTransientFocus = false
                 val mp = player
                 if (mp != null && isPlaying) {
@@ -727,6 +781,7 @@ object NovaMusicEngine {
                 }
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                cancelFocusDuckTimers()
                 val mp = player
                 if (mp != null && isPlaying) {
                     try {
@@ -739,24 +794,39 @@ object NovaMusicEngine {
                 }
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
-                try {
-                    player?.let { applyStereoVolWith8d(it, 0.35f) }
-                } catch (_: Exception) {
+                mainHandler.post {
+                    smoothRampFocusDuckTo(0.38f, 180)
+                    autoUnduckRunnable?.let { mainHandler.removeCallbacks(it) }
+                    // Safety auto-unduck: some OEMs drop AUDIOFOCUS_GAIN after short notifications;
+                    // smoothly restore after 3.8s so user never cranks system volume & gets blasted on next song!
+                    val unduck = Runnable {
+                        autoUnduckRunnable = null
+                        if (!pausedByTransientFocus && !userExplicitlyPaused && focusDuckMultiplier < 0.99f) {
+                            smoothRampFocusDuckTo(1.0f, 450)
+                        }
+                    }
+                    autoUnduckRunnable = unduck
+                    mainHandler.postDelayed(unduck, 3800L)
                 }
             }
             AudioManager.AUDIOFOCUS_GAIN -> {
-                try {
-                    player?.let { applyStereoVolWith8d(it, 1.0f) }
-                } catch (_: Exception) {
+                mainHandler.post {
+                    autoUnduckRunnable?.let { mainHandler.removeCallbacks(it) }
+                    autoUnduckRunnable = null
+                    smoothRampFocusDuckTo(1.0f, 320)
                 }
                 if (pausedByTransientFocus && !userExplicitlyPaused) {
                     pausedByTransientFocus = false
                     val mp = player
                     if (mp != null) {
                         try {
+                            ensureAudioFxAttachedSync(mp, preserveOtherSessions = false, initialVolScale = 0f)
+                            try { mp.setVolume(0.02f, 0.02f) } catch (_: Throwable) {}
                             mp.start()
+                            try { mp.setVolume(0.02f, 0.02f) } catch (_: Throwable) {}
                             applyPlaybackSpeedPitchSafely(mp)
                             isPlaying = true
+                            startSmoothVolumeFadeIn(mp, playbackToken.get(), focusAppContext, overrideDurMs = 340)
                             start8dOrbitIfNeeded()
                             notifyState(focusAppContext)
                         } catch (_: Exception) {
@@ -1208,7 +1278,7 @@ object NovaMusicEngine {
                     applyAudioFxToPlayer(mp)
                     applyPlaybackSpeedPitchSafely(mp)
                     if (!dj8dEnabled && !isCrossfading && !isPeeking && volumeFadeInRunnable == null) {
-                        try { mp.setVolume(1.0f, 1.0f) } catch (_: Throwable) {}
+                        try { applyStereoVolWith8d(mp, 1.0f) } catch (_: Throwable) {}
                     }
                 }
             }
@@ -1257,11 +1327,15 @@ object NovaMusicEngine {
         activeSoundPreset = if (isAnyDjFxActive()) FX_CUSTOM else FX_NORMAL
         persistDjFx(app)
         val updatedLive = synchronized(audioFxLock) {
-            val bb = bassBoostFx
+            val bundle = sessionAudioFxMap[activeAudioFxSessionId]
+            val bb = bundle?.bassBoost
             if (bb != null && djBassStrength > 0) {
                 try {
                     if (bb.strengthSupported) bb.setStrength(djBassStrength.toShort())
                     bb.enabled = true
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        updateDynamicsHeadroomApi28(bundle.dynamicsObj)
+                    }
                     true
                 } catch (_: Throwable) { false }
             } else false
@@ -1280,7 +1354,7 @@ object NovaMusicEngine {
         persistDjFx(app)
         val eff = maxOf(djVirtualizerStrength, if (dj8dEnabled) 850 else 0)
         val updatedLive = synchronized(audioFxLock) {
-            val vz = virtualizerFx
+            val vz = sessionAudioFxMap[activeAudioFxSessionId]?.virtualizer
             if (vz != null && eff > 0) {
                 try {
                     if (vz.strengthSupported) vz.setStrength(eff.toShort())
@@ -1306,13 +1380,14 @@ object NovaMusicEngine {
         if (djReverbPreset == 0) {
             try { player?.setAuxEffectSendLevel(0f) } catch (_: Throwable) {}
             synchronized(audioFxLock) {
-                try { presetReverbFx?.enabled = false } catch (_: Throwable) {}
-                try { presetReverbFx?.release() } catch (_: Throwable) {}
-                presetReverbFx = null
-                reverbAuxSessionAttached = false
+                val bundle = sessionAudioFxMap[activeAudioFxSessionId]
+                try { bundle?.presetReverb?.enabled = false } catch (_: Throwable) {}
+                try { bundle?.presetReverb?.release() } catch (_: Throwable) {}
+                bundle?.presetReverb = null
+                bundle?.reverbAuxAttached = false
             }
-        } else if (prevPreset == djReverbPreset && presetReverbFx != null) {
-            try { player?.setAuxEffectSendLevel(djReverbSend) } catch (_: Throwable) {}
+        } else if (prevPreset == djReverbPreset && synchronized(audioFxLock) { sessionAudioFxMap[activeAudioFxSessionId]?.presetReverb != null }) {
+            try { player?.setAuxEffectSendLevel((djReverbSend * focusDuckMultiplier).coerceIn(0f, 1f)) } catch (_: Throwable) {}
         } else {
             player?.let { mp -> playbackExecutor.execute { if (player === mp) applyAudioFxToPlayer(mp) } }
         }
@@ -1340,7 +1415,7 @@ object NovaMusicEngine {
         } else {
             stop8dOrbit()
             if (!isCrossfading && !isPeeking && volumeFadeInRunnable == null) {
-                try { player?.setVolume(1.0f, 1.0f) } catch (_: Throwable) {}
+                try { player?.let { applyStereoVolWith8d(it, 1.0f) } } catch (_: Throwable) {}
             }
         }
         player?.let { mp -> playbackExecutor.execute { if (player === mp) applyAudioFxToPlayer(mp) } }
@@ -1355,10 +1430,11 @@ object NovaMusicEngine {
         djEqBandsMb[bandIdx] = clamped
         activeSoundPreset = if (isAnyDjFxActive()) FX_CUSTOM else FX_NORMAL
         val liveOk = synchronized(audioFxLock) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && dynamicsFxObj != null) {
-                updateDynamicsBandApi28(bandIdx, clamped)
+            val bundle = sessionAudioFxMap[activeAudioFxSessionId]
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && bundle?.dynamicsObj != null) {
+                updateDynamicsBandApi28(bundle.dynamicsObj, bandIdx, clamped)
             } else {
-                val eq = equalizerFx
+                val eq = bundle?.equalizer
                 if (eq != null) {
                     applyMappedBandsToLegacyEq(eq)
                     true
@@ -1459,13 +1535,22 @@ object NovaMusicEngine {
         return l to r
     }
 
-    private fun applyStereoVolWith8d(mp: MediaPlayer, baseVol: Float) {
-        val v = baseVol.coerceIn(0f, 1f)
+    private fun applyStereoVolWith8d(mp: MediaPlayer, baseVol: Float, applyFocusDuck: Boolean = true) {
+        val duck = if (applyFocusDuck) focusDuckMultiplier else 1.0f
+        val v = (baseVol * duck).coerceIn(0f, 1f)
         if (!dj8dEnabled) {
             mp.setVolume(v, v)
         } else {
             val (lg, rg) = compute8dStereoGains()
             mp.setVolume((v * lg).coerceIn(0f, 1f), (v * rg).coerceIn(0f, 1f))
+        }
+        // Keep wet aux reverb send scaled cleanly with fade-in / crossfade / ducking (zero loud reverb pop!)
+        if (djReverbPreset > 0 && djReverbSend > 0.02f) {
+            val sid = try { mp.audioSessionId } catch (_: Throwable) { -1 }
+            val hasAux = sid > 0 && synchronized(audioFxLock) { sessionAudioFxMap[sid]?.reverbAuxAttached == true }
+            if (hasAux) {
+                try { mp.setAuxEffectSendLevel((djReverbSend * v).coerceIn(0f, 1f)) } catch (_: Throwable) {}
+            }
         }
     }
 
@@ -1490,8 +1575,7 @@ object NovaMusicEngine {
                 val mp = player
                 if (mp != null && !isPeeking && !isCrossfading && volumeFadeInRunnable == null && !pausedByTransientFocus) {
                     try {
-                        val (lg, rg) = compute8dStereoGains()
-                        mp.setVolume(lg, rg)
+                        applyStereoVolWith8d(mp, 1.0f)
                     } catch (_: Throwable) {}
                 }
                 mainHandler.postDelayed(this, 48L)
@@ -1506,77 +1590,133 @@ object NovaMusicEngine {
         orbit8dRunnable = null
     }
 
-    // ---- Hardware Effect Lifecycle (Session-Guarded so old-player cleanup NEVER kills active FX!) ----
+    // ---- Session-Isolated Hardware Effect Lifecycle (Crossfade-Safe: never kills fading-out song's limiter!) ----
+    private fun disposeAudioFxBundleLocked(bundle: PlayerAudioFxBundle) {
+        try { bundle.bassBoost?.release() } catch (_: Throwable) {}
+        try { bundle.virtualizer?.release() } catch (_: Throwable) {}
+        try { bundle.equalizer?.release() } catch (_: Throwable) {}
+        try { bundle.presetReverb?.release() } catch (_: Throwable) {}
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            releaseDynamicsObjApi28(bundle.dynamicsObj)
+        }
+        bundle.bassBoost = null
+        bundle.virtualizer = null
+        bundle.equalizer = null
+        bundle.presetReverb = null
+        bundle.dynamicsObj = null
+        bundle.reverbAuxAttached = false
+    }
+
     private fun releaseAudioFx(expectedSessionId: Int = -1) {
         synchronized(audioFxLock) {
-            if (expectedSessionId != -1 && audioFxSessionId != expectedSessionId) return
-            if (reverbAuxSessionAttached) {
+            if (expectedSessionId != -1) {
+                val removed = sessionAudioFxMap.remove(expectedSessionId)
+                if (removed != null) {
+                    if (removed.reverbAuxAttached && expectedSessionId == activeAudioFxSessionId) {
+                        try { player?.setAuxEffectSendLevel(0f) } catch (_: Throwable) {}
+                    }
+                    disposeAudioFxBundleLocked(removed)
+                }
+                if (activeAudioFxSessionId == expectedSessionId) {
+                    activeAudioFxSessionId = -1
+                }
+            } else {
                 try { player?.setAuxEffectSendLevel(0f) } catch (_: Throwable) {}
-                reverbAuxSessionAttached = false
+                for (b in sessionAudioFxMap.values) {
+                    disposeAudioFxBundleLocked(b)
+                }
+                sessionAudioFxMap.clear()
+                activeAudioFxSessionId = -1
             }
-            try { bassBoostFx?.release() } catch (_: Throwable) {}
-            try { virtualizerFx?.release() } catch (_: Throwable) {}
-            try { equalizerFx?.release() } catch (_: Throwable) {}
-            try { presetReverbFx?.release() } catch (_: Throwable) {}
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                releaseDynamicsApi28()
-            }
-            bassBoostFx = null
-            virtualizerFx = null
-            equalizerFx = null
-            presetReverbFx = null
-            dynamicsFxObj = null
-            audioFxSessionId = -1
         }
     }
 
     @androidx.annotation.RequiresApi(Build.VERSION_CODES.P)
-    private fun releaseDynamicsApi28() {
-        try { (dynamicsFxObj as? DynamicsProcessing)?.release() } catch (_: Throwable) {}
+    private fun releaseDynamicsObjApi28(obj: Any?) {
+        try { (obj as? DynamicsProcessing)?.release() } catch (_: Throwable) {}
+    }
+
+    private fun computeDjHeadroomDb(): Float {
+        var maxPosMb = 0
+        for (mb in djEqBandsMb) {
+            if (mb > maxPosMb) maxPosMb = mb
+        }
+        val eqCut = (maxPosMb.toFloat() / 100f) * 0.55f
+        val bassCut = (djBassStrength.coerceIn(0, 1000).toFloat() / 1000f) * 2.2f
+        return -(eqCut + bassCut).coerceIn(0f, 7.0f)
     }
 
     @androidx.annotation.RequiresApi(Build.VERSION_CODES.P)
-    private fun applyDynamicsProcessingApi28(sessionId: Int): Boolean {
+    private fun updateDynamicsHeadroomApi28(obj: Any?) {
+        val dp = obj as? DynamicsProcessing ?: return
+        try { dp.setInputGainAllChannelsTo(computeDjHeadroomDb()) } catch (_: Throwable) {}
+    }
+
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.P)
+    private fun createDynamicsProcessingApi28(sessionId: Int): Any? {
         return try {
             val needEq = djEqBandsMb.any { it != 0 }
-            val needLim = djLimiterEnabled && isAnyDjFxActive()
-            if (!needEq && !needLim) return false
+            val needLeveler = djLimiterEnabled
+            if (!needEq && !needLeveler) return null
             val eqCfg = DynamicsProcessing.Eq(true, true, 10)
             for (i in 0 until 10) {
                 val gainDb = (djEqBandsMb[i].toFloat() / 100f).coerceIn(-10f, 10f)
                 eqCfg.setBand(i, DynamicsProcessing.EqBand(true, DJ_EQ_CUTOFFS_HZ[i], gainDb))
             }
-            val limCfg = DynamicsProcessing.Limiter(
-                needLim, needLim, 0,
-                2.0f, 60.0f, 8.0f, -1.5f, 0.0f
-            )
-            val cfg = DynamicsProcessing.Config.Builder(
+            val builder = DynamicsProcessing.Config.Builder(
                 DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
                 2,
                 true, 10,
+                needLeveler, if (needLeveler) 1 else 0,
                 false, 0,
-                false, 0,
-                needLim
+                needLeveler
             )
                 .setPreEqAllChannelsTo(eqCfg)
-                .setLimiterAllChannelsTo(limCfg)
-                .build()
-            val dp = DynamicsProcessing(0, sessionId, cfg)
+                .setInputGainAllChannelsTo(computeDjHeadroomDb())
+
+            if (needLeveler) {
+                // Studio Anti-Blast Loudness Leveler:
+                // Gently tames hot/loudly-mastered tracks above -14 dBFS (2.4:1 soft-knee)
+                // while leaving quiet acoustic tracks natural (0 dB makeup), + -2.5 dBFS peak limiter!
+                val mbcCfg = DynamicsProcessing.Mbc(true, true, 1)
+                mbcCfg.setBand(
+                    0,
+                    DynamicsProcessing.MbcBand(
+                        true,
+                        20000f,
+                        15.0f,
+                        220.0f,
+                        2.4f,
+                        -14.0f,
+                        6.0f,
+                        -90.0f,
+                        1.0f,
+                        0.0f,
+                        0.0f
+                    )
+                )
+                builder.setMbcAllChannelsTo(mbcCfg)
+                val limCfg = DynamicsProcessing.Limiter(
+                    true, true, 0,
+                    1.5f, 65.0f, 10.0f, -2.5f, 0.0f
+                )
+                builder.setLimiterAllChannelsTo(limCfg)
+            }
+            val dp = DynamicsProcessing(0, sessionId, builder.build())
             dp.enabled = true
-            dynamicsFxObj = dp
-            true
+            dp
         } catch (_: Throwable) {
-            dynamicsFxObj = null
-            false
+            null
         }
     }
 
     @androidx.annotation.RequiresApi(Build.VERSION_CODES.P)
-    private fun updateDynamicsBandApi28(bandIdx: Int, gainMb: Int): Boolean {
-        val dp = dynamicsFxObj as? DynamicsProcessing ?: return false
+    private fun updateDynamicsBandApi28(obj: Any?, bandIdx: Int, gainMb: Int): Boolean {
+        val dp = obj as? DynamicsProcessing ?: return false
         return try {
             val gainDb = (gainMb.toFloat() / 100f).coerceIn(-10f, 10f)
             dp.setPreEqBandAllChannelsTo(bandIdx, DynamicsProcessing.EqBand(true, DJ_EQ_CUTOFFS_HZ[bandIdx], gainDb))
+            dp.setInputGainAllChannelsTo(computeDjHeadroomDb())
             true
         } catch (_: Throwable) { false }
     }
@@ -1617,28 +1757,68 @@ object NovaMusicEngine {
         } catch (_: Throwable) {}
     }
 
-    private fun applyAudioFxToPlayer(mp: MediaPlayer) {
+    private fun ensureAudioFxAttachedSync(mp: MediaPlayer, preserveOtherSessions: Boolean = false, initialVolScale: Float = 0f) {
+        val sid = try { mp.audioSessionId } catch (_: Throwable) { -1 }
+        if (sid <= 0) return
+        val needsBuild = synchronized(audioFxLock) {
+            if (sessionAudioFxMap.containsKey(sid)) {
+                if (player === mp) activeAudioFxSessionId = sid
+                false
+            } else {
+                true
+            }
+        }
+        if (needsBuild) {
+            applyAudioFxToPlayer(mp, preserveOtherSessions = preserveOtherSessions, initialVolScale = initialVolScale)
+        }
+    }
+
+    private fun applyAudioFxToPlayer(mp: MediaPlayer, preserveOtherSessions: Boolean = false, initialVolScale: Float = 1.0f) {
         val sessionId = try { mp.audioSessionId } catch (_: Throwable) { -1 }
         if (sessionId <= 0) return
-        releaseAudioFx()
-        if (!isAnyDjFxActive()) {
-            try { mp.setAuxEffectSendLevel(0f) } catch (_: Throwable) {}
-            return
-        }
-        synchronized(audioFxLock) {
-            audioFxSessionId = sessionId
+        val fadingSid = try { fadingOutPlayer?.audioSessionId ?: -1 } catch (_: Throwable) { -1 }
+        val stagedSid = try { stagedNextPlayer?.audioSessionId ?: -1 } catch (_: Throwable) { -1 }
+        val needAnyFx = isAnyDjFxActive() || (djLimiterEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
 
-            // 1. Real 10-Band EQ + Anti-Clip Limiter (API 28+ DynamicsProcessing, seamless Equalizer fallback!)
+        synchronized(audioFxLock) {
+            // Replace only this session's existing FX (and prune stale dead sessions without killing active crossfade/staged FX!)
+            sessionAudioFxMap.remove(sessionId)?.let { disposeAudioFxBundleLocked(it) }
+            if (!preserveOtherSessions) {
+                val iter = sessionAudioFxMap.entries.iterator()
+                while (iter.hasNext()) {
+                    val entry = iter.next()
+                    val k = entry.key
+                    if (k != sessionId && k != fadingSid && k != stagedSid) {
+                        disposeAudioFxBundleLocked(entry.value)
+                        iter.remove()
+                    }
+                }
+            }
+            if (player === mp) {
+                activeAudioFxSessionId = sessionId
+            }
+            if (!needAnyFx) {
+                try { mp.setAuxEffectSendLevel(0f) } catch (_: Throwable) {}
+                return
+            }
+
+            val bundle = PlayerAudioFxBundle(sessionId)
+
+            // 1. Real 10-Band EQ + Studio Anti-Blast Loudness Leveler / Limiter (API 28+ DynamicsProcessing)
             var eqHandledByDp = false
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                eqHandledByDp = applyDynamicsProcessingApi28(sessionId)
+                val dpObj = createDynamicsProcessingApi28(sessionId)
+                if (dpObj != null) {
+                    bundle.dynamicsObj = dpObj
+                    eqHandledByDp = true
+                }
             }
             if (!eqHandledByDp && djEqBandsMb.any { it != 0 }) {
                 try {
                     val eq = Equalizer(0, sessionId)
                     if (eq.numberOfBands >= 3) {
                         applyMappedBandsToLegacyEq(eq)
-                        equalizerFx = eq
+                        bundle.equalizer = eq
                     } else {
                         eq.release()
                     }
@@ -1651,7 +1831,7 @@ object NovaMusicEngine {
                     val bb = BassBoost(0, sessionId)
                     if (bb.strengthSupported) bb.setStrength(djBassStrength.coerceIn(0, 1000).toShort())
                     bb.enabled = true
-                    bassBoostFx = bb
+                    bundle.bassBoost = bb
                 } catch (_: Throwable) {}
             }
 
@@ -1662,11 +1842,11 @@ object NovaMusicEngine {
                     val vz = Virtualizer(0, sessionId)
                     if (vz.strengthSupported) vz.setStrength(effVirt.coerceIn(0, 1000).toShort())
                     vz.enabled = true
-                    virtualizerFx = vz
+                    bundle.virtualizer = vz
                 } catch (_: Throwable) {}
             }
 
-            // 4. Real Club / Hall / Plate Auxiliary Reverb
+            // 4. Real Club / Hall / Plate Auxiliary Reverb (per-session first so crossfade never clashes!)
             if (djReverbPreset > 0 && djReverbSend > 0.02f) {
                 var attached = false
                 try {
@@ -1674,9 +1854,9 @@ object NovaMusicEngine {
                     pr.preset = djReverbPreset.coerceIn(1, 6).toShort()
                     pr.enabled = true
                     mp.attachAuxEffect(pr.id)
-                    mp.setAuxEffectSendLevel(djReverbSend.coerceIn(0f, 1f))
-                    presetReverbFx = pr
-                    reverbAuxSessionAttached = true
+                    mp.setAuxEffectSendLevel((djReverbSend * initialVolScale * focusDuckMultiplier).coerceIn(0f, 1f))
+                    bundle.presetReverb = pr
+                    bundle.reverbAuxAttached = true
                     attached = true
                 } catch (_: Throwable) {}
                 if (!attached) {
@@ -1684,13 +1864,15 @@ object NovaMusicEngine {
                         val pr2 = PresetReverb(0, sessionId)
                         pr2.preset = djReverbPreset.coerceIn(1, 6).toShort()
                         pr2.enabled = true
-                        presetReverbFx = pr2
-                        reverbAuxSessionAttached = false
+                        bundle.presetReverb = pr2
+                        bundle.reverbAuxAttached = false
                     } catch (_: Throwable) {}
                 }
             } else {
                 try { mp.setAuxEffectSendLevel(0f) } catch (_: Throwable) {}
             }
+
+            sessionAudioFxMap[sessionId] = bundle
         }
     }
 
@@ -1859,7 +2041,7 @@ object NovaMusicEngine {
             else -> 260
         }
         try {
-            mp.setVolume(0.0f, 0.0f)
+            applyStereoVolWith8d(mp, 0.0f)
             val startMs = android.os.SystemClock.uptimeMillis()
             val durF = fadeDurMs.toFloat().coerceAtLeast(180f)
             val task = object : Runnable {
@@ -1880,9 +2062,9 @@ object NovaMusicEngine {
                 }
             }
             volumeFadeInRunnable = task
-            mainHandler.postDelayed(task, 36L)
+            mainHandler.postDelayed(task, 32L)
         } catch (_: Throwable) {
-            try { mp.setVolume(1.0f, 1.0f) } catch (_: Throwable) {}
+            try { applyStereoVolWith8d(mp, 1.0f) } catch (_: Throwable) {}
         }
     }
 
@@ -7912,7 +8094,9 @@ Rules:
 
     private fun releasePlayerInstanceAsync(mp: MediaPlayer?) {
         if (mp == null) return
+        val sid = try { mp.audioSessionId } catch (_: Throwable) { -1 }
         playerReleaseExecutor.execute {
+            if (sid > 0) releaseAudioFx(sid)
             try { mp.setOnPreparedListener(null) } catch (_: Exception) {}
             try { mp.setOnCompletionListener(null) } catch (_: Exception) {}
             try { mp.setOnErrorListener(null) } catch (_: Exception) {}
@@ -8012,9 +8196,11 @@ Rules:
                         .setUsage(AudioAttributes.USAGE_MEDIA)
                         .build()
                 )
+                try { mp.setVolume(0.0f, 0.0f) } catch (_: Throwable) {}
                 try { mp.setWakeMode(appContext, PowerManager.PARTIAL_WAKE_LOCK) } catch (_: Throwable) {}
                 setMediaPlayerSourceSafely(mp, appContext, resolved)
                 mp.setOnPreparedListener { readyMp ->
+                    try { readyMp.setVolume(0.0f, 0.0f) } catch (_: Throwable) {}
                     val accepted = synchronized(stagedLock) {
                         if (myStageTok == stageToken.get() && parentToken == playbackToken.get() && stagedNextPlayer === readyMp) {
                             stagedNextTrack = resolved
@@ -8023,7 +8209,17 @@ Rules:
                             true
                         } else false
                     }
-                    if (!accepted) releasePlayerInstanceAsync(readyMp)
+                    if (!accepted) {
+                        releasePlayerInstanceAsync(readyMp)
+                    } else {
+                        // Pre-arm Anti-Blast Leveler & DJ FX on the staged player BEFORE handoff so first frame is 100% leveled!
+                        playbackExecutor.execute {
+                            val stillStaged = synchronized(stagedLock) { stagedNextPlayer === readyMp }
+                            if (stillStaged) {
+                                try { applyAudioFxToPlayer(readyMp, preserveOtherSessions = true, initialVolScale = 0f) } catch (_: Throwable) {}
+                            }
+                        }
+                    }
                 }
                 mp.setOnErrorListener { errMp, _, _ ->
                     val shouldClear = synchronized(stagedLock) {
@@ -8157,11 +8353,19 @@ Rules:
             try { oldMp.setOnErrorListener(null) } catch (_: Exception) {}
         }
 
+        cancelActiveVolumeFadeIn()
         val doFade = fadeDurationMs >= 1000 && oldMp != null
         try {
             attachActivePlayerListeners(appContext, nextMp, nextTrack, newToken)
-            nextMp.setVolume(if (doFade) 0.0f else 1.0f, if (doFade) 0.0f else 1.0f)
+            // Arm Anti-Blast Leveler & DJ FX BEFORE start() while preserving oldMp's FX during crossfade!
+            ensureAudioFxAttachedSync(nextMp, preserveOtherSessions = doFade, initialVolScale = 0f)
+            try { nextMp.setVolume(0.0f, 0.0f) } catch (_: Throwable) {}
             nextMp.start()
+            // Re-latch 0.0f IMMEDIATELY after start() so Android 13-15/MediaTek AudioTrack never blasts frame 0!
+            try { applyStereoVolWith8d(nextMp, 0.0f) } catch (_: Throwable) {}
+            if (isAnyDjFxActive()) {
+                applyPlaybackSpeedPitchSafely(nextMp)
+            }
         } catch (_: Throwable) {
             releasePlayerInstanceAsync(nextMp)
             releasePlayerInstanceAsync(oldMp)
@@ -8191,14 +8395,6 @@ Rules:
             }
         }
 
-        if (isAnyDjFxActive()) {
-            playbackExecutor.execute {
-                if (newToken == playbackToken.get() && player === nextMp) {
-                    applyAudioFxToPlayer(nextMp)
-                    applyPlaybackSpeedPitchSafely(nextMp)
-                }
-            }
-        }
         start8dOrbitIfNeeded()
 
         try { externalConsumeStagedNextHandler?.invoke(appContext, nextTrack) } catch (_: Throwable) {}
@@ -8234,9 +8430,10 @@ Rules:
                     }
                     val elapsed = (android.os.SystemClock.uptimeMillis() - startMs).toFloat()
                     val p = (elapsed / fadeDurF).coerceIn(0f, 1f)
-                    // Smooth perceptual studio crossfade: outgoing fades gently, incoming rises dhime-dhime -> full!
-                    val outVol = Math.pow((1.0 - p).coerceIn(0.0, 1.0), 1.35).toFloat().coerceIn(0f, 1f)
-                    val inVol = Math.pow(p.toDouble(), 1.75).toFloat().coerceIn(0f, 1f)
+                    // Constant-loudness studio crossfade: combined energy stays <= single song (ZERO midpoint surge!)
+                    val duck = focusDuckMultiplier
+                    val outVol = (Math.pow((1.0 - p).coerceIn(0.0, 1.0), 1.65).toFloat() * duck).coerceIn(0f, 1f)
+                    val inVol = Math.pow(p.toDouble(), 1.90).toFloat().coerceIn(0f, 1f)
                     try { oldMp.setVolume(outVol, outVol) } catch (_: Throwable) {}
                     try { if (!isPeeking && player === nextMp) applyStereoVolWith8d(nextMp, inVol) } catch (_: Throwable) {}
                     if (p >= 1f) {
@@ -8246,14 +8443,15 @@ Rules:
                         try { if (!isPeeking && player === nextMp) applyStereoVolWith8d(nextMp, 1f) } catch (_: Throwable) {}
                         releasePlayerInstanceAsync(oldMp)
                     } else {
-                        mainHandler.postDelayed(this, 45L)
+                        mainHandler.postDelayed(this, 36L)
                     }
                 }
             }
             crossfadeRunnable = task
-            mainHandler.postDelayed(task, 45L)
+            mainHandler.postDelayed(task, 32L)
         } else {
             releasePlayerInstanceAsync(oldMp)
+            startSmoothVolumeFadeIn(nextMp, newToken, appContext, overrideDurMs = 260)
         }
         return true
     }
@@ -8356,20 +8554,17 @@ Rules:
             detachAndReleaseOldPlayerAsync()
             cancelPrepareTimeout()
             stopStateSyncWatchdog()
+            resetFocusDuckForFreshTrack()
             try {
                 synchronized(playerLock) { player = readyMp }
                 attachActivePlayerListeners(appContext, readyMp, track, token)
+                ensureAudioFxAttachedSync(readyMp, preserveOtherSessions = false, initialVolScale = 0f)
+                try { readyMp.setVolume(0.0f, 0.0f) } catch (_: Throwable) {}
                 readyMp.start()
-                startSmoothVolumeFadeIn(readyMp, token)
+                try { applyStereoVolWith8d(readyMp, 0.0f) } catch (_: Throwable) {}
                 if (isAnyDjFxActive()) {
-                    playbackExecutor.execute {
-                        if (token == playbackToken.get() && player === readyMp) {
-                            applyAudioFxToPlayer(readyMp)
-                            applyPlaybackSpeedPitchSafely(readyMp)
-                        }
-                    }
+                    applyPlaybackSpeedPitchSafely(readyMp)
                 }
-                start8dOrbitIfNeeded()
                 currentTrack = track
                 currentTrackStartedPlaying = true
                 trackPlaybackStartedAtMs = nowMs
@@ -8381,6 +8576,8 @@ Rules:
                 consecutiveErrorSkips.set(0)
                 isLoading = false
                 isPlaying = true
+                startSmoothVolumeFadeIn(readyMp, token, appContext)
+                start8dOrbitIfNeeded()
                 markTrackPlayed(track)
                 notifyState(appContext)
                 startStateSyncWatchdog(appContext)
@@ -8525,6 +8722,7 @@ Rules:
                     .setUsage(AudioAttributes.USAGE_MEDIA)
                     .build()
             )
+            try { mp.setVolume(0.0f, 0.0f) } catch (_: Throwable) {}
             try {
                 mp.setWakeMode(appContext, PowerManager.PARTIAL_WAKE_LOCK)
             } catch (_: Throwable) {
@@ -8587,23 +8785,22 @@ Rules:
                         } catch (_: Throwable) {
                         }
                     }
+                    resetFocusDuckForFreshTrack()
+                    ensureAudioFxAttachedSync(readyPlayer, preserveOtherSessions = false, initialVolScale = 0f)
                     try { readyPlayer.setVolume(0.0f, 0.0f) } catch (_: Throwable) {}
                     readyPlayer.start()
-                    startSmoothVolumeFadeIn(readyPlayer, token, appContext)
+                    // Re-latch 0.0f IMMEDIATELY after start() to prevent Android 13-15/MediaTek initial loud pop!
+                    try { applyStereoVolWith8d(readyPlayer, 0.0f) } catch (_: Throwable) {}
                     if (isAnyDjFxActive()) {
-                        playbackExecutor.execute {
-                            if (token == playbackToken.get() && player === readyPlayer) {
-                                applyAudioFxToPlayer(readyPlayer)
-                                applyPlaybackSpeedPitchSafely(readyPlayer)
-                            }
-                        }
+                        applyPlaybackSpeedPitchSafely(readyPlayer)
                     }
-                    start8dOrbitIfNeeded()
                     currentTrackStartedPlaying = true
                     trackPlaybackStartedAtMs = System.currentTimeMillis()
                     consecutiveErrorSkips.set(0)
                     isLoading = false
                     isPlaying = true
+                    startSmoothVolumeFadeIn(readyPlayer, token, appContext)
+                    start8dOrbitIfNeeded()
                     notifyState(appContext)
                     startStateSyncWatchdog(appContext)
                     scheduleHotPrebufferForCurrentAndNext(appContext, track, token)
@@ -8735,6 +8932,7 @@ Rules:
                         .setUsage(AudioAttributes.USAGE_MEDIA)
                         .build()
                 )
+                try { mp.setVolume(0.0f, 0.0f) } catch (_: Throwable) {}
                 try {
                     mp.setWakeMode(appContext, PowerManager.PARTIAL_WAKE_LOCK)
                 } catch (_: Throwable) {
@@ -8786,22 +8984,21 @@ Rules:
                             ready.seekTo(posMs)
                             lastKnownPlayPosMs = posMs
                         }
+                        resetFocusDuckForFreshTrack()
+                        ensureAudioFxAttachedSync(ready, preserveOtherSessions = false, initialVolScale = 0f)
+                        try { ready.setVolume(0.0f, 0.0f) } catch (_: Throwable) {}
                         ready.start()
-                        startSmoothVolumeFadeIn(ready, token)
+                        try { applyStereoVolWith8d(ready, 0.0f) } catch (_: Throwable) {}
                         if (isAnyDjFxActive()) {
-                            playbackExecutor.execute {
-                                if (token == playbackToken.get() && player === ready) {
-                                    applyAudioFxToPlayer(ready)
-                                    applyPlaybackSpeedPitchSafely(ready)
-                                }
-                            }
+                            applyPlaybackSpeedPitchSafely(ready)
                         }
-                        start8dOrbitIfNeeded()
                         currentTrackStartedPlaying = true
                         trackPlaybackStartedAtMs = System.currentTimeMillis()
                         consecutiveErrorSkips.set(0)
                         isLoading = false
                         isPlaying = true
+                        startSmoothVolumeFadeIn(ready, token, appContext)
+                        start8dOrbitIfNeeded()
                         notifyState(appContext)
                         startStateSyncWatchdog(appContext)
                         scheduleHotPrebufferForCurrentAndNext(appContext, track, token)
@@ -9150,8 +9347,10 @@ Rules:
                     userExplicitlyPaused = false
                     pausedByTransientFocus = false
                     requestAudioFocus(appCtx)
-                    try { mp.setVolume(0.04f, 0.04f) } catch (_: Throwable) {}
+                    ensureAudioFxAttachedSync(mp, preserveOtherSessions = false, initialVolScale = 0f)
+                    try { mp.setVolume(0.0f, 0.0f) } catch (_: Throwable) {}
                     mp.start()
+                    try { applyStereoVolWith8d(mp, 0.0f) } catch (_: Throwable) {}
                     applyPlaybackSpeedPitchSafely(mp)
                     isPlaying = true
                     startSmoothVolumeFadeIn(mp, playbackToken.get(), appCtx, overrideDurMs = 360)
@@ -9262,6 +9461,8 @@ Rules:
 
     fun stopAndRelease(context: Context? = null) {
         stopPeekPreview()
+        cancelActiveVolumeFadeIn()
+        resetFocusDuckForFreshTrack()
         abortActiveCrossfadeAsync()
         clearStagedNextPlayerAsync()
         pendingPlaybackLaunchTask?.let { mainHandler.removeCallbacks(it) }
@@ -9394,8 +9595,9 @@ Rules:
                         if (hookSeekMs > 1500) {
                             try { ready.seekTo(hookSeekMs) } catch (_: Throwable) {}
                         }
-                        ready.setVolume(0.08f, 0.08f)
+                        try { ready.setVolume(0.0f, 0.0f) } catch (_: Throwable) {}
                         ready.start()
+                        try { ready.setVolume(0.06f, 0.06f) } catch (_: Throwable) {}
                         // Silky 180ms fade-in
                         for (s in 1..5) {
                             val vol = (0.08f + 0.92f * s / 5f).coerceAtMost(1.0f)
@@ -9499,8 +9701,9 @@ Rules:
         if (mainMp != null) {
             try {
                 if (shouldResumeMain && !userExplicitlyPaused && isPlaying) {
-                    mainMp.setVolume(0.08f, 0.08f)
+                    try { applyStereoVolWith8d(mainMp, 0.04f) } catch (_: Throwable) {}
                     if (!mainMp.isPlaying) mainMp.start()
+                    try { applyStereoVolWith8d(mainMp, 0.04f) } catch (_: Throwable) {}
                     for (s in 1..5) {
                         val vol = (0.08f + 0.92f * s / 5f).coerceAtMost(1.0f)
                         mainHandler.postDelayed({

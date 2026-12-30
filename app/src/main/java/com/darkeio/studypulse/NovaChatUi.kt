@@ -247,6 +247,7 @@ import com.darkeio.studypulse.NovaChatEngine.getPinnedMessageIdFor
 import com.darkeio.studypulse.NovaChatEngine.getPinnedMessageIdsFor
 import com.darkeio.studypulse.NovaChatEngine.isMessagePinnedFor
 import com.darkeio.studypulse.NovaChatEngine.pinChatMessage
+import com.darkeio.studypulse.NovaChatEngine.pinChatShortcutToHomeScreen
 import com.darkeio.studypulse.NovaChatEngine.unpinAllChatMessages
 import com.darkeio.studypulse.NovaChatEngine.unpinChatMessage
 import com.darkeio.studypulse.NovaChatEngine.getTopVipReactionEmojis
@@ -6527,6 +6528,10 @@ internal object NovaChatUi {
             // 3. Invite to Live Room
             addMenuRow("room_invite", "Invite to Live Room", if (isLight) Color.parseColor("#059669") else GREEN, fgCol) {
                 inviteFriendToRoom(activity, friend) { _, msg -> Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show() }
+            }
+            // 3b. Add Home Screen Chat Shortcut (Lock Supported!)
+            addMenuRow("shortcut_home", "Add Chat Shortcut", ACCENT_SKY, fgCol) {
+                pinChatShortcutToHomeScreen(activity, friendProfiles[friend.uid] ?: friend)
             }
             // 4. Clear All Chat
             addMenuRow("trash", "Clear All Chat", fgCol, fgCol) {
@@ -16216,6 +16221,16 @@ internal object NovaChatUi {
                 openChatBubbleStylePickerSheet()
             }
 
+            addSettingsRow(
+                iconKind = "shortcut_home",
+                iconTint = ACCENT_SKY,
+                title = "Add Chat Shortcut",
+                subtitle = "Pin ${fresh.name} on your phone's Home Screen (Lock supported)",
+                showDividerTop = true
+            ) {
+                pinChatShortcutToHomeScreen(activity, fresh)
+            }
+
             val profAgrCount = getAgreementsWith(activity, friend.uid).count { it.status == "ACTIVE" || it.status == "PENDING" }
             addSettingsRow(
                 iconKind = "contract",
@@ -17225,6 +17240,9 @@ internal object NovaChatUi {
                     lockedPrivacyCurtain.alpha = 1f
                 }.start()
                 if (dlg.isShowing && isAppInForeground) {
+                    attachEphemeralChatBridgeListener(activity)
+                    forcePullChatInboxOnce(activity)
+                    pushMyProfileAndPresence(activity, force = true)
                     markChatReadWith(activity, friend.uid)
                     renderChatMessages(false)
                 }
@@ -17232,12 +17250,26 @@ internal object NovaChatUi {
         }
         btnUnlockCurtain.setOnClickListener { promptLockedChatReauthIfNeeded() }
 
+        var lastResumeInboxPullMs = 0L
+        fun resyncChatInboxOnResume() {
+            val nowPull = System.currentTimeMillis()
+            if (nowPull - lastResumeInboxPullMs < 1200L) return
+            lastResumeInboxPullMs = nowPull
+            attachEphemeralChatBridgeListener(activity)
+            forcePullChatInboxOnce(activity)
+            pushMyProfileAndPresence(activity, force = true)
+        }
+
         val lockLifecycleCallbacks = object : android.app.Application.ActivityLifecycleCallbacks {
             override fun onActivityCreated(a: Activity, s: android.os.Bundle?) {}
             override fun onActivityStarted(a: Activity) {}
             override fun onActivityResumed(a: Activity) {
-                if (a === activity && dlg.isShowing && !isClosingChat && lockedChatNeedsReauth) {
-                    mainHandler.postDelayed({ promptLockedChatReauthIfNeeded() }, 90L)
+                if (a === activity && dlg.isShowing && !isClosingChat) {
+                    if (lockedChatNeedsReauth) {
+                        mainHandler.postDelayed({ promptLockedChatReauthIfNeeded() }, 90L)
+                    } else {
+                        resyncChatInboxOnResume()
+                    }
                 }
             }
             override fun onActivityPaused(a: Activity) {
@@ -17264,6 +17296,7 @@ internal object NovaChatUi {
                 if (lockedChatNeedsReauth) {
                     promptLockedChatReauthIfNeeded()
                 } else {
+                    resyncChatInboxOnResume()
                     markChatReadWith(activity, friend.uid)
                     renderChatMessages(false)
                 }

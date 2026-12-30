@@ -1123,7 +1123,6 @@ internal object NovaChatAgreementEngine {
                 }
                 setPadding(dp(activity, 13), dp(activity, 11), dp(activity, 13), dp(activity, 10))
                 layoutParams = LinearLayout.LayoutParams(cardW, ViewGroup.LayoutParams.WRAP_CONTENT)
-                if (agrObj != null) setOnClickListener { onViewContract(agrObj) }
             }
 
             val topR = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
@@ -1174,11 +1173,16 @@ internal object NovaChatAgreementEngine {
 
             val foot = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
             if (agrObj != null) {
-                foot.addView(TextView(activity).apply {
+                val btnViewRec = TextView(activity).apply {
                     text = "View Record ›"
-                    setTextColor(toneCol); textSize = 11.2f; setTypeface(null, Typeface.BOLD)
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                })
+                    setTextColor(toneCol); textSize = 11.4f; setTypeface(null, Typeface.BOLD)
+                    setPadding(0, dp(activity, 4), dp(activity, 12), dp(activity, 4))
+                    isClickable = true
+                    setOnClickListener { onViewContract(agrObj) }
+                }
+                springTap(btnViewRec, 0.92f)
+                foot.addView(btnViewRec)
+                foot.addView(View(activity).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
             } else {
                 foot.addView(View(activity).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
             }

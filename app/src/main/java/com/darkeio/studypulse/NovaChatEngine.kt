@@ -1515,7 +1515,10 @@ internal object NovaChatEngine {
         val cleanName = freshFriend.name.trim().ifBlank { "Chat" }
         val scId = "nova_chat_sc_${safeKey(freshFriend.uid)}"
         val launchIntent = Intent(app, MainActivity::class.java).apply {
-            action = Intent.ACTION_MAIN
+            action = Intent.ACTION_VIEW
+            data = Uri.parse(
+                "novapulse://direct_chat?uid=${Uri.encode(freshFriend.uid)}&name=${Uri.encode(cleanName)}&shortcut=1"
+            )
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra("open_chat_friend_uid", freshFriend.uid)
             putExtra("open_chat_friend_name", cleanName)
@@ -2640,20 +2643,31 @@ internal object NovaChatEngine {
      * Lightweight public entry called from NovaCloudHub on app start so incoming messages
      * arrive instantly on ANY tab without loading full Friend Zone directory!
      */
+    @Volatile private var heavyChatWarmupScheduled = false
+
     fun attachIncomingChatBridgeOnly(ctx: Context) {
         val app = ctx.applicationContext
         appCtx = app
         ensureChatNotificationChannel(app)
-        hydrateFriendsFromLocalCache(app)
-        prewarmTopVipEmojisAsync(app)
-        ensureIosEmojiFontReadyAsync(app)
-        ensureTgsPackExtractedAsync(app)
-        prewarmAllChatWallpapersAsync(app)
-        prewarmStickerThumbsAsync(app, 220)
-        prewarmCloudinaryUploadConnectionAsync()
-        attachGifApiConfigSync(app)
-        syncStickerPacksFromCloudAsync(app)
         attachEphemeralChatBridgeListener(app)
+        ioExec.execute {
+            try { hydrateFriendsFromLocalCache(app) } catch (_: Throwable) {}
+            try { prewarmTopVipEmojisAsync(app) } catch (_: Throwable) {}
+        }
+        if (!heavyChatWarmupScheduled) {
+            heavyChatWarmupScheduled = true
+            mainHandler.postDelayed({
+                ioExec.execute {
+                    try { ensureIosEmojiFontReadyAsync(app) } catch (_: Throwable) {}
+                    try { ensureTgsPackExtractedAsync(app) } catch (_: Throwable) {}
+                    try { prewarmAllChatWallpapersAsync(app) } catch (_: Throwable) {}
+                    try { prewarmStickerThumbsAsync(app, 220) } catch (_: Throwable) {}
+                    try { prewarmCloudinaryUploadConnectionAsync() } catch (_: Throwable) {}
+                    try { attachGifApiConfigSync(app) } catch (_: Throwable) {}
+                    try { syncStickerPacksFromCloudAsync(app) } catch (_: Throwable) {}
+                }
+            }, 4500L)
+        }
     }
 
     /**
@@ -5232,7 +5246,7 @@ internal object NovaChatEngine {
 
     internal fun showNovaPulseLaunchSplash(
         activity: Activity,
-        minDurationMs: Long = 3200L,
+        minDurationMs: Long = 850L,
         onFinished: (() -> Unit)? = null
     ) {
         if (launchSplashShownThisProcess || activity.isFinishing || activity.isDestroyed) {
@@ -5242,17 +5256,10 @@ internal object NovaChatEngine {
         launchSplashShownThisProcess = true
         val app = activity.applicationContext
         val startAtMs = System.currentTimeMillis()
-        val warmupDone = java.util.concurrent.atomic.AtomicBoolean(false)
+        val targetDurMs = minDurationMs.coerceIn(650L, 1100L)
 
-        stickerDecodeExec.execute {
-            try {
-                prewarmAllChatWallpapersAsync(app)
-                prewarmStickerThumbsAsync(app, 220)
-                ensureIosEmojiFontReadyAsync(app)
-                prewarmCloudinaryUploadConnectionAsync()
-                getAllStickerPacks(app)
-            } catch (_: Throwable) {}
-            warmupDone.set(true)
+        ioExec.execute {
+            try { prewarmTopVipEmojisAsync(app) } catch (_: Throwable) {}
         }
 
         val splashDlg = Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
@@ -5630,7 +5637,7 @@ internal object NovaChatEngine {
         splashDlg.show()
 
         val animator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = minDurationMs.coerceIn(2600L, 4200L)
+            duration = targetDurMs
             interpolator = DecelerateInterpolator(1.05f)
             addUpdateListener { a -> splashCanvas.setAnimProgress(a.animatedValue as Float) }
             start()
@@ -5640,11 +5647,11 @@ internal object NovaChatEngine {
             override fun run() {
                 if (!splashDlg.isShowing) { onFinished?.invoke(); return }
                 val elapsed = System.currentTimeMillis() - startAtMs
-                if (elapsed >= minDurationMs && (warmupDone.get() || elapsed >= 4300L)) {
+                if (elapsed >= targetDurMs) {
                     animator.cancel()
                     splashCanvas.animate()
                         .alpha(0f).scaleX(1.04f).scaleY(1.04f)
-                        .setDuration(250L)
+                        .setDuration(190L)
                         .setInterpolator(DecelerateInterpolator())
                         .withEndAction {
                             try { splashDlg.dismiss() } catch (_: Throwable) {}
@@ -5652,11 +5659,11 @@ internal object NovaChatEngine {
                         }
                         .start()
                 } else {
-                    mainHandler.postDelayed(this, 100L)
+                    mainHandler.postDelayed(this, 60L)
                 }
             }
         }
-        mainHandler.postDelayed(checkDismiss, minDurationMs)
+        mainHandler.postDelayed(checkDismiss, targetDurMs)
     }
 
     // ================= COMPATIBILITY DELEGATES (FOR EXTERNAL FILES CALLING NovaChatEngine.*) =================

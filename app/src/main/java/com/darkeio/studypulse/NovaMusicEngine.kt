@@ -229,7 +229,7 @@ data class NovaAiEndpointHealth(
 }
 
 /**
- * NovaMusicEngine v5.2 — Zero-Kachra Autoplay + Global Search + Native Lyrics + Batch Hydration:
+ * NovaMusicEngine v5.3 — Level 1 Pro DJ Sound FX Studio + Zero-Kachra Autoplay + Global Search + Native Lyrics:
  * - Zero repeats: tracks both IDs AND normalized song titles (prevents remix/re-upload loops)
  * - Background Prefetched Up-Next Radio Queue: blends song-similarity API + related artists + mood/vibe seeds
  * - Automatic AudioFocus handling + Sleep Timer + Safe auto-skip on dead streams

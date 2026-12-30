@@ -1536,7 +1536,8 @@ internal object NovaChatEngine {
                         val iconObj = if (iconBmp != null) {
                             android.graphics.drawable.Icon.createWithAdaptiveBitmap(iconBmp)
                         } else {
-                            android.graphics.drawable.Icon.createWithResource(app, R.mipmap.ic_launcher)
+                            val fallbackIconRes = app.applicationInfo.icon.takeIf { it != 0 } ?: R.drawable.ic_notif_chat
+                            android.graphics.drawable.Icon.createWithResource(app, fallbackIconRes)
                         }
                         val scInfo = android.content.pm.ShortcutInfo.Builder(app, scId)
                             .setShortLabel(cleanName.take(20))

@@ -12113,13 +12113,17 @@ internal object NovaChatUi {
                         }
                         setPadding(dp(10), dp(10), dp(10), dp(10))
                         setOnClickListener {
+                            if (rowIsSwipingReply || System.currentTimeMillis() < rowSuppressTapUntilMs) return@setOnClickListener
                             if (multiSelectActive) toggleMessageSelection(m.id)
-                            else if (progPct != null) {
+                            else if (progPct != null && isMine) {
                                 cancelMediaTransferNow(activity, friend.uid, m.id)
-                                Toast.makeText(activity, "Cancelled", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(activity, "Upload cancelled", Toast.LENGTH_SHORT).show()
                             } else openChatMediaViewer(activity, friend.uid, m)
                         }
-                        setOnLongClickListener { toggleMessageSelection(m.id); true }
+                        setOnLongClickListener {
+                            if (rowIsSwipingReply || System.currentTimeMillis() < rowSuppressTapUntilMs || kotlin.math.abs(bubbleStack.translationX) > dp(2)) return@setOnLongClickListener false
+                            toggleMessageSelection(m.id); true
+                        }
                     }
                     val docIconCol = if (isPdf) Color.parseColor("#EF4444") else ACCENT_SKY
                     val dCol = LinearLayout(activity).apply {
@@ -12186,6 +12190,10 @@ internal object NovaChatUi {
                             layoutParams = FrameLayout.LayoutParams(dp(44), dp(44), Gravity.CENTER)
                         }
                         sideBox.addView(ring)
+                        sideBox.setOnClickListener {
+                            cancelMediaTransferNow(activity, friend.uid, m.id)
+                            Toast.makeText(activity, "Cancelled", Toast.LENGTH_SHORT).show()
+                        }
                         if (docLinearFill != null) sideBox.tag = docLinearFill
                         renderedProgressRings[m.id] = Triple(sideBox, ring, tvDocSub)
                     } else {

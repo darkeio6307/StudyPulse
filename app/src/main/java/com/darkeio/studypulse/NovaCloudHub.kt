@@ -496,20 +496,24 @@ object NovaCloudHub {
                 }
             } catch (_: Throwable) {
             }
-            loadCachedNotifications(ctx)
-            loadCachedNewsAds(ctx)
+            bgExecutor.execute {
+                loadCachedNotifications(ctx)
+                loadCachedNewsAds(ctx)
+                scheduleBackgroundDbSync(ctx)
+            }
         }
-        scheduleBackgroundDbSync(ctx)
-        val curUser = getCurrentUser()
-        if (curUser != null) {
-            try {
-                OneSignal.login(curUser.uid)
-                OneSignal.User.pushSubscription.optIn()
-                val fzUid = try { NovaFriendZone.resolveMyUid(ctx) } catch (_: Throwable) { "" }
-                if (fzUid.isNotBlank()) OneSignal.User.addTag("fz_uid", fzUid)
-            } catch (_: Throwable) {}
+        mainHandler.postDelayed({
+            val curUser = getCurrentUser() ?: return@postDelayed
+            bgExecutor.execute {
+                try {
+                    OneSignal.login(curUser.uid)
+                    OneSignal.User.pushSubscription.optIn()
+                    val fzUid = try { NovaFriendZone.resolveMyUid(ctx) } catch (_: Throwable) { "" }
+                    if (fzUid.isNotBlank()) OneSignal.User.addTag("fz_uid", fzUid)
+                } catch (_: Throwable) {}
+            }
             attachFirebaseListeners(ctx)
-        }
+        }, 550L)
     }
 
     fun scheduleBackgroundDbSync(context: Context) {
@@ -567,11 +571,13 @@ object NovaCloudHub {
         onStateChangedCallback = onStateChanged
         initFromApplication(appCtx)
 
-        val user = getCurrentUser()
-        if (user != null) {
-            syncUserProfileToFirebase(appCtx, user)
-            attachFirebaseListeners(appCtx)
-        }
+        mainHandler.postDelayed({
+            val user = getCurrentUser()
+            if (user != null) {
+                bgExecutor.execute { syncUserProfileToFirebase(appCtx, user) }
+                attachFirebaseListeners(appCtx)
+            }
+        }, 450L)
     }
 
     private fun notifyUiChanged() {

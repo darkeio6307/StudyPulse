@@ -5246,7 +5246,8 @@ internal object NovaChatEngine {
 
     internal fun showNovaPulseLaunchSplash(
         activity: Activity,
-        minDurationMs: Long = 850L,
+        minDurationMs: Long = 3000L,
+        isAppReady: () -> Boolean = { true },
         onFinished: (() -> Unit)? = null
     ) {
         if (launchSplashShownThisProcess || activity.isFinishing || activity.isDestroyed) {
@@ -5256,7 +5257,7 @@ internal object NovaChatEngine {
         launchSplashShownThisProcess = true
         val app = activity.applicationContext
         val startAtMs = System.currentTimeMillis()
-        val targetDurMs = minDurationMs.coerceIn(650L, 1100L)
+        val targetDurMs = minDurationMs.coerceIn(2600L, 3800L)
 
         ioExec.execute {
             try { prewarmTopVipEmojisAsync(app) } catch (_: Throwable) {}
@@ -5647,11 +5648,11 @@ internal object NovaChatEngine {
             override fun run() {
                 if (!splashDlg.isShowing) { onFinished?.invoke(); return }
                 val elapsed = System.currentTimeMillis() - startAtMs
-                if (elapsed >= targetDurMs) {
+                if (elapsed >= targetDurMs && (isAppReady() || elapsed >= targetDurMs + 2500L)) {
                     animator.cancel()
                     splashCanvas.animate()
                         .alpha(0f).scaleX(1.04f).scaleY(1.04f)
-                        .setDuration(190L)
+                        .setDuration(240L)
                         .setInterpolator(DecelerateInterpolator())
                         .withEndAction {
                             try { splashDlg.dismiss() } catch (_: Throwable) {}
@@ -5659,7 +5660,7 @@ internal object NovaChatEngine {
                         }
                         .start()
                 } else {
-                    mainHandler.postDelayed(this, 60L)
+                    mainHandler.postDelayed(this, 80L)
                 }
             }
         }

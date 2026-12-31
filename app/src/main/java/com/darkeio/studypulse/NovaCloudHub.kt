@@ -460,43 +460,58 @@ object NovaCloudHub {
         val ctx = appCtx.applicationContext
         if (!initialized) {
             initialized = true
-            // Pre-create IMPORTANCE_HIGH channels immediately so OneSignal pushes ALWAYS pop heads-up instantly!
-            try { NovaChatEngine.ensureChatNotificationChannel(ctx) } catch (_: Throwable) {}
-            try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                    if (nm.getNotificationChannel(PUSH_CHANNEL_ID) == null) {
-                        nm.createNotificationChannel(
-                            NotificationChannel(
-                                PUSH_CHANNEL_ID,
-                                "NovaPulse Announcements",
-                                NotificationManager.IMPORTANCE_HIGH
-                            ).apply {
-                                enableLights(true)
-                                enableVibration(true)
-                            }
-                        )
-                    }
-                }
-            } catch (_: Throwable) {}
-            try {
-                OneSignal.Debug.logLevel = LogLevel.NONE
-                OneSignal.initWithContext(ctx, ONESIGNAL_APP_ID)
-                try {
-                    OneSignal.User.pushSubscription.optIn()
-                    OneSignal.User.pushSubscription.addObserver(object : com.onesignal.user.subscriptions.IPushSubscriptionObserver {
-                        override fun onPushSubscriptionChange(state: com.onesignal.user.subscriptions.PushSubscriptionChangedState) {
-                            val newId = state.current.id.trim()
-                            if (newId.isNotBlank()) {
-                                try { NovaFriendZone.pushMyProfileAndPresence(ctx, force = true) } catch (_: Throwable) {}
-                            }
-                        }
-                    })
-                } catch (_: Throwable) {
-                }
-            } catch (_: Throwable) {
-            }
+            // Zero-block Application.onCreate(): create notification channels directly without touching NovaChatEngine <clinit>,
+            // and move OneSignal SDK + cache reads + AlarmManager off the main thread so Android dismisses the system N-screen in <0.3s!
             bgExecutor.execute {
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                        if (nm.getNotificationChannel("novapulse_friend_chat_v1") == null) {
+                            nm.createNotificationChannel(
+                                NotificationChannel(
+                                    "novapulse_friend_chat_v1",
+                                    "Friend Chat Messages",
+                                    NotificationManager.IMPORTANCE_HIGH
+                                ).apply {
+                                    description = "Instant real-time messages from Friend Zone"
+                                    enableLights(true)
+                                    lightColor = Color.parseColor("#2AABEE")
+                                    enableVibration(true)
+                                    vibrationPattern = longArrayOf(0L, 180L, 90L, 180L)
+                                    lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                                    setShowBadge(true)
+                                }
+                            )
+                        }
+                        if (nm.getNotificationChannel(PUSH_CHANNEL_ID) == null) {
+                            nm.createNotificationChannel(
+                                NotificationChannel(
+                                    PUSH_CHANNEL_ID,
+                                    "NovaPulse Announcements",
+                                    NotificationManager.IMPORTANCE_HIGH
+                                ).apply {
+                                    enableLights(true)
+                                    enableVibration(true)
+                                }
+                            )
+                        }
+                    }
+                } catch (_: Throwable) {}
+                try {
+                    OneSignal.Debug.logLevel = LogLevel.NONE
+                    OneSignal.initWithContext(ctx, ONESIGNAL_APP_ID)
+                    try {
+                        OneSignal.User.pushSubscription.optIn()
+                        OneSignal.User.pushSubscription.addObserver(object : com.onesignal.user.subscriptions.IPushSubscriptionObserver {
+                            override fun onPushSubscriptionChange(state: com.onesignal.user.subscriptions.PushSubscriptionChangedState) {
+                                val newId = state.current.id.trim()
+                                if (newId.isNotBlank()) {
+                                    try { NovaFriendZone.pushMyProfileAndPresence(ctx, force = true) } catch (_: Throwable) {}
+                                }
+                            }
+                        })
+                    } catch (_: Throwable) {}
+                } catch (_: Throwable) {}
                 loadCachedNotifications(ctx)
                 loadCachedNewsAds(ctx)
                 scheduleBackgroundDbSync(ctx)
@@ -513,7 +528,7 @@ object NovaCloudHub {
                 } catch (_: Throwable) {}
             }
             attachFirebaseListeners(ctx)
-        }, 550L)
+        }, 700L)
     }
 
     fun scheduleBackgroundDbSync(context: Context) {

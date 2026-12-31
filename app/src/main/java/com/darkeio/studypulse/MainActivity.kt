@@ -118,6 +118,8 @@ class MainActivity : AppCompatActivity() {
 
     private var uiInitialized = false
     private var isLaunchSplashShowing = false
+    private var mainBootCompleted = false
+    private var pendingLaunchIntent: Intent? = null
     private var powerReceiverRegistered = false
     private val livePowerStateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -1478,22 +1480,22 @@ class MainActivity : AppCompatActivity() {
         if (tryHandleExternalWidgetRelay(intent, isColdLaunch = true)) return
 
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        safeRun("highRefresh") { unlockHighRefreshRate() }
 
-        try {
-            setContentView(R.layout.activity_main)
-            window.setBackgroundDrawable(null)
-        } catch (t: Throwable) {
-            showFatalCrashScreen("setContentView", t)
-            return
-        }
+        // STAGE 1 (<12ms): Set lightweight 1-view dark backdrop so Android IMMEDIATELY dismisses
+        // the static system N-icon splash screen instead of freezing on it during heavy XML/UI inflation!
+        setContentView(View(this).apply { setBackgroundColor(Color.parseColor("#020814")) })
+        window.setBackgroundDrawable(null)
 
-        // Fast 850ms Animated NovaPulse Launch Splash — skipped instantly for Chat Shortcuts & Chat Notifications!
         val isDirectChatLaunch = extractDirectChatLaunchParams(intent) != null
         if (!isDirectChatLaunch) {
             safeRun("launchSplash") {
-                unlockHighRefreshRate()
                 isLaunchSplashShowing = true
-                NovaChatEngine.showNovaPulseLaunchSplash(this, minDurationMs = 850L) {
+                NovaChatEngine.showNovaPulseLaunchSplash(
+                    activity = this,
+                    minDurationMs = 3000L,
+                    isAppReady = { mainBootCompleted }
+                ) {
                     isLaunchSplashShowing = false
                     if (uiInitialized && !isFinishing && !isDestroyed) {
                         NovaPremiumSystem.checkAndShowPendingGiftCard(this)
@@ -1503,6 +1505,24 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+        }
+
+        // STAGE 2: Inflate and boot full UI smoothly right after Frame 1 (while the 3s animated splash plays cleanly!)
+        window.decorView.post {
+            if (!isFinishing && !isDestroyed) {
+                runDeferredMainBoot(isDirectChatLaunch)
+            }
+        }
+    }
+
+    private fun runDeferredMainBoot(isDirectChatLaunch: Boolean) {
+        if (uiInitialized || isFinishing || isDestroyed) return
+        try {
+            setContentView(R.layout.activity_main)
+            window.setBackgroundDrawable(null)
+        } catch (t: Throwable) {
+            showFatalCrashScreen("setContentView", t)
+            return
         }
 
         prefs = PrefsManager(this)
@@ -1527,140 +1547,157 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        val onlyMusicBoot = isOnlyMusicModeEnabled()
-        safeRun("highRefresh") { unlockHighRefreshRate() }
-        safeRun("smoothScroll") { optimizeScrollPerformance() }
-        safeRun("enhanceMini") { enhanceMiniPlayerBar() }
-        // Legacy full player styling deferred lazily until ever needed (0ms cold-start cost!)
-        safeRun("cloudHubInit") {
-            NovaCloudHub.init(this) {
-                if (!uiInitialized || isFinishing || isDestroyed || isOnlyMusicModeEnabled()) return@init
-                cloudSyncDebounceRunnable?.let { mainHandler.removeCallbacks(it) }
-                val task = Runnable {
-                    if (!uiInitialized || isFinishing || isDestroyed || isOnlyMusicModeEnabled()) return@Runnable
-                    syncCloudAuthUiState()
-                    if (currentTab == 0) {
-                        renderHomeExamSheetList(force = false)
-                        refreshAllNewsSlots()
+        // Micro-slice B: Cloud Hub & Home UI styling (keeps 3s splash animator at 144Hz without frame stutter!)
+        mainHandler.post {
+            if (!uiInitialized || isFinishing || isDestroyed) return@post
+            val onlyMusicBoot = isOnlyMusicModeEnabled()
+            safeRun("smoothScroll") { optimizeScrollPerformance() }
+            safeRun("enhanceMini") { enhanceMiniPlayerBar() }
+            safeRun("cloudHubInit") {
+                NovaCloudHub.init(this) {
+                    if (!uiInitialized || isFinishing || isDestroyed || isOnlyMusicModeEnabled()) return@init
+                    cloudSyncDebounceRunnable?.let { mainHandler.removeCallbacks(it) }
+                    val task = Runnable {
+                        if (!uiInitialized || isFinishing || isDestroyed || isOnlyMusicModeEnabled()) return@Runnable
+                        syncCloudAuthUiState()
+                        if (currentTab == 0) {
+                            renderHomeExamSheetList(force = false)
+                            refreshAllNewsSlots()
+                        }
+                        maybeShowStartupPopupNews()
+                        if (inboxOverlay?.visibility == View.VISIBLE) refreshInboxFn?.invoke()
+                        if (adminOverlay?.visibility == View.VISIBLE) refreshAdminFn?.invoke()
                     }
-                    maybeShowStartupPopupNews()
-                    if (inboxOverlay?.visibility == View.VISIBLE) refreshInboxFn?.invoke()
-                    if (adminOverlay?.visibility == View.VISIBLE) refreshAdminFn?.invoke()
+                    cloudSyncDebounceRunnable = task
+                    mainHandler.postDelayed(task, 220L)
                 }
-                cloudSyncDebounceRunnable = task
-                mainHandler.postDelayed(task, 220L)
+                enforceAccountIsolationIfChanged()
+                setupCloudHubUi()
             }
-            enforceAccountIsolationIfChanged()
-            setupCloudHubUi()
-        }
 
-        if (!onlyMusicBoot) {
-            fullAppBooted = true
-            bgUiExecutor.execute { try { seedLastPdfIntoLibraryIfNeeded() } catch (_: Throwable) {} }
-            safeRun("flushCards") {
-                applyFlushHomeCards()
-                upgradeHomeWelcomeAndOverlayUi()
-            }
-            safeRun("homeExamSheet") { injectHomeExamSheetCard() }
-            safeRun("pyqAndMastFooter") { setupPyqAndMastFooterUi() }
-            safeRun("artwork") { loadAppArtwork() }
-        } else {
-            // Only Music Mode: keep legacy music views safely initialized without heavy home/widget/weather load!
-            safeRun("silenceNonMusic") { silenceAllNonMusicServicesAndAlarms() }
-        }
-
-        safeRun("topSpacing") { applyTopSafeSpacing() }
-        safeRun("switchTints") { fixNeonSwitchTints() }
-        safeRun("fonts") { applyStylishFonts() }
-        safeRun("navSidebar") { setupNavigationAndSidebar() }
-        safeRun("homeListeners") { setupHomeAndWidgetsListeners() }
-        safeRun("musicListeners") { setupMusicAndPlayerListeners() }
-        safeRun("studyListeners") { setupStudyListeners() }
-        safeRun("settingsListeners") { setupSettingsListeners() }
-        safeRun("backNav") { setupBackNavigation() }
-
-        safeRun("musicEngine") {
-            if (isCacheExpired("api_mirror_ts", 6L * 3_600_000L)) {
-                NovaMusicEngine.syncGlobalApiMirrorFromCloud(this)
-        NovaMusicEngine.refreshStaleApiHealth24hAsync(this)
-                markCacheFresh("api_mirror_ts")
-            }
-            NovaMusicEngine.addListener(novaMusicListener)
-            NovaSpotifyTasteEngine.init(this)
-            NovaSpotifyTasteEngine.addUiListener(ownerHomeSyncListener)
-            // NovaFriendZone deferred lazily until user opens Music tab -> ZERO idle Firebase connections!
-        }
-
-        NovaPremiumSystem.addPaymentRequestsListener(paymentBellRefreshListener)
-        NovaPremiumSystem.addNewAdminPaymentAlertListener(newAdminPaymentToastListener)
-
-        if (onlyMusicBoot) {
-            safeRun("syncMusicPremium") {
-                NovaPremiumSystem.bindActiveActivity(this)
-                NovaPremiumSystem.startPaymentWatchers(this)
-                NovaPremiumSystem.syncFromCloud(this)
-            }
-            safeRun("switchTabMusic") { switchTab(2) }
-            safeRun("onlyMusicDeepLinks") {
-                val u = intent?.data
-                if (extractDirectChatLaunchParams(intent) != null ||
-                    intent?.getBooleanExtra("open_friend_zone", false) == true ||
-                    (u != null && (
-                        u.host.equals("room", true) || u.host.equals("playlist", true) || u.host.equals("song", true) ||
-                        u.host.equals("premium_submit", true) || u.host.equals("premium", true) ||
-                        u.host.equals("admin_payments", true) || u.host.equals("quiz", true) ||
-                        u.host.equals("direct_chat", true) ||
-                        !u.getQueryParameter("room").isNullOrBlank() || !u.getQueryParameter("playlist").isNullOrBlank() ||
-                        !u.getQueryParameter("song").isNullOrBlank() || !u.getQueryParameter("s").isNullOrBlank()
-                    ))
-                ) {
-                    handleWidgetLaunchIntent(intent)
+            if (!onlyMusicBoot) {
+                fullAppBooted = true
+                bgUiExecutor.execute { try { seedLastPdfIntoLibraryIfNeeded() } catch (_: Throwable) {} }
+                safeRun("flushCards") {
+                    applyFlushHomeCards()
+                    upgradeHomeWelcomeAndOverlayUi()
                 }
+                safeRun("homeExamSheet") { injectHomeExamSheetCard() }
+                safeRun("pyqAndMastFooter") { setupPyqAndMastFooterUi() }
+                safeRun("artwork") { loadAppArtwork() }
+            } else {
+                safeRun("silenceNonMusic") { silenceAllNonMusicServicesAndAlarms() }
             }
-        } else {
-            safeRun("switchTab") { switchTab(0) }
-            safeRun("notifPerm") { requestNotificationPermissionIfNeeded() }
+
+            // Micro-slice C: Listeners, fonts & Music Engine
             mainHandler.post {
                 if (!uiInitialized || isFinishing || isDestroyed) return@post
-                bgUiExecutor.execute {
-                    try { schedulePeriodicWidgetRefresh() } catch (_: Throwable) {}
-                    try { ExamReminderManager.rescheduleAll(applicationContext) } catch (_: Throwable) {}
+                safeRun("topSpacing") { applyTopSafeSpacing() }
+                safeRun("switchTints") { fixNeonSwitchTints() }
+                safeRun("fonts") { applyStylishFonts() }
+                safeRun("navSidebar") { setupNavigationAndSidebar() }
+                safeRun("homeListeners") { setupHomeAndWidgetsListeners() }
+                safeRun("musicListeners") { setupMusicAndPlayerListeners() }
+                safeRun("studyListeners") { setupStudyListeners() }
+                safeRun("settingsListeners") { setupSettingsListeners() }
+                safeRun("backNav") { setupBackNavigation() }
+
+                safeRun("musicEngine") {
+                    if (isCacheExpired("api_mirror_ts", 6L * 3_600_000L)) {
+                        NovaMusicEngine.syncGlobalApiMirrorFromCloud(this)
+                        NovaMusicEngine.refreshStaleApiHealth24hAsync(this)
+                        markCacheFresh("api_mirror_ts")
+                    }
+                    NovaMusicEngine.addListener(novaMusicListener)
+                    NovaSpotifyTasteEngine.init(this)
+                    NovaSpotifyTasteEngine.addUiListener(ownerHomeSyncListener)
                 }
-                NovaPremiumSystem.bindActiveActivity(this)
-                NovaPremiumSystem.startPaymentWatchers(this)
-                NovaPremiumSystem.syncFromCloud(this) {
-                    if (uiInitialized && !isFinishing && !isDestroyed) {
-                        if (!isLaunchSplashShowing) NovaPremiumSystem.checkAndShowPendingGiftCard(this)
-                        if (!isOnlyMusicModeEnabled()) {
-                            syncCloudAuthUiState()
-                            if (widgetGalleryBuilt) {
-                                widgetPreviewCache.evictAll()
-                                renderWidgetStudioCards()
+
+                NovaPremiumSystem.addPaymentRequestsListener(paymentBellRefreshListener)
+                NovaPremiumSystem.addNewAdminPaymentAlertListener(newAdminPaymentToastListener)
+
+                // Micro-slice D: Active Tab, Direct Chat / Deep Links & Resume Sync
+                mainHandler.post {
+                    if (!uiInitialized || isFinishing || isDestroyed) return@post
+                    val launchIntentToHandle = pendingLaunchIntent ?: intent
+                    pendingLaunchIntent = null
+                    val hasDirectChat = extractDirectChatLaunchParams(launchIntentToHandle) != null
+
+                    if (onlyMusicBoot) {
+                        safeRun("syncMusicPremium") {
+                            NovaPremiumSystem.bindActiveActivity(this)
+                            NovaPremiumSystem.startPaymentWatchers(this)
+                            NovaPremiumSystem.syncFromCloud(this)
+                        }
+                        if (!hasDirectChat) {
+                            safeRun("switchTabMusic") { switchTab(2) }
+                        }
+                        safeRun("onlyMusicDeepLinks") {
+                            val u = launchIntentToHandle?.data
+                            if (hasDirectChat ||
+                                launchIntentToHandle?.getBooleanExtra("open_friend_zone", false) == true ||
+                                (u != null && (
+                                    u.host.equals("room", true) || u.host.equals("playlist", true) || u.host.equals("song", true) ||
+                                    u.host.equals("premium_submit", true) || u.host.equals("premium", true) ||
+                                    u.host.equals("admin_payments", true) || u.host.equals("quiz", true) ||
+                                    u.host.equals("direct_chat", true) ||
+                                    !u.getQueryParameter("room").isNullOrBlank() || !u.getQueryParameter("playlist").isNullOrBlank() ||
+                                    !u.getQueryParameter("song").isNullOrBlank() || !u.getQueryParameter("s").isNullOrBlank()
+                                ))
+                            ) {
+                                handleWidgetLaunchIntent(launchIntentToHandle)
                             }
-                            refreshWidgetsAsync(force = false)
+                        }
+                    } else {
+                        safeRun("switchTab") { switchTab(0) }
+                        safeRun("notifPerm") { requestNotificationPermissionIfNeeded() }
+                        mainHandler.post {
+                            if (!uiInitialized || isFinishing || isDestroyed) return@post
+                            bgUiExecutor.execute {
+                                try { schedulePeriodicWidgetRefresh() } catch (_: Throwable) {}
+                                try { ExamReminderManager.rescheduleAll(applicationContext) } catch (_: Throwable) {}
+                            }
+                            NovaPremiumSystem.bindActiveActivity(this)
+                            NovaPremiumSystem.startPaymentWatchers(this)
+                            NovaPremiumSystem.syncFromCloud(this) {
+                                if (uiInitialized && !isFinishing && !isDestroyed) {
+                                    if (!isLaunchSplashShowing) NovaPremiumSystem.checkAndShowPendingGiftCard(this)
+                                    if (!isOnlyMusicModeEnabled()) {
+                                        syncCloudAuthUiState()
+                                        if (widgetGalleryBuilt) {
+                                            widgetPreviewCache.evictAll()
+                                            renderWidgetStudioCards()
+                                        }
+                                        refreshWidgetsAsync(force = false)
+                                    }
+                                }
+                            }
+                        }
+                        if (!prefs.termsAccepted && !hasDirectChat) {
+                            safeRun("terms") { showTermsDialog(mandatory = true) }
+                        }
+                        safeRun("widgetIntent") { handleWidgetLaunchIntent(launchIntentToHandle) }
+                        safeRun("weather") { fetchAndDisplayWeather(showErrorToast = false, forceNetwork = false) }
+                        if (!isDirectChatLaunch && !hasDirectChat) {
+                            mainHandler.postDelayed({
+                                if (uiInitialized && !isFinishing && !isDestroyed && !isOnlyMusicModeEnabled()) {
+                                    maybeShowStartupPopupNews()
+                                }
+                            }, 950L)
+                        }
+                        if (isCacheExpired("update_check_ts", 6L * 3_600_000L)) {
+                            mainHandler.postDelayed({
+                                if (uiInitialized && !isFinishing && !isDestroyed && !isOnlyMusicModeEnabled()) {
+                                    markCacheFresh("update_check_ts")
+                                    NovaCloudHub.checkForAppUpdate(this, silentOnLatest = true)
+                                }
+                            }, 3600L)
                         }
                     }
+
+                    mainBootCompleted = true
+                    runResumeSyncWork()
                 }
-            }
-            if (!prefs.termsAccepted) {
-                safeRun("terms") { showTermsDialog(mandatory = true) }
-            }
-            safeRun("widgetIntent") { handleWidgetLaunchIntent(intent) }
-            safeRun("weather") { fetchAndDisplayWeather(showErrorToast = false, forceNetwork = false) }
-            if (!isDirectChatLaunch) {
-                mainHandler.postDelayed({
-                    if (uiInitialized && !isFinishing && !isDestroyed && !isOnlyMusicModeEnabled()) {
-                        maybeShowStartupPopupNews()
-                    }
-                }, 950L)
-            }
-            if (isCacheExpired("update_check_ts", 6L * 3_600_000L)) {
-                mainHandler.postDelayed({
-                    if (uiInitialized && !isFinishing && !isDestroyed && !isOnlyMusicModeEnabled()) {
-                        markCacheFresh("update_check_ts")
-                        NovaCloudHub.checkForAppUpdate(this, silentOnLatest = true)
-                    }
-                }, 3200L)
             }
         }
     }
@@ -1671,6 +1708,8 @@ class MainActivity : AppCompatActivity() {
         if (tryHandleExternalWidgetRelay(intent, isColdLaunch = false)) return
         if (uiInitialized) {
             safeRun("newIntent") { handleWidgetLaunchIntent(intent) }
+        } else {
+            pendingLaunchIntent = intent
         }
     }
 
@@ -1684,6 +1723,11 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         if (!uiInitialized) return
+        runResumeSyncWork()
+    }
+
+    private fun runResumeSyncWork() {
+        if (!uiInitialized || isFinishing || isDestroyed) return
         safeRun("fzForegroundResume") { NovaFriendZone.onAppForegroundChanged(this, true) }
         unlockHighRefreshRate()
         safeRun("bindPremiumResume") {
@@ -1696,7 +1740,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         if (isOnlyMusicModeEnabled()) {
-            if (currentTab != 2) switchTab(2)
+            if (currentTab != 2 && NovaChatEngine.activeOpenChatFriendUid.isBlank()) switchTab(2)
             return
         }
         if (mainAppSuspendedForMusic) return
@@ -1727,8 +1771,6 @@ class MainActivity : AppCompatActivity() {
                 powerReceiverRegistered = true
             } catch (_: Throwable) {
             }
-        }
-        if (NovaMusicEngine.isPlaying && fullPlayerOverlay.visibility == View.VISIBLE) {
         }
     }
 
@@ -4463,6 +4505,7 @@ class MainActivity : AppCompatActivity() {
             }
             insets
         }
+        ViewCompat.requestApplyInsets(topBarNormal)
     }
 
     private fun fixNeonSwitchTints() {

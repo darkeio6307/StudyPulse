@@ -1485,7 +1485,7 @@ class MainActivity : AppCompatActivity() {
         // STAGE 1 (<12ms): Set lightweight 1-view dark backdrop so Android IMMEDIATELY dismisses
         // the static system N-icon splash screen instead of freezing on it during heavy XML/UI inflation!
         setContentView(View(this).apply { setBackgroundColor(Color.parseColor("#020814")) })
-        window.setBackgroundDrawable(null)
+        window.setBackgroundDrawable(ColorDrawable(Color.parseColor("#020814")))
 
         val isDirectChatLaunch = extractDirectChatLaunchParams(intent) != null
         if (!isDirectChatLaunch) {
@@ -1507,19 +1507,20 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // STAGE 2: Inflate and boot full UI smoothly right after Frame 1 (while the 3s animated splash plays cleanly!)
-        window.decorView.post {
+        // STAGE 2: Let the 144Hz animated splash render its first frames smoothly before inflating XML!
+        val bootDelayMs = if (isDirectChatLaunch) 0L else 120L
+        window.decorView.postDelayed({
             if (!isFinishing && !isDestroyed) {
                 runDeferredMainBoot(isDirectChatLaunch)
             }
-        }
+        }, bootDelayMs)
     }
 
     private fun runDeferredMainBoot(isDirectChatLaunch: Boolean) {
         if (uiInitialized || isFinishing || isDestroyed) return
         try {
             setContentView(R.layout.activity_main)
-            window.setBackgroundDrawable(null)
+            window.setBackgroundDrawable(ColorDrawable(Color.parseColor("#020814")))
         } catch (t: Throwable) {
             showFatalCrashScreen("setContentView", t)
             return
@@ -1547,9 +1548,10 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        // Micro-slice B: Cloud Hub & Home UI styling (keeps 3s splash animator at 144Hz without frame stutter!)
-        mainHandler.post {
-            if (!uiInitialized || isFinishing || isDestroyed) return@post
+        // Micro-slice B: Cloud Hub & Home UI styling (staggered so 3s splash stays locked at 144Hz!)
+        val sliceGapMs = if (isDirectChatLaunch) 0L else 85L
+        mainHandler.postDelayed({
+            if (!uiInitialized || isFinishing || isDestroyed) return@postDelayed
             val onlyMusicBoot = isOnlyMusicModeEnabled()
             safeRun("smoothScroll") { optimizeScrollPerformance() }
             safeRun("enhanceMini") { enhanceMiniPlayerBar() }
@@ -1589,9 +1591,9 @@ class MainActivity : AppCompatActivity() {
                 safeRun("silenceNonMusic") { silenceAllNonMusicServicesAndAlarms() }
             }
 
-            // Micro-slice C: Listeners, fonts & Music Engine
-            mainHandler.post {
-                if (!uiInitialized || isFinishing || isDestroyed) return@post
+            // Micro-slice C: Listeners, fonts & Music Engine (staggered for zero splash frame drops)
+            mainHandler.postDelayed({
+                if (!uiInitialized || isFinishing || isDestroyed) return@postDelayed
                 safeRun("topSpacing") { applyTopSafeSpacing() }
                 safeRun("switchTints") { fixNeonSwitchTints() }
                 safeRun("fonts") { applyStylishFonts() }
@@ -1617,8 +1619,8 @@ class MainActivity : AppCompatActivity() {
                 NovaPremiumSystem.addNewAdminPaymentAlertListener(newAdminPaymentToastListener)
 
                 // Micro-slice D: Active Tab, Direct Chat / Deep Links & Resume Sync
-                mainHandler.post {
-                    if (!uiInitialized || isFinishing || isDestroyed) return@post
+                mainHandler.postDelayed({
+                    if (!uiInitialized || isFinishing || isDestroyed) return@postDelayed
                     val launchIntentToHandle = pendingLaunchIntent ?: intent
                     pendingLaunchIntent = null
                     val hasDirectChat = extractDirectChatLaunchParams(launchIntentToHandle) != null
@@ -1629,9 +1631,7 @@ class MainActivity : AppCompatActivity() {
                             NovaPremiumSystem.startPaymentWatchers(this)
                             NovaPremiumSystem.syncFromCloud(this)
                         }
-                        if (!hasDirectChat) {
-                            safeRun("switchTabMusic") { switchTab(2) }
-                        }
+                        safeRun("switchTabMusic") { switchTab(2) }
                         safeRun("onlyMusicDeepLinks") {
                             val u = launchIntentToHandle?.data
                             if (hasDirectChat ||
@@ -1697,9 +1697,9 @@ class MainActivity : AppCompatActivity() {
 
                     mainBootCompleted = true
                     runResumeSyncWork()
-                }
-            }
-        }
+                }, sliceGapMs)
+            }, sliceGapMs)
+        }, sliceGapMs)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -13034,14 +13034,19 @@ class MainActivity : AppCompatActivity() {
                 intent?.data = null
             }
             ensureFriendZoneInitialized()
+            safeRun("fzNotifFg") { NovaFriendZone.onAppForegroundChanged(this, true) }
             NovaFriendZone.attachIncomingChatBridgeOnly(this)
-            window.decorView.post {
-                if (!isFinishing && !isDestroyed) {
-                    NovaFriendZone.openChatByUidWhenReady(this, chatFriendUid, chatFriendName) { trk ->
-                        NovaSpotifyTasteEngine.playSearchTrackWithYtRadio(this, trk)
-                    }
+            fun launchDirectChatSafe(attempt: Int) {
+                if (isFinishing || isDestroyed) return
+                if (window.decorView.windowToken == null && attempt < 6) {
+                    mainHandler.postDelayed({ launchDirectChatSafe(attempt + 1) }, 70L)
+                    return
+                }
+                NovaFriendZone.openChatByUidWhenReady(this, chatFriendUid, chatFriendName) { trk ->
+                    NovaSpotifyTasteEngine.playSearchTrackWithYtRadio(this, trk)
                 }
             }
+            window.decorView.post { launchDirectChatSafe(0) }
             return
         }
 

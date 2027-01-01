@@ -178,6 +178,8 @@ import com.darkeio.studypulse.NovaChatMediaEngine.VoiceWaveformView
 import com.darkeio.studypulse.NovaChatEngine.activeChatRefreshListeners
 import com.darkeio.studypulse.NovaChatEngine.activeChatStatusListeners
 import com.darkeio.studypulse.NovaChatEngine.activeOpenChatFriendUid
+import com.darkeio.studypulse.NovaChatEngine.activeOpenChatDialogRef
+import com.darkeio.studypulse.NovaChatEngine.activeOpenChatActivityRef
 import com.darkeio.studypulse.NovaChatMediaEngine.activeVoiceDurMs
 import com.darkeio.studypulse.NovaChatMediaEngine.activeVoiceMsgId
 import com.darkeio.studypulse.NovaChatMediaEngine.activeVoicePlaying
@@ -238,6 +240,9 @@ import com.darkeio.studypulse.NovaChatMediaEngine.formatVoiceDurationShort
 import com.darkeio.studypulse.NovaChatEngine.forwardMessagesToFriends
 import com.darkeio.studypulse.NovaChatEngine.getChatDraftFor
 import com.darkeio.studypulse.NovaChatEngine.getChatFontKeyLocal
+import com.darkeio.studypulse.NovaChatEngine.getChatFontSizeSpLocal
+import com.darkeio.studypulse.NovaChatEngine.setChatFontSizeSpLocal
+import com.darkeio.studypulse.NovaChatEngine.chatFontSizeChangeListeners
 import com.darkeio.studypulse.NovaChatEngine.getChatLockMode
 import com.darkeio.studypulse.NovaChatEngine.getChatLockPin
 import com.darkeio.studypulse.NovaChatEngine.getChatTypingRef
@@ -425,7 +430,8 @@ internal object NovaChatUi {
         friend: FriendProfile,
         onPlaySong: (NovaTrack) -> Unit,
         onViewProfile: (() -> Unit)? = null,
-        onJoinRoomCode: ((String) -> Unit)? = null
+        onJoinRoomCode: ((String) -> Unit)? = null,
+        instantOpen: Boolean = false
     ) {
         if (isFriendChatLocked(activity, friend.uid)) {
             showChatSecurityGate(
@@ -434,11 +440,11 @@ internal object NovaChatUi {
                 subtitle = "Verify to open chat with ${friend.name}",
                 lightMode = isChatLightTheme(activity)
             ) {
-                openFriendChatDialogUnlocked(activity, friend, onPlaySong, onViewProfile, onJoinRoomCode)
+                openFriendChatDialogUnlocked(activity, friend, onPlaySong, onViewProfile, onJoinRoomCode, instantOpen)
             }
             return
         }
-        openFriendChatDialogUnlocked(activity, friend, onPlaySong, onViewProfile, onJoinRoomCode)
+        openFriendChatDialogUnlocked(activity, friend, onPlaySong, onViewProfile, onJoinRoomCode, instantOpen)
     }
 
     @SuppressLint("SetTextI18n", "ClickableViewAccessibility")
@@ -447,7 +453,8 @@ internal object NovaChatUi {
         friend: FriendProfile,
         onPlaySong: (NovaTrack) -> Unit,
         onViewProfile: (() -> Unit)? = null,
-        onJoinRoomCode: ((String) -> Unit)? = null
+        onJoinRoomCode: ((String) -> Unit)? = null,
+        instantOpen: Boolean = false
     ) {
         ensureIosEmojiFontReadyAsync(activity)
         ensureTgsPackExtractedAsync(activity)
@@ -510,6 +517,8 @@ internal object NovaChatUi {
             }
         }
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        activeOpenChatDialogRef = java.lang.ref.WeakReference(dlg)
+        activeOpenChatActivityRef = java.lang.ref.WeakReference(activity)
 
         val dialogHost = FrameLayout(activity).apply {
             layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
@@ -1201,6 +1210,7 @@ internal object NovaChatUi {
         // Active Chat Font & Bubble/Chrome Style (Declared early so Header & Footer chrome stay in sync!)
         var activeChatFontKey = getChatFontKeyLocal(activity, myUid, friend.uid)
         var activeChatTypeface: Typeface = resolveChatTypeface(activity, activeChatFontKey)
+        var activeChatFontSizeSp: Float = getChatFontSizeSpLocal(activity, myUid, friend.uid)
         var activeChatBubbleCfg: ChatBubbleConfig = getChatBubbleConfig(activity, myUid, friend.uid)
         val initChromeStyle = resolveChatChromeStyle(activeChatBubbleCfg, isLight, hasSubBanner = false, focused = false)
         val chatHeaderSculptedBg = SculptedChatChromeDrawable(activity, initChromeStyle, isLight = isLight, isFooter = false, cornerRadiusPx = dp(29).toFloat())
@@ -2359,6 +2369,7 @@ internal object NovaChatUi {
             m.mediaType == "AGREEMENT_CARD" -> "Agreement • ${m.text.ifBlank { "Promise" }}"
             m.mediaType == "AGREEMENT_DONE" -> "Agreement Completed • ${m.text.take(60)}"
             m.mediaType == "AGREEMENT_MISS" -> "Agreement Missed • ${m.text.take(60)}"
+            m.mediaType == "BIRTHDAY_MEMORY" -> "Birthday Memory • ${m.text.take(60)}"
             m.mediaType == "GIF" -> "GIF"
             m.mediaType == "STICKER_PACK" -> "Sticker Pack • ${m.mediaFileName.ifBlank { "Pack" }}"
             m.mediaType == "STICKER" -> "Sticker"
@@ -4862,6 +4873,7 @@ internal object NovaChatUi {
         }
 
         applyThemeChrome = {
+            rootFrame.setBackgroundColor(if (isLight) Color.parseColor("#EEF2F8") else Color.parseColor("#0B0F1A"))
             wallpaperView.lightMode = isLight
             wallpaperView.invalidate()
 
@@ -8183,6 +8195,15 @@ internal object NovaChatUi {
                 )
                 wireBubbleTapAndLongPress(agrCard)
                 bubbleStack.addView(agrCard)
+            } else if (m.mediaType == "BIRTHDAY_MEMORY") {
+                val memCard = NovaBirthdaySurpriseEngine.buildBirthdayMemoryCardView(
+                    activity = activity,
+                    msg = m,
+                    isLight = isLight,
+                    chatTypeface = activeChatTypeface
+                )
+                wireBubbleTapAndLongPress(memCard)
+                bubbleStack.addView(memCard)
             } else if (m.mediaType == "GIF") {
                 val dims = m.mediaFileName.split("x")
                 val gw = (dims.getOrNull(0)?.toIntOrNull() ?: 320).coerceIn(120, 900)
@@ -9452,7 +9473,7 @@ internal object NovaChatUi {
                     val probeTvForWidth: TextView? = if (preformattedNormalBody != null) {
                         TextView(activity).apply {
                             typeface = activeChatTypeface
-                            textSize = 14.8f
+                            textSize = activeChatFontSizeSp
                         }
                     } else null
 
@@ -9482,7 +9503,7 @@ internal object NovaChatUi {
                         val shortTv = TextView(activity).apply {
                             text = preformattedNormalBody
                             typeface = activeChatTypeface
-                            setTextColor(bubbleTextCol); textSize = 14.8f
+                            setTextColor(bubbleTextCol); textSize = activeChatFontSizeSp
                             highlightColor = if (isMine) Color.parseColor("#88FDE047") else Color.parseColor("#553B82F6")
                             applyZeroCutTextLayout(this, maxInlineTextW)
                             minWidth = measuredNormalW.coerceAtMost(maxInlineTextW)
@@ -9511,7 +9532,7 @@ internal object NovaChatUi {
                                 text = buildRichChatTextWithCustomEmojis(activity, t, dp(25), mentionCol, liftPx = dp(1), searchHighlightQuery = activeSearchQueryText, onDarkBg = onDarkBubble, enableMarkdown = true)
                                 typeface = activeChatTypeface
                                 setTextColor(bubbleTextCol)
-                                textSize = 14.4f
+                                textSize = (activeChatFontSizeSp - 0.4f).coerceAtLeast(1f)
                                 setLineSpacing(dp(3).toFloat(), 1.14f)
                                 linksClickable = false
                                 applyZeroCutTextLayout(this, innerRichW)
@@ -9786,7 +9807,7 @@ internal object NovaChatUi {
                                 text = formattedBody
                                 typeface = activeChatTypeface
                                 setTextColor(bubbleTextCol)
-                                textSize = 14.8f
+                                textSize = activeChatFontSizeSp
                                 setLineSpacing(dp(3).toFloat(), 1.16f)
                                 linksClickable = false
                                 applyZeroCutTextLayout(this, bubbleTextMaxW)
@@ -9914,7 +9935,7 @@ internal object NovaChatUi {
             val hasRx = if (m.reactionsJson.length > 2) 1 else 0
             val igProc = NovaIgBridge.igProcessingMsgIds.contains(m.id) || m.mediaType == "IG_PROCESSING"
             val agrVer = if (m.mediaType.startsWith("AGREEMENT_")) agreementUiVersion else 0
-            return "${m.text}|${m.useMarkdown}|${m.editedAtMs}|${m.songId}|${m.songTitle}|${m.isAiReply}|${m.aiBlocksJson.length}|${m.replyToId}|${m.replyIsQuote}|${m.roomInviteCode}|${m.mediaType}|${m.mediaUrl}|${m.mediaLocalPath}|${m.mediaSizeBytes}|${m.albumItemsJson.length}|${m.isForwarded}|${m.isViewOnce}|${m.viewOnceOpenedAtMs}|${m.voiceDurationMs}|$uploading|$err|$hasRx|$activeChatFontKey|${activeChatBubbleCfg.styleId}|${activeChatBubbleCfg.customMineColor}|${activeChatBubbleCfg.customPeerColor}|${activeChatBubbleCfg.customQuoteColor}|${activeChatBubbleCfg.quoteThemeId}|${activeChatBubbleCfg.quoteIconId}|${activeChatBubbleCfg.chromeMode}|${activeChatBubbleCfg.chromeStyleId}|${activeChatBubbleCfg.chromeCustomColor}|$agrVer|$igProc|$activeSearchQueryText"
+            return "${m.text}|${m.useMarkdown}|${m.editedAtMs}|${m.songId}|${m.songTitle}|${m.isAiReply}|${m.aiBlocksJson.length}|${m.replyToId}|${m.replyIsQuote}|${m.roomInviteCode}|${m.mediaType}|${m.mediaUrl}|${m.mediaLocalPath}|${m.mediaSizeBytes}|${m.albumItemsJson.length}|${m.isForwarded}|${m.isViewOnce}|${m.viewOnceOpenedAtMs}|${m.voiceDurationMs}|$uploading|$err|$hasRx|$activeChatFontKey|$activeChatFontSizeSp|${activeChatBubbleCfg.styleId}|${activeChatBubbleCfg.customMineColor}|${activeChatBubbleCfg.customPeerColor}|${activeChatBubbleCfg.customQuoteColor}|${activeChatBubbleCfg.quoteThemeId}|${activeChatBubbleCfg.quoteIconId}|${activeChatBubbleCfg.chromeMode}|${activeChatBubbleCfg.chromeStyleId}|${activeChatBubbleCfg.chromeCustomColor}|$agrVer|$igProc|$activeSearchQueryText"
         }
 
         val smoothMsgCurve = PathInterpolator(0.20f, 0.95f, 0.25f, 1f)
@@ -11234,6 +11255,31 @@ internal object NovaChatUi {
         }
         chatFontChangeListeners.add(fontSyncListener)
 
+        val fontSizeSyncListener: (String, Float) -> Unit = { changedKey, newSize ->
+            if (changedKey == fKey && dlg.isShowing) {
+                activeChatFontSizeSp = newSize
+                rowViewCache.evictAll()
+                hasCompletedInitialRender = false
+                renderChatMessages(false)
+            }
+        }
+        chatFontSizeChangeListeners.add(fontSizeSyncListener)
+
+        val birthdayShowListener: (String, NovaBirthdaySurpriseEngine.LiveShowPayload) -> Unit = { changedKey, payload ->
+            if (changedKey == fKey && dlg.isShowing && !isClosingChat) {
+                NovaBirthdaySurpriseEngine.launchBirthdayCelebrationShow(activity, friend, payload, rootFrame)
+            }
+        }
+        NovaBirthdaySurpriseEngine.birthdayShowLaunchListeners.add(birthdayShowListener)
+        NovaBirthdaySurpriseEngine.syncFeatureAccessFromCloudAsync(activity)
+        mainHandler.postDelayed({
+            if (dlg.isShowing && !isClosingChat) {
+                NovaBirthdaySurpriseEngine.consumePendingLiveShowFor(fKey)?.let { pendingShow ->
+                    NovaBirthdaySurpriseEngine.launchBirthdayCelebrationShow(activity, friend, pendingShow, rootFrame)
+                }
+            }
+        }, 420L)
+
         fun applyChatScreenshotFlag(blocked: Boolean) {
             if (!dlg.isShowing) return
             if (blocked) dlg.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -11542,6 +11588,8 @@ internal object NovaChatUi {
             mainHandler.removeCallbacks(agreementClockPoll)
             mainHandler.removeCallbacks(sharedSongSeekTicker)
             chatAgreementListeners.remove(agreementSyncListener)
+            chatFontSizeChangeListeners.remove(fontSizeSyncListener)
+            NovaBirthdaySurpriseEngine.birthdayShowLaunchListeners.remove(birthdayShowListener)
             roomLyricsEq.isPlayingLive = false
             try {
                 val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
@@ -11605,7 +11653,11 @@ internal object NovaChatUi {
             removeStickerPackChangeListener(stickerPackWatcher)
             rowViewCache.evictAll()
             dayViewCache.evictAll()
-            activeOpenChatFriendUid = ""
+            if (activeOpenChatDialogRef?.get() == null || activeOpenChatDialogRef?.get() === dlg) {
+                activeOpenChatFriendUid = ""
+                activeOpenChatDialogRef = null
+                activeOpenChatActivityRef = null
+            }
             activeChatOnForegroundResume = null
             activeChatRefreshListeners.remove(chatListener)
             mainHandler.removeCallbacks(coalescedChatRenderTask)
@@ -11625,6 +11677,8 @@ internal object NovaChatUi {
             chatWallpaperListeners.remove(wallpaperSyncListener)
             chatBubbleStyleListeners.remove(bubbleStyleSyncListener)
             chatAgreementListeners.remove(agreementSyncListener)
+            chatFontSizeChangeListeners.remove(fontSizeSyncListener)
+            NovaBirthdaySurpriseEngine.birthdayShowLaunchListeners.remove(birthdayShowListener)
             iosEmojiReadyListeners.remove(iosEmojiReadyListener)
             voicePlaybackListeners.remove(voicePlayUiListener)
             mediaProgressListeners.remove(mediaProgListener)
@@ -11674,6 +11728,7 @@ internal object NovaChatUi {
             ACCENT_SKY = ACCENT_SKY,
             GREEN = GREEN,
             dlg = dlg,
+            rootFrame = rootFrame,
             etMsg = etMsg,
             etChatSearch = etChatSearch,
             roomLyricsKineticView = roomLyricsKineticView,
@@ -11688,6 +11743,8 @@ internal object NovaChatUi {
             setActiveChatFontKey = { activeChatFontKey = it },
             getActiveChatTypeface = { activeChatTypeface },
             setActiveChatTypeface = { activeChatTypeface = it },
+            getActiveChatFontSizeSp = { activeChatFontSizeSp },
+            setActiveChatFontSizeSp = { activeChatFontSizeSp = it },
             getOpenBubbleStudioInitialTab = { openBubbleStudioInitialTab },
             setOpenBubbleStudioInitialTab = { openBubbleStudioInitialTab = it },
             getActiveProfileDismissCb = { activeProfileDismissCb },
@@ -11758,19 +11815,35 @@ internal object NovaChatUi {
                 )
             } catch (_: Throwable) {}
         }
-        rootFrame.translationX = screenWChat
-        scrimView.alpha = 0f
-        dlg.show()
-        // TRUE 0ms OPEN: Start 144Hz GPU slide-in IMMEDIATELY on frame 1; render 14 rows asynchronously so opening NEVER freezes 1-2s!
-        rootFrame.post {
-            if (!isClosingChat && dlg.isShowing) {
-                scrimView.animate().alpha(0.32f).setDuration(185L).start()
-                rootFrame.animate()
-                    .translationX(0f)
-                    .setDuration(195L)
-                    .setInterpolator(enterCurve)
-                    .start()
+        if (instantOpen) {
+            rootFrame.translationX = 0f
+            rootFrame.alpha = 1f
+            scrimView.alpha = 0.32f
+            dlg.show()
+        } else {
+            rootFrame.translationX = screenWChat
+            scrimView.alpha = 0f
+            dlg.show()
+            // TRUE 0ms OPEN: Start 144Hz GPU slide-in IMMEDIATELY on frame 1; render 14 rows asynchronously so opening NEVER freezes 1-2s!
+            rootFrame.post {
+                if (!isClosingChat && dlg.isShowing) {
+                    scrimView.animate().alpha(0.32f).setDuration(185L).start()
+                    rootFrame.animate()
+                        .translationX(0f)
+                        .setDuration(195L)
+                        .setInterpolator(enterCurve)
+                        .start()
+                }
             }
+            // Watchdog: guarantees chat NEVER stays stuck off-screen showing black scrim if window transition drops a frame!
+            mainHandler.postDelayed({
+                if (!isClosingChat && dlg.isShowing && rootFrame.translationX != 0f) {
+                    rootFrame.animate().cancel()
+                    rootFrame.translationX = 0f
+                    rootFrame.alpha = 1f
+                    scrimView.alpha = 0.32f
+                }
+            }, 280L)
         }
         if (isChatHydratedInMem(activity, fKey)) {
             rootFrame.postDelayed({

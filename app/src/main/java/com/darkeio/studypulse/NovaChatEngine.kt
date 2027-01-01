@@ -298,6 +298,7 @@ internal object NovaChatEngine {
     internal val mediaProgressListeners = CopyOnWriteArrayList<(String, Int, String) -> Unit>()
     internal val chatFontCache = ConcurrentHashMap<String, Typeface>()
     internal val chatFontChangeListeners = CopyOnWriteArrayList<(String, String) -> Unit>()
+    internal val chatFontSizeChangeListeners = CopyOnWriteArrayList<(String, Float) -> Unit>()
     internal val chatScreenshotListeners = CopyOnWriteArrayList<(String, Boolean) -> Unit>()
     internal val chatPinListeners = CopyOnWriteArrayList<(String, String) -> Unit>()
     internal val chatWallpaperListeners = CopyOnWriteArrayList<(String, ChatWallpaperConfig) -> Unit>()
@@ -338,8 +339,23 @@ internal object NovaChatEngine {
         mainHandler.post { target.second.invoke(capped) }
     }
 
+    internal fun isChatDialogTrulyShowingFor(fKey: String): Boolean {
+        if (fKey.isBlank() || activeOpenChatFriendUid != fKey) return false
+        val dlg = activeOpenChatDialogRef?.get()
+        val act = activeOpenChatActivityRef?.get()
+        val alive = dlg != null && dlg.isShowing && act != null && !act.isFinishing && !act.isDestroyed
+        if (!alive) {
+            activeOpenChatFriendUid = ""
+        activeOpenChatDialogRef = null
+        activeOpenChatActivityRef = null
+            activeOpenChatDialogRef = null
+            activeOpenChatActivityRef = null
+        }
+        return alive
+    }
+
     internal fun isChatActivelyVisible(fKey: String): Boolean =
-        isAppInForeground && activeOpenChatFriendUid == fKey
+        isAppInForeground && isChatDialogTrulyShowingFor(fKey)
 
 
     internal const val DELETE_FOR_EVERYONE_WINDOW_MS = 6L * 3_600_000L
@@ -465,6 +481,11 @@ internal object NovaChatEngine {
     internal val activeChatRefreshListeners = CopyOnWriteArrayList<(String) -> Unit>()
     internal val activeChatStatusListeners = CopyOnWriteArrayList<(String, String, Long, Long, Boolean) -> Unit>()
     @Volatile internal var activeOpenChatFriendUid: String = ""
+    @Volatile internal var activeOpenChatDialogRef: java.lang.ref.WeakReference<Dialog>? = null
+    @Volatile internal var activeOpenChatActivityRef: java.lang.ref.WeakReference<Activity>? = null
+    private val notifLedgerLock = Any()
+    private val handledNotifIdsMem = LinkedHashSet<String>()
+    @Volatile private var handledNotifIdsHydrated = false
     @Volatile internal var chatBridgeAttachedUid: String = ""
     internal var chatInboxRef: DatabaseReference? = null
     internal var chatInboxChildListener: ChildEventListener? = null
@@ -540,6 +561,8 @@ internal object NovaChatEngine {
         unreadReactionMsgIds.clear()
         NovaChatAgreementEngine.clearAgreementCachesForAccountSwitch()
         activeOpenChatFriendUid = ""
+        activeOpenChatDialogRef = null
+        activeOpenChatActivityRef = null
         synchronized(e2eeLock) {
             e2eeIdentityMemCache.clear()
         }
@@ -1002,6 +1025,48 @@ internal object NovaChatEngine {
         } catch (_: Throwable) {}
     }
 
+    private fun ensureHandledNotifLedgerLoaded(ctx: Context) {
+        if (handledNotifIdsHydrated) return
+        try {
+            val raw = chatNotifStackPrefs(ctx).getString("notified_ids_v1", "[]") ?: "[]"
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val id = arr.optString(i, "").trim()
+                if (id.isNotBlank()) handledNotifIdsMem.add(id)
+            }
+            handledNotifIdsHydrated = true
+        } catch (_: Throwable) {
+            handledNotifIdsHydrated = true
+        }
+    }
+
+    internal fun hasNotificationBeenHandled(ctx: Context, msgId: String): Boolean {
+        val clean = msgId.trim()
+        if (clean.isBlank()) return false
+        synchronized(notifLedgerLock) {
+            ensureHandledNotifLedgerLoaded(ctx)
+            return handledNotifIdsMem.contains(clean)
+        }
+    }
+
+    internal fun markNotificationHandled(ctx: Context, msgId: String) {
+        val clean = msgId.trim()
+        if (clean.isBlank()) return
+        synchronized(notifLedgerLock) {
+            ensureHandledNotifLedgerLoaded(ctx)
+            if (!handledNotifIdsMem.add(clean)) return
+            while (handledNotifIdsMem.size > 180) {
+                val first = handledNotifIdsMem.iterator().next()
+                handledNotifIdsMem.remove(first)
+            }
+            try {
+                val arr = JSONArray()
+                for (id in handledNotifIdsMem) arr.put(id)
+                chatNotifStackPrefs(ctx).edit().putString("notified_ids_v1", arr.toString()).commit()
+            } catch (_: Throwable) {}
+        }
+    }
+
     internal fun postStackedChatNotification(
         ctx: Context,
         fromUid: String,
@@ -1013,8 +1078,15 @@ internal object NovaChatEngine {
     ): Boolean {
         val app = ctx.applicationContext
         val fKey = safeKey(fromUid)
-        if (isChatActivelyVisible(fKey)) return true
-        if (isFriendChatMuted(app, fromUid)) return true
+        if (msgId.isBlank() || hasNotificationBeenHandled(app, msgId)) return true
+        if (isChatActivelyVisible(fKey)) {
+            markNotificationHandled(app, msgId)
+            return true
+        }
+        if (isFriendChatMuted(app, fromUid)) {
+            markNotificationHandled(app, msgId)
+            return true
+        }
         return try {
             ensureChatNotificationChannel(app)
             val resolvedName = fromNameRaw.takeIf { it.isNotBlank() }
@@ -1118,6 +1190,7 @@ internal object NovaChatEngine {
                     .build()
             }
 
+            markNotificationHandled(app, msgId)
             val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.notify(chatNotificationIdFor(fKey), notif)
             true
@@ -1174,30 +1247,42 @@ internal object NovaChatEngine {
             cachedIncomingSticker == null &&
             (albJson == "[]" || albJson.length <= 2))
 
+        // 1. ZERO FAKE / DELAYED NOTIFICATIONS: If already received, read, or notified via RTDB/push -> drop silently!
+        if (hasNotificationBeenHandled(app, msgId)) return true
         val curList = getLocalMessagesWith(app, fKey).toMutableList()
+        val alreadySavedLocally = curList.firstOrNull { it.id == msgId }
+        if (alreadySavedLocally != null) {
+            markNotificationHandled(app, msgId)
+            return true
+        }
+
         var decryptedPulledText = ""
         if (isHollowMediaPush) {
-            val missingBeforePull = curList.none { it.id == msgId }
-            val addedToPushDedup = if (missingBeforePull) pushNotifiedMsgIds.add(msgId) else false
-            // Always pull server-first from Firebase chatInbox for E2EE & hollow media pushes!
-            // NEVER send a fake DELIVERED_ACK until the real message is decrypted & saved on disk!
-            try { forcePullChatInboxBlockingSync(app, 5400L) } catch (_: Throwable) {}
-            var pulledMsg = getLocalMessagesWith(app, fKey).firstOrNull { it.id == msgId }
-            if (pulledMsg == null) {
-                try { Thread.sleep(450L) } catch (_: Throwable) {}
-                try { forcePullChatInboxBlockingSync(app, 2200L) } catch (_: Throwable) {}
-                pulledMsg = getLocalMessagesWith(app, fKey).firstOrNull { it.id == msgId }
+            val addedToPushDedup = pushNotifiedMsgIds.add(msgId)
+            // Single fast server-first pull (2.8s cap so OneSignal extension NEVER times out or leaks a fake fallback alert!)
+            try { forcePullChatInboxBlockingSync(app, 2800L) } catch (_: Throwable) {}
+            val pulledMsg = getLocalMessagesWith(app, fKey).firstOrNull { it.id == msgId }
+            // Re-check if live RTDB already handled or user opened/read chat while pulling!
+            if (isChatActivelyVisible(fKey) || hasNotificationBeenHandled(app, msgId) || (pulledMsg != null && pulledMsg.readAtMs > 0L)) {
+                markNotificationHandled(app, msgId)
+                return true
             }
             if (pulledMsg != null) {
                 if (isE2eeMaskedPush && mType != "STICKER" && mType != "GIF" && mType != "VOICE" && !isVo) {
                     decryptedPulledText = pulledMsg.text.trim()
                 }
-                if (addedToPushDedup && !isOpenNow) {
+                if (addedToPushDedup && !isChatActivelyVisible(fKey)) {
                     unreadChatCounts[fKey] = (unreadChatCounts[fKey] ?: 0) + 1
                 }
-            } else if (addedToPushDedup && !isOpenNow) {
-                // Message is still safely queued in Firebase chatInbox — show unread badge without sending fake DELIVERED_ACK!
-                unreadChatCounts[fKey] = (unreadChatCounts[fKey] ?: 0) + 1
+            } else {
+                // Stale delayed push (>20s old) whose message is NOT in Firebase inbox anymore -> fake/already consumed! Drop silently!
+                if (tsMs > 0L && (now - tsMs) > 20_000L) {
+                    markNotificationHandled(app, msgId)
+                    return true
+                }
+                if (addedToPushDedup && !isChatActivelyVisible(fKey)) {
+                    unreadChatCounts[fKey] = (unreadChatCounts[fKey] ?: 0) + 1
+                }
             }
         } else if (curList.none { it.id == msgId }) {
             val cleanPushText = if (mType == "STICKER" || mType == "GIF" || mType == "VOICE") "" else text
@@ -1258,7 +1343,10 @@ internal object NovaChatEngine {
             notifyChatUpdated(fKey)
         }
 
-        if (isOpenNow) return true
+        if (isOpenNow || isChatActivelyVisible(fKey) || hasNotificationBeenHandled(app, msgId)) {
+            markNotificationHandled(app, msgId)
+            return true
+        }
         val effectivePreviewText = decryptedPulledText.ifBlank { text }
         val preview = if (isVo) {
             if (mType == "VIDEO") "View Once Video" else "View Once Photo"
@@ -1358,10 +1446,15 @@ internal object NovaChatEngine {
                 put("isAiReply", isAiReply)
             }.toString()
 
-            val retryDelays = longArrayOf(0L, 700L, 1800L)
+            val retryDelays = longArrayOf(0L, 900L, 2000L)
             for (attempt in retryDelays.indices) {
                 if (retryDelays[attempt] > 0L) {
                     try { Thread.sleep(retryDelays[attempt]) } catch (_: Throwable) {}
+                    // Abort retry if peer ALREADY received or read this message over real-time Firebase RTDB!
+                    val liveLocal = getLocalMessagesWith(app, targetFz).firstOrNull { it.id == msgId }
+                    if (liveLocal != null && (liveLocal.deliveredAtMs > 0L || liveLocal.readAtMs > 0L)) {
+                        return@execute
+                    }
                 }
                 var conn: HttpURLConnection? = null
                 try {
@@ -1382,8 +1475,7 @@ internal object NovaChatEngine {
                             ?.bufferedReader()?.use { it.readText() }.orEmpty()
                     } catch (_: Throwable) { "" }
                     if (code in 200..299) {
-                        val okFlag = try { JSONObject(respText).optBoolean("ok", true) } catch (_: Throwable) { true }
-                        if (okFlag) return@execute
+                        return@execute
                     }
                 } catch (_: Throwable) {
                 } finally {
@@ -1409,10 +1501,22 @@ internal object NovaChatEngine {
         val fKey = safeKey(cleanUid)
         clearChatNotificationForFriend(activity, cleanUid)
         attachIncomingChatBridgeOnly(activity)
-        if (activeOpenChatFriendUid == fKey) {
+        // Verify live Dialog + same live Activity (fixes stale activeOpenChatFriendUid black-screen lock!)
+        if (isChatDialogTrulyShowingFor(fKey) && activeOpenChatActivityRef?.get() === activity) {
             forcePullChatInboxOnce(activity)
+            markChatReadWith(activity, cleanUid)
             return
         }
+        // Cleanly dismiss any stale or different-friend chat dialog before opening the tapped notification's chat!
+        try {
+            activeOpenChatDialogRef?.get()?.let { oldDlg ->
+                if (oldDlg.isShowing) oldDlg.dismiss()
+            }
+        } catch (_: Throwable) {}
+        activeOpenChatFriendUid = ""
+        activeOpenChatDialogRef = null
+        activeOpenChatActivityRef = null
+
         hydrateFriendsFromLocalCache(activity)
         val existing = friendProfiles[cleanUid] ?: friendProfiles[fKey]
         val targetFriend = existing ?: FriendProfile(
@@ -1441,11 +1545,11 @@ internal object NovaChatEngine {
                 subtitle = "Verify to open chat with ${targetFriend.name}",
                 lightMode = isChatLightTheme(activity)
             ) {
-                NovaChatUi.openFriendChatDialog(activity, targetFriend, onPlaySong = onPlaySong)
+                NovaChatUi.openFriendChatDialog(activity, targetFriend, onPlaySong = onPlaySong, instantOpen = true)
             }
             return
         }
-        NovaChatUi.openFriendChatDialog(activity, targetFriend, onPlaySong = onPlaySong)
+        NovaChatUi.openFriendChatDialog(activity, targetFriend, onPlaySong = onPlaySong, instantOpen = true)
     }
 
     private fun buildAdaptiveShortcutBitmapSync(ctx: Context, friend: FriendProfile): Bitmap {
@@ -1597,7 +1701,7 @@ internal object NovaChatEngine {
     private val E2EE_ENCRYPTED_TYPES = setOf(
         "MSG", "EDIT", "REACT", "CHAT_PIN", "CHAT_WALLPAPER",
         "CHAT_FONT", "CHAT_BUBBLE_STYLE", "CHAT_SCREENSHOT_BLOCK",
-        "CHAT_AGREEMENT"
+        "CHAT_AGREEMENT", "CHAT_BIRTHDAY"
     )
 
     internal data class E2eeIdentity(
@@ -2207,6 +2311,7 @@ internal object NovaChatEngine {
                                     mType == "AGREEMENT_CARD" -> "New Agreement: ${txt.ifBlank { "Promise" }}"
                                     mType == "AGREEMENT_DONE" -> "Agreement Completed"
                                     mType == "AGREEMENT_MISS" -> "Agreement Missed"
+                                    mType == "BIRTHDAY_MEMORY" -> "Birthday Memory Card"
                                     mType == "GIF" -> "GIF"
                                     mType == "STICKER" -> "Sticker"
                                     mType == "STICKER_PACK" -> "Sticker Pack • ${mFileName.ifBlank { "Pack" }}"
@@ -2223,8 +2328,11 @@ internal object NovaChatEngine {
                             }
                             postStackedChatNotification(app, fromUid, fromName, msgId, preview, ts, isAiMsg)
                         }
-                    } else if (!isFriendChatMuted(app, fromUid)) {
-                        playChatSoundFx(app, isSend = false)
+                    } else {
+                        markNotificationHandled(app, msgId)
+                        if (!isFriendChatMuted(app, fromUid)) {
+                            playChatSoundFx(app, isSend = false)
+                        }
                     }
                     // Instant DELIVERED or READ ack back to sender!
                     val ackType = if (isOpenNow) "READ_ACK" else "DELIVERED_ACK"
@@ -2610,6 +2718,16 @@ internal object NovaChatEngine {
             "CHAT_AGREEMENT" -> {
                 NovaChatAgreementEngine.handleIncomingAgreementPacket(app, myUid, fromUid, fromName, fKey, map)
             }
+            "CHAT_BIRTHDAY" -> {
+                @Suppress("UNCHECKED_CAST")
+                val safeMap = HashMap<String, Any>().apply {
+                    for ((k, v) in map) {
+                        val ks = k?.toString()
+                        if (ks != null && v != null) put(ks, v)
+                    }
+                }
+                NovaBirthdaySurpriseEngine.handleIncomingBirthdayPacket(app, myUid, fromUid, fromName, fKey, safeMap)
+            }
             "VIEW_ONCE_OPENED" -> {
                 val msgId = map["msgId"]?.toString()?.trim().orEmpty()
                 val openedAt = (map["openedAtMs"] as? Number)?.toLong() ?: now
@@ -2704,6 +2822,7 @@ internal object NovaChatEngine {
                     try { prewarmCloudinaryUploadConnectionAsync() } catch (_: Throwable) {}
                     try { attachGifApiConfigSync(app) } catch (_: Throwable) {}
                     try { syncStickerPacksFromCloudAsync(app) } catch (_: Throwable) {}
+                    try { NovaBirthdaySurpriseEngine.syncFeatureAccessFromCloudAsync(app) } catch (_: Throwable) {}
                 }
             }, 4500L)
         }
@@ -3540,6 +3659,7 @@ internal object NovaChatEngine {
         var markedAny = false
         for (i in cur.indices) {
             if (cur[i].senderUid != myUid && cur[i].readAtMs <= 0L) {
+                markNotificationHandled(app, cur[i].id)
                 cur[i] = cur[i].copy(readAtMs = now)
                 markedAny = true
             }
@@ -3894,6 +4014,31 @@ internal object NovaChatEngine {
     internal fun setChatFontKeyLocal(ctx: Context, myUid: String, friendUid: String, fontKey: String) {
         val ck = canonicalChatKey(myUid, friendUid)
         fPrefs(ctx).edit().putString("chat_font_$ck", fontKey.ifBlank { "builtin:default" }).apply()
+    }
+
+    internal const val DEFAULT_CHAT_FONT_SIZE_SP = 14.8f
+
+    internal fun getChatFontSizeSpLocal(ctx: Context, myUid: String, friendUid: String): Float {
+        val ck = canonicalChatKey(myUid, friendUid)
+        val perChat = fPrefs(ctx).getFloat("chat_font_size_me_$ck", -1f)
+        if (perChat >= 1f) return perChat.coerceIn(1f, 160f)
+        val globalMe = fPrefs(ctx).getFloat("chat_font_size_me_global_v1", DEFAULT_CHAT_FONT_SIZE_SP)
+        return globalMe.coerceIn(1f, 160f)
+    }
+
+    internal fun setChatFontSizeSpLocal(ctx: Context, myUid: String, friendUid: String, sizeSp: Float) {
+        val clean = sizeSp.coerceIn(1f, 160f)
+        val ck = canonicalChatKey(myUid, friendUid)
+        fPrefs(ctx).edit()
+            .putFloat("chat_font_size_me_$ck", clean)
+            .putFloat("chat_font_size_me_global_v1", clean)
+            .apply()
+        val fKey = safeKey(friendUid)
+        mainHandler.post {
+            for (l in chatFontSizeChangeListeners) {
+                try { l.invoke(fKey, clean) } catch (_: Throwable) {}
+            }
+        }
     }
 
     // ================= 3-MODE FINGERPRINT + PIN BIOMETRIC SECURITY & WA SECRET CODE =================
@@ -5413,7 +5558,7 @@ internal object NovaChatEngine {
 
     internal fun showNovaPulseLaunchSplash(
         activity: Activity,
-        minDurationMs: Long = 3000L,
+        minDurationMs: Long = 2800L,
         isAppReady: () -> Boolean = { true },
         onFinished: (() -> Unit)? = null
     ) {
@@ -5424,7 +5569,7 @@ internal object NovaChatEngine {
         launchSplashShownThisProcess = true
         val app = activity.applicationContext
         val startAtMs = System.currentTimeMillis()
-        val targetDurMs = minDurationMs.coerceIn(2600L, 3800L)
+        val targetDurMs = minDurationMs.coerceIn(2400L, 3600L)
 
         ioExec.execute {
             try { prewarmTopVipEmojisAsync(app) } catch (_: Throwable) {}
@@ -5435,20 +5580,22 @@ internal object NovaChatEngine {
 
         val splashCanvas = object : View(activity) {
             private val d = resources.displayMetrics.density
-            private var animProgress = 0f
+            private var animProgress = 0.04f
 
+            // Pre-cached Paints & Shaders built ONCE in onSizeChanged() -> ZERO per-frame allocations at 144Hz!
             private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-            private val ribbonPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-            private val ribbonRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE; strokeWidth = 1.6f * d
-            }
-            private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-            private val cardFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-            private val cardRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE; strokeWidth = 1.9f * d
-            }
+            private val ribbonTopPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+            private val ribbonBotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+            private val ribbonRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.6f * d }
+            private val floorGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+            private val backCardFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+            private val backCardRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.45f * d }
+            private val frontGoldGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+            private val frontCyanGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+            private val frontCardFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+            private val frontCardRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.35f * d }
             private val pulseGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND; strokeWidth = 9.5f * d
+                style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND; strokeWidth = 9.2f * d
             }
             private val pulseLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND; strokeWidth = 3.8f * d
@@ -5456,7 +5603,13 @@ internal object NovaChatEngine {
             private val bracketPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND; strokeWidth = 2.0f * d
             }
-            private val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            private val novaTitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                textAlign = Paint.Align.LEFT
+                textSize = 40f * d
+                typeface = Typeface.create("sans-serif-black", Typeface.BOLD_ITALIC)
+                letterSpacing = 0.01f
+            }
+            private val pulseTitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 textAlign = Paint.Align.LEFT
                 textSize = 40f * d
                 typeface = Typeface.create("sans-serif-black", Typeface.BOLD_ITALIC)
@@ -5484,6 +5637,7 @@ internal object NovaChatEngine {
                 color = Color.parseColor("#E6F2FF")
             }
 
+            private val dotCols = intArrayOf(Color.parseColor("#2563EB"), Color.parseColor("#38BDF8"), Color.parseColor("#FACC15"))
             private val ribbonPathTop = Path()
             private val ribbonPathBot = Path()
             private val cardPath = Path()
@@ -5492,6 +5646,26 @@ internal object NovaChatEngine {
             private val bracketPath = Path()
             private val rectF = RectF()
             private val cardMatrix = android.graphics.Matrix()
+            private var pulseMeasure: android.graphics.PathMeasure? = null
+            private var pulseTotalLen = 0f
+
+            // Precomputed layout constants updated only in onSizeChanged
+            private var cx = 0f
+            private var logoCy = 0f
+            private var cardW = 0f
+            private var cardH = 0f
+            private var cardCorner = 0f
+            private var frontCx = 0f
+            private var frontCyBase = 0f
+            private var novaW = 0f
+            private var totalWordW = 0f
+            private var wordStartX = 0f
+            private var wordY = 0f
+            private var capL = 0f
+            private var capT = 0f
+            private var capW = 0f
+            private var capH = 0f
+            private var pctBaseline = 0f
 
             fun setAnimProgress(p: Float) {
                 animProgress = p.coerceIn(0f, 1f)
@@ -5503,49 +5677,161 @@ internal object NovaChatEngine {
                 return 1f - inv * inv * inv
             }
 
-            private fun buildSkewedCardPath(cx: Float, cy: Float, cardW: Float, cardH: Float, cornerR: Float) {
+            private fun buildSkewedCardPath(tx: Float, ty: Float) {
                 cardPath.reset()
                 rectF.set(-cardW * 0.5f, -cardH * 0.5f, cardW * 0.5f, cardH * 0.5f)
-                cardPath.addRoundRect(rectF, cornerR, cornerR, Path.Direction.CW)
+                cardPath.addRoundRect(rectF, cardCorner, cardCorner, Path.Direction.CW)
                 cardMatrix.reset()
                 cardMatrix.postSkew(-0.24f, -0.09f)
-                cardMatrix.postTranslate(cx, cy)
+                cardMatrix.postTranslate(tx, ty)
                 cardPath.transform(cardMatrix)
             }
 
-            override fun onDraw(canvas: Canvas) {
-                val w = width.toFloat(); val h = height.toFloat()
-                if (w <= 0f || h <= 0f) return
-                val cx = w * 0.5f
-                val logoCy = h * 0.365f
-                val drift = kotlin.math.sin((animProgress * Math.PI * 2.0)).toFloat()
+            override fun onSizeChanged(wi: Int, hi: Int, oldw: Int, oldh: Int) {
+                super.onSizeChanged(wi, hi, oldw, oldh)
+                if (wi <= 0 || hi <= 0) return
+                val w = wi.toFloat(); val h = hi.toFloat()
+                cx = w * 0.5f
+                logoCy = h * 0.365f
+                cardW = (w * 0.31f).coerceIn(106f * d, 134f * d)
+                cardH = cardW * 0.96f
+                cardCorner = cardW * 0.165f
+                frontCx = cx + cardW * 0.08f
+                frontCyBase = logoCy + cardH * 0.12f
 
-                // 1. Deep Luminous Navy-Obsidian Background
                 bgPaint.shader = RadialGradient(
                     cx, logoCy + 20f * d, h * 0.68f,
                     intArrayOf(Color.parseColor("#0B2042"), Color.parseColor("#040E21"), Color.parseColor("#020814")),
                     floatArrayOf(0f, 0.54f, 1f), Shader.TileMode.CLAMP
                 )
+                ribbonTopPaint.shader = LinearGradient(
+                    0f, 0f, w * 0.36f, h * 0.16f,
+                    intArrayOf(Color.argb(195, 38, 198, 255), Color.argb(72, 14, 116, 180), Color.TRANSPARENT),
+                    floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP
+                )
+                ribbonBotPaint.shader = LinearGradient(
+                    w, h * 0.82f, w * 0.56f, h,
+                    intArrayOf(Color.argb(205, 34, 211, 238), Color.argb(80, 12, 95, 165), Color.TRANSPARENT),
+                    floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP
+                )
+                ribbonRimPaint.shader = LinearGradient(
+                    0f, h * 0.14f, w * 0.38f, 0f,
+                    intArrayOf(Color.argb(170, 125, 211, 252), Color.argb(220, 56, 189, 248)),
+                    null, Shader.TileMode.CLAMP
+                )
+                floorGlowPaint.shader = RadialGradient(
+                    cx, frontCyBase + cardH * 0.68f, cardW * 0.82f,
+                    intArrayOf(Color.argb(105, 26, 185, 255), Color.TRANSPARENT),
+                    floatArrayOf(0f, 1f), Shader.TileMode.CLAMP
+                )
+                backCardFillPaint.shader = LinearGradient(
+                    frontCx - cardW * 0.8f, frontCyBase - cardH * 0.7f, frontCx + cardW * 0.6f, frontCyBase + cardH * 0.6f,
+                    intArrayOf(Color.argb(96, 130, 178, 218), Color.argb(52, 30, 62, 108)),
+                    null, Shader.TileMode.CLAMP
+                )
+                backCardRimPaint.shader = LinearGradient(
+                    frontCx - cardW * 0.6f, frontCyBase + cardH * 0.5f, frontCx + cardW * 0.6f, frontCyBase - cardH * 0.5f,
+                    intArrayOf(Color.argb(128, 125, 211, 252), Color.argb(96, 226, 232, 240)),
+                    null, Shader.TileMode.CLAMP
+                )
+                frontGoldGlowPaint.shader = RadialGradient(
+                    frontCx + cardW * 0.42f, frontCyBase - cardH * 0.44f, cardW * 0.58f,
+                    intArrayOf(Color.argb(185, 253, 212, 92), Color.argb(65, 245, 179, 44), Color.TRANSPARENT),
+                    floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP
+                )
+                frontCyanGlowPaint.shader = RadialGradient(
+                    frontCx - cardW * 0.42f, frontCyBase + cardH * 0.42f, cardW * 0.64f,
+                    intArrayOf(Color.argb(165, 14, 196, 255), Color.TRANSPARENT),
+                    floatArrayOf(0f, 1f), Shader.TileMode.CLAMP
+                )
+                frontCardFillPaint.shader = LinearGradient(
+                    frontCx - cardW * 0.55f, frontCyBase + cardH * 0.55f, frontCx + cardW * 0.55f, frontCyBase - cardH * 0.55f,
+                    intArrayOf(Color.argb(212, 18, 128, 198), Color.argb(168, 26, 72, 128), Color.argb(155, 124, 118, 108)),
+                    floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP
+                )
+                frontCardRimPaint.shader = LinearGradient(
+                    frontCx - cardW * 0.55f, frontCyBase + cardH * 0.55f, frontCx + cardW * 0.55f, frontCyBase - cardH * 0.55f,
+                    intArrayOf(Color.argb(255, 56, 214, 255), Color.argb(235, 186, 238, 255), Color.argb(255, 255, 224, 122)),
+                    floatArrayOf(0f, 0.52f, 1f), Shader.TileMode.CLAMP
+                )
+
+                // Prebuild ECG pulse path + PathMeasure once!
+                val pw = cardW * 0.68f
+                val x0 = frontCx - pw * 0.50f
+                val py = frontCyBase + 1f * d
+                pulsePath.reset()
+                pulsePath.moveTo(x0, py)
+                pulsePath.lineTo(x0 + pw * 0.23f, py)
+                pulsePath.lineTo(x0 + pw * 0.34f, py - cardH * 0.08f)
+                pulsePath.lineTo(x0 + pw * 0.45f, py - cardH * 0.25f)
+                pulsePath.lineTo(x0 + pw * 0.56f, py + cardH * 0.23f)
+                pulsePath.lineTo(x0 + pw * 0.68f, py - cardH * 0.11f)
+                pulsePath.lineTo(x0 + pw * 0.78f, py)
+                pulsePath.lineTo(x0 + pw, py)
+                pulseMeasure = android.graphics.PathMeasure(pulsePath, false).also { pulseTotalLen = it.length }
+
+                pulseGlowPaint.shader = LinearGradient(
+                    x0, py, x0 + pw, py,
+                    intArrayOf(Color.argb(115, 0, 212, 255), Color.argb(125, 250, 214, 92)),
+                    null, Shader.TileMode.CLAMP
+                )
+                pulseLinePaint.shader = LinearGradient(
+                    x0, py, x0 + pw, py,
+                    intArrayOf(Color.parseColor("#00D4FF"), Color.parseColor("#67E8F9"), Color.parseColor("#FDE047")),
+                    floatArrayOf(0f, 0.48f, 1f), Shader.TileMode.CLAMP
+                )
+
+                // Prebuild wordmark metrics & shaders
+                novaW = novaTitlePaint.measureText("Nova")
+                val pulseW = pulseTitlePaint.measureText("Pulse")
+                totalWordW = novaW + pulseW
+                wordStartX = cx - totalWordW * 0.5f
+                wordY = logoCy + cardH * 1.15f
+                novaTitlePaint.shader = LinearGradient(
+                    wordStartX, wordY - 30f * d, wordStartX + novaW, wordY + 10f * d,
+                    intArrayOf(Color.parseColor("#EEF5FF"), Color.WHITE, Color.parseColor("#CBE8FF")),
+                    floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP
+                )
+                pulseTitlePaint.shader = LinearGradient(
+                    wordStartX + novaW, wordY - 28f * d, wordStartX + totalWordW, wordY + 10f * d,
+                    intArrayOf(Color.parseColor("#00C6FF"), Color.parseColor("#38BDF8"), Color.parseColor("#00D8FF")),
+                    floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP
+                )
+
+                // Prebuild capsule progress bar metrics & gradient
+                capW = (w * 0.64f).coerceIn(210f * d, 290f * d)
+                capH = 22f * d
+                capL = cx - capW * 0.5f
+                capT = h * 0.735f
+                val maxFillW = capW - 11f * d - 38f * d
+                barFgPaint.shader = LinearGradient(
+                    capL + 5.5f * d, capT, capL + 5.5f * d + maxFillW, capT,
+                    intArrayOf(Color.parseColor("#00B4FF"), Color.parseColor("#38D9F5"), Color.parseColor("#FDE047")),
+                    floatArrayOf(0f, 0.58f, 1f), Shader.TileMode.CLAMP
+                )
+                val fm = pctPaint.fontMetrics
+                pctBaseline = capT + capH * 0.5f - (fm.ascent + fm.descent) * 0.5f
+            }
+
+            override fun onDraw(canvas: Canvas) {
+                val w = width.toFloat(); val h = height.toFloat()
+                if (w <= 0f || h <= 0f) return
+                val drift = kotlin.math.sin(animProgress * Math.PI * 2.0).toFloat()
+
+                // 1. Background
                 canvas.drawRect(0f, 0f, w, h, bgPaint)
 
-                // 2. Top-Left & Bottom-Right Sweeping Luminous Cyan Glass Waves (matching concept art!)
-                val ribbonReveal = easeOutCubic((animProgress / 0.35f).coerceIn(0f, 1f))
+                // 2. Top-Left & Bottom-Right Glass Waves (visible immediately from Frame 1!)
+                val ribbonReveal = 0.45f + 0.55f * easeOutCubic((animProgress / 0.35f).coerceIn(0f, 1f))
+                val ribA = (255 * ribbonReveal).toInt().coerceIn(80, 255)
+                ribbonTopPaint.alpha = ribA; ribbonBotPaint.alpha = ribA; ribbonRimPaint.alpha = ribA
+
                 ribbonPathTop.reset()
                 ribbonPathTop.moveTo(0f, 0f)
                 ribbonPathTop.lineTo(w * 0.44f, 0f)
                 ribbonPathTop.cubicTo(w * 0.28f, h * 0.085f + drift * 6f * d, w * 0.14f, h * 0.14f, 0f, h * 0.185f)
                 ribbonPathTop.close()
-                ribbonPaint.shader = LinearGradient(
-                    0f, 0f, w * 0.36f, h * 0.16f,
-                    intArrayOf(Color.argb((195 * ribbonReveal).toInt(), 38, 198, 255), Color.argb((72 * ribbonReveal).toInt(), 14, 116, 180), Color.TRANSPARENT),
-                    floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP
-                )
-                canvas.drawPath(ribbonPathTop, ribbonPaint)
-                ribbonRimPaint.shader = LinearGradient(
-                    0f, h * 0.14f, w * 0.38f, 0f,
-                    intArrayOf(Color.argb((170 * ribbonReveal).toInt(), 125, 211, 252), Color.argb((220 * ribbonReveal).toInt(), 56, 189, 248)),
-                    null, Shader.TileMode.CLAMP
-                )
+                canvas.drawPath(ribbonPathTop, ribbonTopPaint)
                 canvas.drawPath(ribbonPathTop, ribbonRimPaint)
 
                 ribbonPathBot.reset()
@@ -5553,225 +5839,113 @@ internal object NovaChatEngine {
                 ribbonPathBot.lineTo(w * 0.50f, h)
                 ribbonPathBot.cubicTo(w * 0.68f, h * 0.90f - drift * 6f * d, w * 0.84f, h * 0.845f, w, h * 0.815f)
                 ribbonPathBot.close()
-                ribbonPaint.shader = LinearGradient(
-                    w, h * 0.82f, w * 0.56f, h,
-                    intArrayOf(Color.argb((205 * ribbonReveal).toInt(), 34, 211, 238), Color.argb((80 * ribbonReveal).toInt(), 12, 95, 165), Color.TRANSPARENT),
-                    floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP
-                )
-                canvas.drawPath(ribbonPathBot, ribbonPaint)
+                canvas.drawPath(ribbonPathBot, ribbonBotPaint)
                 canvas.drawPath(ribbonPathBot, ribbonRimPaint)
 
-                // 3. Soft Floor Reflection & Ambient Cyan-Gold Aura behind the 3-Layer Glass Card Stack
-                val cardW = (w * 0.31f).coerceIn(106f * d, 134f * d)
-                val cardH = cardW * 0.96f
-                val cardCorner = cardW * 0.165f
-                val stackFloatY = kotlin.math.sin(animProgress * Math.PI.toFloat() * 3f) * 3.2f * d
-
-                val frontCx = cx + cardW * 0.08f
-                val frontCy = logoCy + cardH * 0.12f + stackFloatY
-
-                val floorAlpha = (easeOutCubic((animProgress - 0.08f) / 0.32f) * 105f).toInt().coerceIn(0, 120)
-                glowPaint.shader = RadialGradient(
-                    cx, frontCy + cardH * 0.68f, cardW * 0.82f,
-                    intArrayOf(Color.argb(floorAlpha, 26, 185, 255), Color.TRANSPARENT),
-                    floatArrayOf(0f, 1f), Shader.TileMode.CLAMP
-                )
+                // 3. Soft Floor Reflection
+                val stackFloatY = kotlin.math.sin(animProgress * Math.PI.toFloat() * 3f) * 3.0f * d
+                val frontCy = frontCyBase + stackFloatY
+                floorGlowPaint.alpha = (110 + (145 * easeOutCubic(animProgress / 0.4f))).toInt().coerceIn(110, 255)
                 canvas.save()
                 canvas.scale(1.18f, 0.32f, cx, frontCy + cardH * 0.68f)
-                canvas.drawCircle(cx, frontCy + cardH * 0.68f, cardW * 0.78f, glowPaint)
+                canvas.drawCircle(cx, frontCy + cardH * 0.68f, cardW * 0.78f, floorGlowPaint)
                 canvas.restore()
 
-                // 4. Three Cascading Tilted Translucent Glass Cards (Back -> Mid -> Front)
-                val layerOffsets = arrayOf(
-                    Triple(-cardW * 0.34f, -cardH * 0.25f, 0.00f),
-                    Triple(-cardW * 0.17f, -cardH * 0.125f, 0.06f),
-                    Triple(0f, 0f, 0.12f)
-                )
+                // 4. Three Cascading Glass Cards (ALL visible smoothly right from Frame 1 — ZERO blank freeze!)
                 for (li in 0..2) {
-                    val (ox, oy, delay) = layerOffsets[li]
-                    val p = easeOutCubic(((animProgress - delay) / 0.28f).coerceIn(0f, 1f))
-                    if (p <= 0.01f) continue
-                    val slideIn = (1f - p) * 28f * d
-                    val lcx = frontCx + ox - slideIn * 0.5f
-                    val lcy = frontCy + oy + slideIn * 0.4f
-                    val sc = 0.84f + 0.16f * p
+                    val ox = if (li == 0) -cardW * 0.34f else if (li == 1) -cardW * 0.17f else 0f
+                    val oy = if (li == 0) -cardH * 0.25f else if (li == 1) -cardH * 0.125f else 0f
+                    val delay = li * 0.05f
+                    val p = 0.48f + 0.52f * easeOutCubic(((animProgress - delay) / 0.26f).coerceIn(0f, 1f))
+                    val slideIn = (1f - p) * 20f * d
+                    val lcx = frontCx + ox - slideIn * 0.45f
+                    val lcy = frontCy + oy + slideIn * 0.35f
+                    val sc = 0.88f + 0.12f * p
 
                     canvas.save()
                     canvas.scale(sc, sc, lcx, lcy)
-                    buildSkewedCardPath(lcx, lcy, cardW, cardH, cardCorner)
-
+                    buildSkewedCardPath(lcx, lcy)
                     if (li < 2) {
-                        // Back translucent frosted cards
-                        val baseA = if (li == 0) (62 * p).toInt() else (96 * p).toInt()
-                        cardFillPaint.shader = LinearGradient(
-                            lcx - cardW * 0.6f, lcy - cardH * 0.5f, lcx + cardW * 0.6f, lcy + cardH * 0.5f,
-                            intArrayOf(Color.argb(baseA, 130, 178, 218), Color.argb((baseA * 0.55f).toInt(), 30, 62, 108)),
-                            null, Shader.TileMode.CLAMP
-                        )
-                        canvas.drawPath(cardPath, cardFillPaint)
-                        cardRimPaint.strokeWidth = (if (li == 0) 1.2f else 1.55f) * d
-                        cardRimPaint.shader = LinearGradient(
-                            lcx - cardW * 0.5f, lcy + cardH * 0.5f, lcx + cardW * 0.5f, lcy - cardH * 0.5f,
-                            intArrayOf(Color.argb((125 * p).toInt(), 125, 211, 252), Color.argb((95 * p).toInt(), 226, 232, 240)),
-                            null, Shader.TileMode.CLAMP
-                        )
-                        canvas.drawPath(cardPath, cardRimPaint)
+                        backCardFillPaint.alpha = ((if (li == 0) 165 else 255) * p).toInt().coerceIn(60, 255)
+                        backCardRimPaint.alpha = (255 * p).toInt().coerceIn(80, 255)
+                        canvas.drawPath(cardPath, backCardFillPaint)
+                        canvas.drawPath(cardPath, backCardRimPaint)
                     } else {
-                        // Hero Front Card: Radiant Cyan bottom-left glow + Warm Gold top-right bloom!
-                        glowPaint.shader = RadialGradient(
-                            lcx + cardW * 0.42f, lcy - cardH * 0.44f, cardW * 0.58f,
-                            intArrayOf(Color.argb((185 * p).toInt(), 253, 212, 92), Color.argb((65 * p).toInt(), 245, 179, 44), Color.TRANSPARENT),
-                            floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP
-                        )
-                        canvas.drawCircle(lcx + cardW * 0.42f, lcy - cardH * 0.44f, cardW * 0.58f, glowPaint)
+                        val fa = (255 * p).toInt().coerceIn(120, 255)
+                        frontGoldGlowPaint.alpha = fa
+                        frontCyanGlowPaint.alpha = fa
+                        frontCardFillPaint.alpha = fa
+                        frontCardRimPaint.alpha = fa
+                        canvas.drawCircle(lcx + cardW * 0.42f, lcy - cardH * 0.44f, cardW * 0.58f, frontGoldGlowPaint)
+                        canvas.drawCircle(lcx - cardW * 0.42f, lcy + cardH * 0.42f, cardW * 0.64f, frontCyanGlowPaint)
+                        canvas.drawPath(cardPath, frontCardFillPaint)
+                        canvas.drawPath(cardPath, frontCardRimPaint)
 
-                        glowPaint.shader = RadialGradient(
-                            lcx - cardW * 0.42f, lcy + cardH * 0.42f, cardW * 0.64f,
-                            intArrayOf(Color.argb((165 * p).toInt(), 14, 196, 255), Color.TRANSPARENT),
-                            floatArrayOf(0f, 1f), Shader.TileMode.CLAMP
-                        )
-                        canvas.drawCircle(lcx - cardW * 0.42f, lcy + cardH * 0.42f, cardW * 0.64f, glowPaint)
-
-                        cardFillPaint.shader = LinearGradient(
-                            lcx - cardW * 0.55f, lcy + cardH * 0.55f, lcx + cardW * 0.55f, lcy - cardH * 0.55f,
-                            intArrayOf(
-                                Color.argb((212 * p).toInt(), 18, 128, 198),
-                                Color.argb((168 * p).toInt(), 26, 72, 128),
-                                Color.argb((155 * p).toInt(), 124, 118, 108)
-                            ),
-                            floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP
-                        )
-                        canvas.drawPath(cardPath, cardFillPaint)
-
-                        cardRimPaint.strokeWidth = 2.35f * d
-                        cardRimPaint.shader = LinearGradient(
-                            lcx - cardW * 0.55f, lcy + cardH * 0.55f, lcx + cardW * 0.55f, lcy - cardH * 0.55f,
-                            intArrayOf(
-                                Color.argb((255 * p).toInt(), 56, 214, 255),
-                                Color.argb((235 * p).toInt(), 186, 238, 255),
-                                Color.argb((255 * p).toInt(), 255, 224, 122)
-                            ),
-                            floatArrayOf(0f, 0.52f, 1f), Shader.TileMode.CLAMP
-                        )
-                        canvas.drawPath(cardPath, cardRimPaint)
-
-                        // Animated Glowing Cyan-to-Gold ECG Pulse Wave inside Front Glass Card!
-                        val pulseReveal = easeOutCubic(((animProgress - 0.16f) / 0.38f).coerceIn(0f, 1f))
-                        if (pulseReveal > 0.01f) {
-                            pulsePath.reset()
-                            val pw = cardW * 0.68f
-                            val x0 = lcx - pw * 0.50f
-                            val py = lcy + 1f * d
-                            pulsePath.moveTo(x0, py)
-                            pulsePath.lineTo(x0 + pw * 0.23f, py)
-                            pulsePath.lineTo(x0 + pw * 0.34f, py - cardH * 0.08f)
-                            pulsePath.lineTo(x0 + pw * 0.45f, py - cardH * 0.25f)
-                            pulsePath.lineTo(x0 + pw * 0.56f, py + cardH * 0.23f)
-                            pulsePath.lineTo(x0 + pw * 0.68f, py - cardH * 0.11f)
-                            pulsePath.lineTo(x0 + pw * 0.78f, py)
-                            pulsePath.lineTo(x0 + pw, py)
-
-                            val pm = android.graphics.PathMeasure(pulsePath, false)
+                        // Glowing ECG Pulse Wave (draws smoothly without allocating PathMeasure!)
+                        val pulseReveal = (0.15f + 0.85f * easeOutCubic(((animProgress - 0.04f) / 0.42f).coerceIn(0f, 1f))).coerceIn(0.15f, 1f)
+                        val pm = pulseMeasure
+                        if (pm != null && pulseTotalLen > 0f) {
                             segPath.reset()
-                            pm.getSegment(0f, pm.length * pulseReveal, segPath, true)
-
-                            pulseGlowPaint.shader = LinearGradient(
-                                x0, py, x0 + pw, py,
-                                intArrayOf(Color.argb(115, 0, 212, 255), Color.argb(125, 250, 214, 92)),
-                                null, Shader.TileMode.CLAMP
-                            )
+                            pm.getSegment(0f, pulseTotalLen * pulseReveal, segPath, true)
+                            canvas.save()
+                            canvas.translate(lcx - frontCx, lcy - frontCyBase)
                             canvas.drawPath(segPath, pulseGlowPaint)
-
-                            pulseLinePaint.shader = LinearGradient(
-                                x0, py, x0 + pw, py,
-                                intArrayOf(Color.parseColor("#00D4FF"), Color.parseColor("#67E8F9"), Color.parseColor("#FDE047")),
-                                floatArrayOf(0f, 0.48f, 1f), Shader.TileMode.CLAMP
-                            )
                             canvas.drawPath(segPath, pulseLinePaint)
+                            canvas.restore()
                         }
                     }
                     canvas.restore()
                 }
 
-                // 5. Italic "NovaPulse" Wordmark + Gold Top-Left & Cyan Bottom-Right Corner Brackets
-                val textP = easeOutCubic(((animProgress - 0.18f) / 0.30f).coerceIn(0f, 1f))
-                val wordY = logoCy + cardH * 1.15f
-                if (textP > 0.01f) {
-                    val novaStr = "Nova"
-                    val pulseStr = "Pulse"
-                    val novaW = titlePaint.measureText(novaStr)
-                    val pulseW = titlePaint.measureText(pulseStr)
-                    val totalW = novaW + pulseW
-                    val startX = cx - totalW * 0.5f
-                    val slideY = (1f - textP) * 16f * d
-                    val shimmerX = startX - 60f * d + (animProgress * (totalW + 160f * d))
+                // 5. Italic "NovaPulse" Wordmark + Gold/Cyan Corner Brackets (Visible from Frame 1!)
+                val textP = 0.55f + 0.45f * easeOutCubic((animProgress / 0.30f).coerceIn(0f, 1f))
+                val slideY = (1f - textP) * 12f * d
+                val titleA = (255 * textP).toInt().coerceIn(130, 255)
+                novaTitlePaint.alpha = titleA
+                pulseTitlePaint.alpha = titleA
+                canvas.drawText("Nova", wordStartX, wordY + slideY, novaTitlePaint)
+                canvas.drawText("Pulse", wordStartX + novaW, wordY + slideY, pulseTitlePaint)
 
-                    titlePaint.shader = LinearGradient(
-                        shimmerX - 48f * d, wordY - 30f * d, shimmerX + 48f * d, wordY + 10f * d,
-                        intArrayOf(Color.parseColor("#EEF5FF"), Color.WHITE, Color.parseColor("#CBE8FF")),
-                        floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP
-                    )
-                    titlePaint.alpha = (255 * textP).toInt().coerceIn(0, 255)
-                    canvas.drawText(novaStr, startX, wordY + slideY, titlePaint)
+                val brP = 0.35f + 0.65f * easeOutCubic(((animProgress - 0.12f) / 0.28f).coerceIn(0f, 1f))
+                val bLen = 14f * d * brP
+                val blX = wordStartX - 16f * d
+                val blY = wordY - 32f * d + slideY
+                bracketPaint.color = Color.argb((235 * brP).toInt(), 250, 204, 21)
+                bracketPath.reset()
+                bracketPath.moveTo(blX, blY + bLen)
+                bracketPath.lineTo(blX, blY + 4f * d)
+                bracketPath.quadTo(blX, blY, blX + 4f * d, blY)
+                bracketPath.lineTo(blX + bLen, blY)
+                canvas.drawPath(bracketPath, bracketPaint)
 
-                    titlePaint.shader = LinearGradient(
-                        startX + novaW, wordY - 28f * d, startX + totalW, wordY + 10f * d,
-                        intArrayOf(Color.parseColor("#00C6FF"), Color.parseColor("#38BDF8"), Color.parseColor("#00D8FF")),
-                        floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP
-                    )
-                    titlePaint.alpha = (255 * textP).toInt().coerceIn(0, 255)
-                    canvas.drawText(pulseStr, startX + novaW, wordY + slideY, titlePaint)
+                val brX = wordStartX + totalWordW + 14f * d
+                val brY = wordY + 11f * d + slideY
+                bracketPaint.color = Color.argb((235 * brP).toInt(), 56, 189, 248)
+                bracketPath.reset()
+                bracketPath.moveTo(brX - bLen, brY)
+                bracketPath.lineTo(brX - 4f * d, brY)
+                bracketPath.quadTo(brX, brY, brX, brY - 4f * d)
+                bracketPath.lineTo(brX, brY - bLen)
+                canvas.drawPath(bracketPath, bracketPaint)
 
-                    // Sleek Top-Left Golden Bracket ⌜ and Bottom-Right Cyan Bracket ⌟
-                    val brP = easeOutCubic(((animProgress - 0.28f) / 0.24f).coerceIn(0f, 1f))
-                    if (brP > 0.01f) {
-                        val bLen = 14f * d * brP
-                        val blX = startX - 16f * d
-                        val blY = wordY - 32f * d + slideY
-                        bracketPaint.color = Color.argb((235 * brP).toInt(), 250, 204, 21)
-                        bracketPath.reset()
-                        bracketPath.moveTo(blX, blY + bLen)
-                        bracketPath.lineTo(blX, blY + 4f * d)
-                        bracketPath.quadTo(blX, blY, blX + 4f * d, blY)
-                        bracketPath.lineTo(blX + bLen, blY)
-                        canvas.drawPath(bracketPath, bracketPaint)
-
-                        val brX = startX + totalW + 14f * d
-                        val brY = wordY + 11f * d + slideY
-                        bracketPaint.color = Color.argb((235 * brP).toInt(), 56, 189, 248)
-                        bracketPath.reset()
-                        bracketPath.moveTo(brX - bLen, brY)
-                        bracketPath.lineTo(brX - 4f * d, brY)
-                        bracketPath.quadTo(brX, brY, brX, brY - 4f * d)
-                        bracketPath.lineTo(brX, brY - bLen)
-                        canvas.drawPath(bracketPath, bracketPaint)
-                    }
-                }
-
-                // 6. Clean "WARMING UP ENGINE" + 3 Glowing Colored Dots BELOW Text (ZERO Overlap!)
-                val subP = easeOutCubic(((animProgress - 0.34f) / 0.26f).coerceIn(0f, 1f))
+                // 6. Subtitle + 3 Bouncing Dots
+                val subP = 0.45f + 0.55f * easeOutCubic(((animProgress - 0.10f) / 0.28f).coerceIn(0f, 1f))
                 val subY = wordY + 34f * d
-                subPaint.alpha = (232 * subP).toInt().coerceIn(0, 255)
+                subPaint.alpha = (232 * subP).toInt().coerceIn(90, 255)
                 canvas.drawText("WARMING UP ENGINE", cx, subY, subPaint)
 
                 val dotsY = subY + 16f * d
-                val dotCols = intArrayOf(Color.parseColor("#2563EB"), Color.parseColor("#38BDF8"), Color.parseColor("#FACC15"))
                 val dotGap = 13f * d
                 for (di in 0..2) {
-                    val bounce = kotlin.math.sin((animProgress * 12.56f - di * 1.15f).toDouble()).toFloat()
-                    val scale = 0.78f + 0.32f * bounce.coerceAtLeast(0f)
+                    val bounce = kotlin.math.sin((animProgress * 12.56f - di * 1.15f).toDouble()).toFloat().coerceAtLeast(0f)
+                    val scDot = 0.80f + 0.30f * bounce
                     dotPaint.color = dotCols[di]
-                    dotPaint.alpha = ((175 + 80 * bounce.coerceAtLeast(0f)) * subP).toInt().coerceIn(0, 255)
-                    canvas.drawCircle(cx + (di - 1) * dotGap, dotsY - bounce.coerceAtLeast(0f) * 2.5f * d, 3.1f * d * scale, dotPaint)
+                    dotPaint.alpha = ((175 + 80 * bounce) * subP).toInt().coerceIn(70, 255)
+                    canvas.drawCircle(cx + (di - 1) * dotGap, dotsY - bounce * 2.5f * d, 3.1f * d * scDot, dotPaint)
                 }
 
-                // 7. Frosted Glass Capsule Progress Bar with Cyan-to-Gold Fill + Live "%" Counter Inside!
-                val capW = (w * 0.64f).coerceIn(210f * d, 290f * d)
-                val capH = 22f * d
-                val capL = cx - capW * 0.5f
-                val capT = h * 0.735f
+                // 7. Smooth Frosted Capsule Progress Bar
                 val capRad = capH * 0.5f
-
                 rectF.set(capL, capT, capL + capW, capT + capH)
                 canvas.drawRoundRect(rectF, capRad, capRad, barTrackBgPaint)
                 canvas.drawRoundRect(rectF, capRad, capRad, barTrackRimPaint)
@@ -5781,17 +5955,10 @@ internal object NovaChatEngine {
                 val innerH = capH - barPadV * 2f
                 val maxFillW = capW - barPadH * 2f - 38f * d
                 val fillW = (maxFillW * animProgress).coerceAtLeast(innerH)
-                barFgPaint.shader = LinearGradient(
-                    capL + barPadH, capT, capL + barPadH + maxFillW, capT,
-                    intArrayOf(Color.parseColor("#00B4FF"), Color.parseColor("#38D9F5"), Color.parseColor("#FDE047")),
-                    floatArrayOf(0f, 0.58f, 1f), Shader.TileMode.CLAMP
-                )
                 rectF.set(capL + barPadH, capT + barPadV, capL + barPadH + fillW, capT + capH - barPadV)
                 canvas.drawRoundRect(rectF, innerH * 0.5f, innerH * 0.5f, barFgPaint)
 
                 val pctNum = (animProgress * 100f).toInt().coerceIn(1, 100)
-                val fm = pctPaint.fontMetrics
-                val pctBaseline = capT + capH * 0.5f - (fm.ascent + fm.descent) * 0.5f
                 canvas.drawText("$pctNum%", capL + capW - 10f * d, pctBaseline, pctPaint)
             }
         }
@@ -5804,11 +5971,16 @@ internal object NovaChatEngine {
         }
         splashDlg.show()
 
-        val animator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = targetDurMs
-            interpolator = DecelerateInterpolator(1.05f)
-            addUpdateListener { a -> splashCanvas.setAnimProgress(a.animatedValue as Float) }
-            start()
+        // Wait for first layout frame before starting smooth 144Hz animator (prevents instant 1% freeze!)
+        var animator: ValueAnimator? = null
+        splashCanvas.post {
+            if (!splashDlg.isShowing) return@post
+            animator = ValueAnimator.ofFloat(0.04f, 1f).apply {
+                duration = targetDurMs
+                interpolator = DecelerateInterpolator(1.04f)
+                addUpdateListener { a -> splashCanvas.setAnimProgress(a.animatedValue as Float) }
+                start()
+            }
         }
 
         val checkDismiss = object : Runnable {
@@ -5816,10 +5988,11 @@ internal object NovaChatEngine {
                 if (!splashDlg.isShowing) { onFinished?.invoke(); return }
                 val elapsed = System.currentTimeMillis() - startAtMs
                 if (elapsed >= targetDurMs && (isAppReady() || elapsed >= targetDurMs + 2500L)) {
-                    animator.cancel()
+                    animator?.cancel()
+                    splashCanvas.setAnimProgress(1f)
                     splashCanvas.animate()
-                        .alpha(0f).scaleX(1.04f).scaleY(1.04f)
-                        .setDuration(240L)
+                        .alpha(0f).scaleX(1.03f).scaleY(1.03f)
+                        .setDuration(220L)
                         .setInterpolator(DecelerateInterpolator())
                         .withEndAction {
                             try { splashDlg.dismiss() } catch (_: Throwable) {}
@@ -5827,11 +6000,11 @@ internal object NovaChatEngine {
                         }
                         .start()
                 } else {
-                    mainHandler.postDelayed(this, 80L)
+                    mainHandler.postDelayed(this, 60L)
                 }
             }
         }
-        mainHandler.postDelayed(checkDismiss, targetDurMs)
+        mainHandler.postDelayed(checkDismiss, targetDurMs + 60L)
     }
 
     // ================= COMPATIBILITY DELEGATES (FOR EXTERNAL FILES CALLING NovaChatEngine.*) =================
@@ -6618,6 +6791,18 @@ internal class FzGlyph(private val kind: String, tint: Int) : Drawable() {
                 canvas.drawLine(11.2f, 12.8f, 19.4f, 4.6f, stroke)
                 canvas.drawPath(Path().apply {
                     moveTo(14.4f, 4.6f); lineTo(19.4f, 4.6f); lineTo(19.4f, 9.6f)
+                }, stroke)
+            }
+            "gift" -> {
+                canvas.drawRoundRect(RectF(3.8f, 8.2f, 20.2f, 12.2f), 1.6f, 1.6f, stroke)
+                canvas.drawRoundRect(RectF(5.2f, 12.2f, 18.8f, 20.2f), 1.8f, 1.8f, stroke)
+                canvas.drawLine(12.0f, 8.2f, 12.0f, 20.2f, stroke)
+                canvas.drawPath(Path().apply {
+                    moveTo(12.0f, 8.2f)
+                    cubicTo(10.0f, 4.2f, 6.4f, 4.4f, 6.8f, 6.8f)
+                    cubicTo(7.1f, 8.2f, 9.6f, 8.2f, 12.0f, 8.2f)
+                    cubicTo(14.0f, 4.2f, 17.6f, 4.4f, 17.2f, 6.8f)
+                    cubicTo(16.9f, 8.2f, 14.4f, 8.2f, 12.0f, 8.2f)
                 }, stroke)
             }
         }

@@ -131,6 +131,8 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.Cipher
 import javax.crypto.KeyAgreement
 import javax.crypto.spec.GCMParameterSpec
@@ -543,7 +545,9 @@ internal object NovaChatEngine {
         }
         e2eePeerKeyMemCache.clear()
         e2eeResendRequestedIds.clear()
+        e2eeResendRequestedAtMs.clear()
         e2eeResentMsgIds.clear()
+        retryingUnsentMsgIds.clear()
         consumedInboxPktKeys.clear()
         synchronized(stickerPacksLock) {
             cachedStickerPacks = null
@@ -568,7 +572,9 @@ internal object NovaChatEngine {
             e2eeIdentityMemCache.clear()
         }
         e2eeResendRequestedIds.clear()
+        e2eeResendRequestedAtMs.clear()
         e2eeResentMsgIds.clear()
+        retryingUnsentMsgIds.clear()
         consumedInboxPktKeys.clear()
         try { NovaFriendZone.pushMyProfileAndPresence(app, force = true) } catch (_: Throwable) {}
         synchronized(stickerPacksLock) {
@@ -1175,8 +1181,13 @@ internal object NovaChatEngine {
             val addedToPushDedup = if (missingBeforePull) pushNotifiedMsgIds.add(msgId) else false
             // Always pull server-first from Firebase chatInbox for E2EE & hollow media pushes!
             // NEVER send a fake DELIVERED_ACK until the real message is decrypted & saved on disk!
-            try { forcePullChatInboxBlockingSync(app, 4200L) } catch (_: Throwable) {}
-            val pulledMsg = getLocalMessagesWith(app, fKey).firstOrNull { it.id == msgId }
+            try { forcePullChatInboxBlockingSync(app, 5400L) } catch (_: Throwable) {}
+            var pulledMsg = getLocalMessagesWith(app, fKey).firstOrNull { it.id == msgId }
+            if (pulledMsg == null) {
+                try { Thread.sleep(450L) } catch (_: Throwable) {}
+                try { forcePullChatInboxBlockingSync(app, 2200L) } catch (_: Throwable) {}
+                pulledMsg = getLocalMessagesWith(app, fKey).firstOrNull { it.id == msgId }
+            }
             if (pulledMsg != null) {
                 if (isE2eeMaskedPush && mType != "STICKER" && mType != "GIF" && mType != "VOICE" && !isVo) {
                     decryptedPulledText = pulledMsg.text.trim()
@@ -1601,7 +1612,10 @@ internal object NovaChatEngine {
     private val e2eeIdentityMemCache = ConcurrentHashMap<String, E2eeIdentity>()
     private val e2eePeerKeyMemCache = ConcurrentHashMap<String, Pair<String, String>>()
     private val e2eeResendRequestedIds = ConcurrentHashMap.newKeySet<String>()
+    private val e2eeResendRequestedAtMs = ConcurrentHashMap<String, Long>()
     private val e2eeResentMsgIds = ConcurrentHashMap.newKeySet<String>()
+    private val retryingUnsentMsgIds = ConcurrentHashMap.newKeySet<String>()
+    @Volatile private var lastBridgeAttachMs = 0L
     private val e2eeRandom = SecureRandom()
 
     private fun e2eePrefs(ctx: Context) =
@@ -1945,9 +1959,23 @@ internal object NovaChatEngine {
         val needsE2ee = pktType in E2EE_ENCRYPTED_TYPES && ((payload["e2ee"] as? Number)?.toInt() != 1)
 
         fun writeFinal(wireMap: Map<String, Any>) {
+            try { FirebaseDatabase.getInstance().goOnline() } catch (_: Throwable) {}
+            val done = AtomicBoolean(false)
+            val timeoutGuard = Runnable {
+                if (done.compareAndSet(false, true)) {
+                    onResult?.invoke(false, "Network timeout")
+                }
+            }
+            if (onResult != null) mainHandler.postDelayed(timeoutGuard, 10_000L)
             node.setValue(wireMap)
-                .addOnSuccessListener { onResult?.invoke(true, null) }
-                .addOnFailureListener { err -> onResult?.invoke(false, err.message ?: "Network error") }
+                .addOnSuccessListener {
+                    mainHandler.removeCallbacks(timeoutGuard)
+                    if (done.compareAndSet(false, true)) onResult?.invoke(true, null)
+                }
+                .addOnFailureListener { err ->
+                    mainHandler.removeCallbacks(timeoutGuard)
+                    if (done.compareAndSet(false, true)) onResult?.invoke(false, err.message ?: "Network error")
+                }
         }
 
         if (!needsE2ee) {
@@ -1964,13 +1992,22 @@ internal object NovaChatEngine {
             return
         }
 
-        // First-contact / uncached peer key: quick 1-shot fetch of peer's public key before encrypting!
+        // First-contact / uncached peer key: quick 1-shot fetch with 2.5s timeout guard so slow 5G never hangs Sending...
         val profRef = getRootRef()?.child("users")?.child(safeKey(targetUid))?.child("profile")
         if (profRef == null) {
             writeFinal(payload)
             return
         }
+        val keyFetchDone = AtomicBoolean(false)
+        val keyTimeoutGuard = Runnable {
+            if (keyFetchDone.compareAndSet(false, true)) {
+                ioExec.execute { writeFinal(payload) }
+            }
+        }
+        mainHandler.postDelayed(keyTimeoutGuard, 2500L)
         profRef.get().addOnCompleteListener { task ->
+            mainHandler.removeCallbacks(keyTimeoutGuard)
+            if (!keyFetchDone.compareAndSet(false, true)) return@addOnCompleteListener
             ioExec.execute {
                 var wire: Map<String, Any> = payload
                 if (task.isSuccessful) {
@@ -2024,7 +2061,10 @@ internal object NovaChatEngine {
                 val myIdentity = getOrCreateMyE2eeIdentity(app) ?: return
                 val failedMsgId = rawMap["msgId"]?.toString()?.trim().orEmpty()
                 if (rawType == "MSG" && failedMsgId.isNotBlank()) {
-                    if (e2eeResendRequestedIds.add(failedMsgId)) {
+                    val prevReqAt = e2eeResendRequestedAtMs[failedMsgId] ?: 0L
+                    if (prevReqAt == 0L || (now - prevReqAt) > 20_000L) {
+                        e2eeResendRequestedAtMs[failedMsgId] = now
+                        e2eeResendRequestedIds.add(failedMsgId)
                         val myPub = myIdentity.pubB64
                         val myKid = myIdentity.keyId
                         if (myPub.isNotBlank()) {
@@ -2045,12 +2085,11 @@ internal object NovaChatEngine {
                                     if (pktKey.isNotBlank()) try { inboxRef.child(pktKey).removeValue() } catch (_: Throwable) {}
                                 } else {
                                     // Retry later if network failed while requesting resend
+                                    e2eeResendRequestedAtMs.remove(failedMsgId)
                                     e2eeResendRequestedIds.remove(failedMsgId)
                                 }
                             }
                         }
-                    } else if (pktKey.isNotBlank()) {
-                        try { inboxRef.child(pktKey).removeValue() } catch (_: Throwable) {}
                     }
                 } else if (pktKey.isNotBlank()) {
                     try { inboxRef.child(pktKey).removeValue() } catch (_: Throwable) {}
@@ -2674,16 +2713,22 @@ internal object NovaChatEngine {
      * Direct Firebase SDK ChildEventListener Ephemeral Delivery Bridge (Millisecond Real-Time!):
      * Fires `onChildAdded` instantaneously for each packet without scanning the full inbox!
      */
-    internal fun attachEphemeralChatBridgeListener(ctx: Context) {
+    internal fun attachEphemeralChatBridgeListener(ctx: Context, forceReattach: Boolean = false) {
         val myUid = resolveMyUid(ctx)
         if (myUid.isBlank()) return
         val app = ctx.applicationContext
         try { FirebaseDatabase.getInstance().goOnline() } catch (_: Throwable) {}
-        if (chatBridgeAttachedUid == myUid && chatInboxChildListener != null) return
+        val now = System.currentTimeMillis()
+        if (!forceReattach && chatBridgeAttachedUid == myUid && chatInboxChildListener != null) return
+        if (forceReattach && chatBridgeAttachedUid == myUid && chatInboxChildListener != null && (now - lastBridgeAttachMs) < 3_000L) {
+            forcePullChatInboxOnce(app)
+            return
+        }
         val inboxRef = getChatInboxRefForUid(myUid) ?: return
 
         detachEphemeralChatBridgeListener()
         chatBridgeAttachedUid = myUid
+        lastBridgeAttachMs = now
         try { inboxRef.keepSynced(true) } catch (_: Throwable) {}
 
         val listener = object : ChildEventListener {
@@ -2703,6 +2748,9 @@ internal object NovaChatEngine {
                 if (chatInboxChildListener === this) {
                     chatInboxChildListener = null
                     chatBridgeAttachedUid = ""
+                    mainHandler.postDelayed({
+                        try { attachEphemeralChatBridgeListener(app, forceReattach = true) } catch (_: Throwable) {}
+                    }, 2500L)
                 }
             }
         }
@@ -2713,33 +2761,61 @@ internal object NovaChatEngine {
         forcePullChatInboxOnce(app)
     }
 
-    internal fun forcePullChatInboxOnce(ctx: Context) {
+    internal fun forcePullChatInboxOnce(ctx: Context, onDone: (() -> Unit)? = null) {
+        val doneFlag = AtomicBoolean(false)
+        val finishOnce = {
+            if (doneFlag.compareAndSet(false, true)) {
+                try { onDone?.invoke() } catch (_: Throwable) {}
+            }
+        }
         prewarmChatPushEndpointAsync()
         prewarmCloudinaryUploadConnectionAsync()
         val myUid = resolveMyUid(ctx)
-        if (myUid.isBlank()) return
+        if (myUid.isBlank()) {
+            finishOnce()
+            return
+        }
         val app = ctx.applicationContext
         try { FirebaseDatabase.getInstance().goOnline() } catch (_: Throwable) {}
-        val inboxRef = getChatInboxRefForUid(myUid) ?: return
+        val inboxRef = getChatInboxRefForUid(myUid)
+        if (inboxRef == null) {
+            finishOnce()
+            return
+        }
+        val safetyTimer = Runnable { finishOnce() }
+        if (onDone != null) mainHandler.postDelayed(safetyTimer, 5200L)
         inboxRef.get().addOnCompleteListener(inboxSyncExec) { task ->
             if (task.isSuccessful) {
-                val snap = task.result
-                if (snap != null) {
-                    for (ch in snap.children) {
-                        try { processSingleInboxPacket(app, myUid, inboxRef, ch) } catch (_: Throwable) {}
+                try {
+                    val snap = task.result
+                    if (snap != null) {
+                        for (ch in snap.children) {
+                            try { processSingleInboxPacket(app, myUid, inboxRef, ch) } catch (_: Throwable) {}
+                        }
                     }
+                } finally {
+                    mainHandler.removeCallbacks(safetyTimer)
+                    finishOnce()
                 }
             } else {
                 // Fallback if .get() hit a transient timeout while realtime socket still has cached children
                 inboxRef.addListenerForSingleValueEvent(object : ValueEventListener {
                     override fun onDataChange(snapshot: DataSnapshot) {
                         inboxSyncExec.execute {
-                            for (ch in snapshot.children) {
-                                try { processSingleInboxPacket(app, myUid, inboxRef, ch) } catch (_: Throwable) {}
+                            try {
+                                for (ch in snapshot.children) {
+                                    try { processSingleInboxPacket(app, myUid, inboxRef, ch) } catch (_: Throwable) {}
+                                }
+                            } finally {
+                                mainHandler.removeCallbacks(safetyTimer)
+                                finishOnce()
                             }
                         }
                     }
-                    override fun onCancelled(error: DatabaseError) {}
+                    override fun onCancelled(error: DatabaseError) {
+                        mainHandler.removeCallbacks(safetyTimer)
+                        finishOnce()
+                    }
                 })
             }
         }
@@ -2747,10 +2823,10 @@ internal object NovaChatEngine {
 
     /**
      * Synchronous server-first inbox pull for background push / killed-app wake:
-     * Uses Firebase `.get()` (server-first, bypassing stale empty offline cache!) and waits up to
-     * [timeoutMs] for pending E2EE packets to decrypt & commit atomically to disk before suspension.
+     * Uses Firebase `.get()` (server-first, bypassing stale empty offline cache!) with
+     * `addListenerForSingleValueEvent` fallback and waits up to [timeoutMs] before suspension.
      */
-    fun forcePullChatInboxBlockingSync(ctx: Context, timeoutMs: Long = 4200L): Int {
+    fun forcePullChatInboxBlockingSync(ctx: Context, timeoutMs: Long = 5400L): Int {
         val app = ctx.applicationContext
         if (Looper.myLooper() == Looper.getMainLooper()) {
             forcePullChatInboxOnce(app)
@@ -2762,28 +2838,119 @@ internal object NovaChatEngine {
         if (myUid.isBlank()) return 0
         val inboxRef = getChatInboxRefForUid(myUid) ?: return 0
         val latch = CountDownLatch(1)
-        var processedCount = 0
+        val processedCount = AtomicInteger(0)
+        fun consumeSnap(snap: DataSnapshot?) {
+            if (snap == null) return
+            for (ch in snap.children) {
+                try {
+                    processSingleInboxPacket(app, myUid, inboxRef, ch)
+                    processedCount.incrementAndGet()
+                } catch (_: Throwable) {}
+            }
+        }
         try {
             inboxRef.get().addOnCompleteListener(inboxSyncExec) { task ->
-                try {
-                    if (task.isSuccessful) {
-                        val snap = task.result
-                        if (snap != null) {
-                            for (ch in snap.children) {
-                                try {
-                                    processSingleInboxPacket(app, myUid, inboxRef, ch)
-                                    processedCount++
-                                } catch (_: Throwable) {}
+                if (task.isSuccessful) {
+                    try { consumeSnap(task.result) } finally { latch.countDown() }
+                } else {
+                    inboxRef.addListenerForSingleValueEvent(object : ValueEventListener {
+                        override fun onDataChange(snapshot: DataSnapshot) {
+                            inboxSyncExec.execute {
+                                try { consumeSnap(snapshot) } finally { latch.countDown() }
+                            }
+                        }
+                        override fun onCancelled(error: DatabaseError) {
+                            latch.countDown()
+                        }
+                    })
+                }
+            }
+            latch.await(timeoutMs.coerceIn(1500L, 6800L), TimeUnit.MILLISECONDS)
+        } catch (_: Throwable) {}
+        return processedCount.get()
+    }
+
+    /**
+     * Automatically retries any outgoing text messages stuck in `Sending...` (`sentToCloud == false`)
+     * when the network recovers, chat reopens, or heartbeat ticks.
+     */
+    internal fun retryUnsentMessagesFor(ctx: Context, friendUid: String) {
+        val app = ctx.applicationContext
+        val myUid = resolveMyUid(app)
+        if (myUid.isBlank() || friendUid.isBlank()) return
+        val fKey = safeKey(friendUid)
+        ioExec.execute {
+            try {
+                val now = System.currentTimeMillis()
+                val myName = resolveMyName(app)
+                val targetFriend = friendProfiles[friendUid] ?: friendProfiles[fKey] ?: FriendProfile(
+                    uid = friendUid,
+                    friendCode = "",
+                    name = "Friend",
+                    photoUrl = "",
+                    primaryLang = "Hindi",
+                    mood = "Romantic",
+                    topArtists = "",
+                    nowPlayingId = "",
+                    nowPlayingTitle = "",
+                    nowPlayingArtist = "",
+                    nowPlayingArt = "",
+                    isPlaying = false,
+                    roomCode = "",
+                    roomName = "",
+                    lastSeenMs = 0L
+                )
+                val stuckList = getLocalMessagesWith(app, fKey)
+                    .filter { m ->
+                        m.senderUid == myUid &&
+                            !m.sentToCloud &&
+                            !m.isSystemMsg &&
+                            m.mediaType.isBlank() &&
+                            (now - m.tsMs) in 6_000L..(24L * 60L * 60L * 1000L)
+                    }
+                    .takeLast(12)
+                for (m in stuckList) {
+                    if (!retryingUnsentMsgIds.add(m.id)) continue
+                    val rebuilt = buildMsgWirePayloadFromLocal(myUid, myName, m)
+                    pushEphemeralBridgePacket(friendUid, m.id, rebuilt) { ok, _ ->
+                        retryingUnsentMsgIds.remove(m.id)
+                        if (ok) {
+                            val key = scopedChatKey(app, fKey)
+                            var patchedMsg: DirectChatMessage? = null
+                            synchronized(chatFileIoLock) {
+                                val mem = localChatsMem[key]
+                                if (mem != null) {
+                                    val idx = mem.indexOfLast { it.id == m.id }
+                                    if (idx >= 0 && !mem[idx].sentToCloud) {
+                                        val p = mem[idx].copy(sentToCloud = true)
+                                        mem[idx] = p
+                                        patchedMsg = p
+                                    }
+                                }
+                            }
+                            patchedMsg?.let { p ->
+                                scheduleChatFileWrite(app, key)
+                                dispatchStatusTickO1(fKey, m.id, p.deliveredAtMs, p.readAtMs, true)
+                                val pushTxt = p.text.ifBlank {
+                                    if (p.roomInviteCode.isNotBlank()) "Live Room Invite: ${p.roomInviteName.ifBlank { p.roomInviteCode }}" else ""
+                                }
+                                triggerVercelChatPushAsync(
+                                    app = app,
+                                    friend = targetFriend,
+                                    msgId = p.id,
+                                    text = pushTxt,
+                                    song = null,
+                                    tsMs = p.tsMs,
+                                    isAiReply = false,
+                                    roomInviteCode = p.roomInviteCode,
+                                    roomInviteName = p.roomInviteName
+                                )
                             }
                         }
                     }
-                } finally {
-                    latch.countDown()
                 }
-            }
-            latch.await(timeoutMs.coerceIn(1500L, 6500L), TimeUnit.MILLISECONDS)
-        } catch (_: Throwable) {}
-        return processedCount
+            } catch (_: Throwable) {}
+        }
     }
 
     fun sendDirectMessageToFriend(

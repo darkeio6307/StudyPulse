@@ -238,6 +238,9 @@ import com.darkeio.studypulse.NovaChatMediaEngine.formatVoiceDurationShort
 import com.darkeio.studypulse.NovaChatEngine.forwardMessagesToFriends
 import com.darkeio.studypulse.NovaChatEngine.getChatDraftFor
 import com.darkeio.studypulse.NovaChatEngine.getChatFontKeyLocal
+import com.darkeio.studypulse.NovaChatEngine.DEFAULT_CHAT_FONT_SIZE_SP
+import com.darkeio.studypulse.NovaChatEngine.getChatFontSizeSpLocal
+import com.darkeio.studypulse.NovaChatEngine.setChatFontSizeSpLocal
 import com.darkeio.studypulse.NovaChatEngine.getChatLockMode
 import com.darkeio.studypulse.NovaChatEngine.getChatLockPin
 import com.darkeio.studypulse.NovaChatEngine.getChatTypingRef
@@ -412,6 +415,7 @@ internal class NovaChatUiContext(
     val ACCENT_SKY: Int,
     val GREEN: Int,
     val dlg: Dialog,
+    val rootFrame: FrameLayout,
     val etMsg: EditText,
     val etChatSearch: EditText,
     val roomLyricsKineticView: RoomKineticLyricsView,
@@ -426,6 +430,8 @@ internal class NovaChatUiContext(
     private val setActiveChatFontKey: (String) -> Unit,
     private val getActiveChatTypeface: () -> Typeface,
     private val setActiveChatTypeface: (Typeface) -> Unit,
+    private val getActiveChatFontSizeSp: () -> Float,
+    private val setActiveChatFontSizeSp: (Float) -> Unit,
     private val getOpenBubbleStudioInitialTab: () -> Int,
     private val setOpenBubbleStudioInitialTab: (Int) -> Unit,
     private val getActiveProfileDismissCb: () -> (() -> Unit)?,
@@ -492,6 +498,10 @@ internal class NovaChatUiContext(
     var activeChatTypeface: Typeface
         get() = getActiveChatTypeface()
         set(v) = setActiveChatTypeface(v)
+
+    var activeChatFontSizeSp: Float
+        get() = getActiveChatFontSizeSp()
+        set(v) = setActiveChatFontSizeSp(v)
 
     var openBubbleStudioInitialTab: Int
         get() = getOpenBubbleStudioInitialTab()
@@ -2601,13 +2611,116 @@ internal class NovaChatUiContext(
     val tvPrevPairTitle = TextView(activity).apply {
         textSize = 10.6f; setTypeface(null, Typeface.BOLD); setTextColor(ACCENT_SKY)
     }
+    var selFontSizeSp = activeChatFontSizeSp.coerceIn(1f, 160f)
     val tvPrevSample = TextView(activity).apply {
         text = "Hey ${friend.name}, कल मिलते हैं भाई! ✨"
-        setTextColor(colTextPrimary()); textSize = 15f
+        setTextColor(colTextPrimary()); textSize = selFontSizeSp
         setPadding(0, dp(4), 0, 0)
     }
     prevCard.addView(tvPrevPairTitle); prevCard.addView(tvPrevSample)
     sheet.addView(prevCard)
+
+    // UNIVERSAL PERSONAL FONT SIZE CONTROL (Only for Me — 1 to 160sp, type ANY number!)
+    val sizeCard = LinearLayout(activity).apply {
+        orientation = LinearLayout.VERTICAL
+        background = GradientDrawable().apply {
+            cornerRadius = dp(15).toFloat()
+            setColor(colIconPillBg())
+            setStroke(dp(1), colHeaderStroke())
+        }
+        setPadding(dp(12), dp(9), dp(12), dp(9))
+        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) }
+    }
+    val sizeHead = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+    sizeHead.addView(TextView(activity).apply {
+        text = "My Font Size (Only for Me • 1 to 160)"
+        setTextColor(colTextPrimary()); textSize = 11.4f; setTypeface(null, Typeface.BOLD)
+        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+    })
+    val btnResetSz = TextView(activity).apply {
+        text = "Reset"
+        setTextColor(ACCENT_SKY); textSize = 11f; setTypeface(null, Typeface.BOLD)
+        setPadding(dp(8), dp(2), dp(4), dp(2))
+    }
+    sizeHead.addView(btnResetSz)
+    sizeCard.addView(sizeHead)
+
+    val sizeCtrlRow = LinearLayout(activity).apply {
+        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(7) }
+    }
+    var suppressSizeWatcher = false
+    val etFontSize = EditText(activity).apply {
+        setText(if (selFontSizeSp % 1f == 0f) selFontSizeSp.toInt().toString() else String.format(Locale.ENGLISH, "%.1f", selFontSizeSp))
+        hint = "1..160"
+        setTextColor(colTextPrimary()); setHintTextColor(colTextSub())
+        textSize = 13.6f; gravity = Gravity.CENTER; setSingleLine(true)
+        inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+        background = GradientDrawable().apply {
+            cornerRadius = dp(11).toFloat()
+            setColor(if (isLight) Color.WHITE else Color.parseColor("#0F1524"))
+            setStroke(dp(1), Color.parseColor("#553B82F6"))
+        }
+        setPadding(dp(8), dp(6), dp(8), dp(6))
+        layoutParams = LinearLayout.LayoutParams(dp(74), ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(6); marginEnd = dp(6) }
+    }
+    fun applyDraftFontSize(nextVal: Float, updateEditText: Boolean = true) {
+        selFontSizeSp = nextVal.coerceIn(1f, 160f)
+        tvPrevSample.textSize = selFontSizeSp
+        if (updateEditText) {
+            suppressSizeWatcher = true
+            val fmt = if (selFontSizeSp % 1f == 0f) selFontSizeSp.toInt().toString() else String.format(Locale.ENGLISH, "%.1f", selFontSizeSp)
+            etFontSize.setText(fmt)
+            etFontSize.setSelection(etFontSize.text?.length ?: 0)
+            suppressSizeWatcher = false
+        }
+    }
+    val btnSzMinus = TextView(activity).apply {
+        text = "−"; gravity = Gravity.CENTER; setTextColor(colTextPrimary()); textSize = 17f; setTypeface(null, Typeface.BOLD)
+        background = GradientDrawable().apply { cornerRadius = dp(11).toFloat(); setColor(if (isLight) Color.WHITE else Color.parseColor("#1D263B")); setStroke(dp(1), colHeaderStroke()) }
+        layoutParams = LinearLayout.LayoutParams(dp(36), dp(34))
+        setOnClickListener { applyDraftFontSize((selFontSizeSp - 1f).coerceAtLeast(1f)) }
+    }
+    val btnSzPlus = TextView(activity).apply {
+        text = "+"; gravity = Gravity.CENTER; setTextColor(colTextPrimary()); textSize = 17f; setTypeface(null, Typeface.BOLD)
+        background = GradientDrawable().apply { cornerRadius = dp(11).toFloat(); setColor(if (isLight) Color.WHITE else Color.parseColor("#1D263B")); setStroke(dp(1), colHeaderStroke()) }
+        layoutParams = LinearLayout.LayoutParams(dp(36), dp(34))
+        setOnClickListener { applyDraftFontSize((selFontSizeSp + 1f).coerceAtMost(160f)) }
+    }
+    sizeCtrlRow.addView(btnSzMinus); sizeCtrlRow.addView(etFontSize); sizeCtrlRow.addView(btnSzPlus)
+
+    val quickRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+    for (qVal in listOf(1f, 8f, 12f, 15f, 20f, 28f, 40f)) {
+        val chip = TextView(activity).apply {
+            text = "${qVal.toInt()}"
+            setTextColor(colTextPrimary()); textSize = 10.6f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+            background = GradientDrawable().apply { cornerRadius = dp(9).toFloat(); setColor(if (isLight) Color.WHITE else Color.parseColor("#1D263B")); setStroke(dp(1), colHeaderStroke()) }
+            setPadding(dp(9), dp(6), dp(9), dp(6))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(5) }
+            setOnClickListener { applyDraftFontSize(qVal) }
+        }
+        quickRow.addView(chip)
+    }
+    sizeCtrlRow.addView(HorizontalScrollView(activity).apply {
+        isHorizontalScrollBarEnabled = false
+        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(4) }
+        addView(quickRow)
+    })
+    sizeCard.addView(sizeCtrlRow)
+    sheet.addView(sizeCard)
+
+    btnResetSz.setOnClickListener { applyDraftFontSize(DEFAULT_CHAT_FONT_SIZE_SP) }
+    etFontSize.addTextChangedListener(object : TextWatcher {
+        override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
+        override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
+        override fun afterTextChanged(s: Editable?) {
+            if (suppressSizeWatcher) return
+            val parsed = s?.toString()?.trim()?.toFloatOrNull()
+            if (parsed != null && parsed >= 1f) {
+                applyDraftFontSize(parsed, updateEditText = false)
+            }
+        }
+    })
 
     // Dual Script Tabs: English (Latin) | हिंदी (Devanagari)
     val tabRow = LinearLayout(activity).apply {
@@ -2727,13 +2840,16 @@ internal class NovaChatUiContext(
             val finalTf = resolveChatTypeface(activity, finalKey)
             activeChatFontKey = finalKey
             activeChatTypeface = finalTf
+            activeChatFontSizeSp = selFontSizeSp
+            setChatFontSizeSpLocal(activity, myUid, friend.uid, selFontSizeSp)
             etMsg.typeface = finalTf
             roomLyricsKineticView.setTypeface(finalTf)
             changeAndSyncChatFont(activity, friend.uid, finalKey, finalLabel)
             rowViewCache.evictAll()
             hasCompletedInitialRender = false
             renderChatMessages(false)
-            Toast.makeText(activity, "Chat font set to $finalLabel (synced!)", Toast.LENGTH_SHORT).show()
+            val szStr = if (selFontSizeSp % 1f == 0f) "${selFontSizeSp.toInt()}" else String.format(Locale.ENGLISH, "%.1f", selFontSizeSp)
+            Toast.makeText(activity, "Font: $finalLabel (synced) • My Size: ${szStr}sp", Toast.LENGTH_SHORT).show()
         }
     }
     springTap(btnApplyFonts, 0.96f)
@@ -3511,6 +3627,166 @@ internal class NovaChatUiContext(
     }
     pCol.addView(unifiedCard)
 
+    // 5.5 OWNER-ONLY (OR GRANTED) SECRET PARTNER BIRTHDAY SURPRISE + LIVE CELEBRATE BANNER
+    NovaBirthdaySurpriseEngine.syncFeatureAccessFromCloudAsync(activity)
+    if (NovaBirthdaySurpriseEngine.canCurrentUserUseBirthdayFeature(activity)) {
+        val bCfg = NovaBirthdaySurpriseEngine.getPartnerBirthdayConfig(activity, myUid, friend.uid)
+        val isBdayToday = NovaBirthdaySurpriseEngine.isBirthdayToday(bCfg)
+        val bothActiveNow = fresh.isRecentlyOnline()
+        val goldAcc = Color.parseColor("#F5D67B")
+
+        val bdayHeroCard = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                if (isLight) intArrayOf(Color.parseColor("#FFFDF6"), Color.parseColor("#FEF3C7"))
+                else intArrayOf(Color.parseColor("#231C11"), Color.parseColor("#121520"))
+            ).apply {
+                cornerRadius = dp(20).toFloat()
+                setStroke(dp(1), if (isBdayToday) goldAcc else Color.parseColor("#66F5D67B"))
+            }
+            elevation = dp(if (isLight) 3 else 2).toFloat()
+            setPadding(dp(14), dp(13), dp(14), dp(13))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(14) }
+        }
+
+        val bTop = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        bTop.addView(FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(11) }
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#2AF5D67B")) }
+            addView(ImageView(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
+                setImageDrawable(FzGlyph("gift", if (isLight) Color.parseColor("#B45309") else goldAcc))
+            })
+        })
+        val bTxtCol = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        bTxtCol.addView(TextView(activity).apply {
+            text = if (isBdayToday) "Today is ${bCfg!!.partnerName}'s Birthday!" else "Partner Birthday Surprise"
+            setTextColor(if (isLight) Color.parseColor("#1C1917") else Color.WHITE)
+            textSize = 14.2f; setTypeface(null, Typeface.BOLD)
+        })
+        bTxtCol.addView(TextView(activity).apply {
+            text = when {
+                bCfg == null -> "Hidden from ${fresh.name} • Set date, gift card & beat-drop song"
+                isBdayToday -> if (bothActiveNow) "Both active right now! Ready to launch Live Surprise" else "Waiting for ${fresh.name} to be active online"
+                else -> "${NovaBirthdaySurpriseEngine.formatBirthdayDate(bCfg.day, bCfg.month)} • In ${NovaBirthdaySurpriseEngine.daysUntilBirthday(bCfg)} days (Repeats yearly)"
+            }
+            setTextColor(if (isLight) Color.parseColor("#78350F") else Color.parseColor("#CBD5E1"))
+            textSize = 11.2f; setPadding(0, dp(2), 0, 0)
+        })
+        bTop.addView(bTxtCol)
+        bdayHeroCard.addView(bTop)
+
+        // Birthday-Day Live Celebrate CTA (Active ONLY when BOTH are online/active!)
+        if (isBdayToday && bCfg != null) {
+            val alreadyDoneYr = bCfg.lastCelebratedYear == NovaBirthdaySurpriseEngine.currentYear()
+            val btnCelebrate = TextView(activity).apply {
+                text = when {
+                    !bothActiveNow -> "Celebrate (Wait for ${fresh.name} Online)"
+                    alreadyDoneYr -> "Celebrate Again Live Together ✦"
+                    else -> "Celebrate Live Together ✦"
+                }
+                gravity = Gravity.CENTER
+                textSize = 13.4f; setTypeface(null, Typeface.BOLD)
+                setTextColor(if (bothActiveNow) Color.parseColor("#0B0F1A") else colTextSub())
+                background = if (bothActiveNow) {
+                    GradientDrawable(
+                        GradientDrawable.Orientation.LEFT_RIGHT,
+                        intArrayOf(Color.parseColor("#FDE047"), Color.parseColor("#F59E0B"))
+                    ).apply { cornerRadius = dp(14).toFloat() }
+                } else {
+                    GradientDrawable().apply {
+                        cornerRadius = dp(14).toFloat()
+                        setColor(if (isLight) Color.parseColor("#E2E8F0") else Color.parseColor("#1E293B"))
+                    }
+                }
+                setPadding(dp(14), dp(11), dp(14), dp(11))
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(11) }
+                setOnClickListener {
+                    if (!bothActiveNow) {
+                        Toast.makeText(activity, "${fresh.name} must be active online to launch Live Celebration together!", Toast.LENGTH_SHORT).show()
+                        return@setOnClickListener
+                    }
+                    pDlg.dismiss()
+                    NovaBirthdaySurpriseEngine.triggerLiveBirthdayCelebration(activity, fresh, bCfg, rootFrame, isPreview = false)
+                }
+            }
+            springTap(btnCelebrate, 0.96f)
+            bdayHeroCard.addView(btnCelebrate)
+        }
+
+        val bBtnRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(9) }
+        }
+        val btnSetupBday = TextView(activity).apply {
+            text = if (bCfg == null) "Set Partner Birthday" else "Edit Surprise"
+            gravity = Gravity.CENTER; textSize = 12f; setTypeface(null, Typeface.BOLD)
+            setTextColor(if (isLight) Color.parseColor("#92400E") else goldAcc)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.parseColor("#22F5D67B"))
+                setStroke(dp(1), Color.parseColor("#66F5D67B"))
+            }
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                if (bCfg != null || NovaBirthdaySurpriseEngine.isOwnerAccount()) marginEnd = dp(7)
+            }
+            setOnClickListener {
+                NovaBirthdaySurpriseEngine.openBirthdaySetupSheet(activity, fresh, isLight, rootFrame) {
+                    pDlg.dismiss()
+                    openInChatFriendProfileInfo()
+                }
+            }
+        }
+        bBtnRow.addView(btnSetupBday)
+
+        if (bCfg != null) {
+            val btnPrevBday = TextView(activity).apply {
+                text = "Preview"
+                gravity = Gravity.CENTER; textSize = 12f; setTypeface(null, Typeface.BOLD)
+                setTextColor(ACCENT_SKY)
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(12).toFloat()
+                    setColor(Color.argb(26, 59, 130, 246))
+                    setStroke(dp(1), Color.argb(85, 59, 130, 246))
+                }
+                setPadding(dp(12), dp(8), dp(12), dp(8))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    if (NovaBirthdaySurpriseEngine.isOwnerAccount()) marginEnd = dp(7)
+                }
+                setOnClickListener {
+                    pDlg.dismiss()
+                    NovaBirthdaySurpriseEngine.triggerLiveBirthdayCelebration(activity, fresh, bCfg, rootFrame, isPreview = true)
+                }
+            }
+            bBtnRow.addView(btnPrevBday)
+        }
+
+        if (NovaBirthdaySurpriseEngine.isOwnerAccount()) {
+            val btnOwnerAccess = TextView(activity).apply {
+                text = "Access"
+                gravity = Gravity.CENTER; textSize = 12f; setTypeface(null, Typeface.BOLD)
+                setTextColor(if (isLight) Color.parseColor("#1E293B") else Color.WHITE)
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(12).toFloat()
+                    setColor(colIconPillBg())
+                    setStroke(dp(1), cardStroke)
+                }
+                setPadding(dp(12), dp(8), dp(12), dp(8))
+                setOnClickListener {
+                    NovaBirthdaySurpriseEngine.openOwnerAccessManagerSheet(activity, isLight)
+                }
+            }
+            bBtnRow.addView(btnOwnerAccess)
+        }
+        bdayHeroCard.addView(bBtnRow)
+        pCol.addView(bdayHeroCard)
+    }
+
     // 6. CLEAN GROUPED iOS/TELEGRAM-STYLE SETTINGS SECTIONS (Zero messy mega-card!)
     fun createGroupedSectionCard(sectionTitle: String): LinearLayout {
         pCol.addView(TextView(activity).apply {
@@ -3618,11 +3894,12 @@ internal class NovaChatUiContext(
     }
 
     val curFontNice = formatChatFontDisplayLabel(activity, activeChatFontKey)
+    val curSizeLbl = if (activeChatFontSizeSp % 1f == 0f) "${activeChatFontSizeSp.toInt()}sp" else String.format(Locale.ENGLISH, "%.1fsp", activeChatFontSizeSp)
     addSettingsRow(
         iconKind = "font",
         iconTint = Color.parseColor("#8B5CF6"),
-        title = "Chat Font",
-        subtitle = "$curFontNice — changes both sides live",
+        title = "Chat Font & My Size",
+        subtitle = "$curFontNice (synced) • My size: $curSizeLbl",
         showDividerTop = true
     ) {
         openChatFontPickerSheet()

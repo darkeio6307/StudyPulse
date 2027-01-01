@@ -155,11 +155,21 @@ class CloudNotifSyncReceiver : BroadcastReceiver() {
         }
         Handler(Looper.getMainLooper()).postDelayed({ finishSafely() }, 9500L)
         val appCtx = context.applicationContext
-        try { NovaChatEngine.forcePullChatInboxOnce(appCtx) } catch (_: Throwable) {}
+        val remainingTasks = java.util.concurrent.atomic.AtomicInteger(2)
+        val markBranchDone = {
+            if (remainingTasks.decrementAndGet() <= 0) {
+                finishSafely()
+            }
+        }
+        try {
+            NovaChatEngine.forcePullChatInboxOnce(appCtx) { markBranchDone() }
+        } catch (_: Throwable) {
+            markBranchDone()
+        }
         NovaCloudHub.checkDatabaseNotificationsOnce(appCtx) {
             NovaPremiumSystem.checkPendingPaymentsOnceForBackground(appCtx) {
                 NovaCloudHub.checkBackgroundWeatherAlertOnce(appCtx) {
-                    finishSafely()
+                    markBranchDone()
                 }
             }
         }
@@ -8746,23 +8756,23 @@ object NovaCloudHub {
  * OneSignal v5 Background Notification Extension for Instant WA/IG/TG-Style Stacked Chat Notifications
  * Works even when NovaPulse is completely swiped away / closed!
  */
+@androidx.annotation.Keep
 class NovaChatPushExtension : INotificationServiceExtension {
     override fun onNotificationReceived(event: INotificationReceivedEvent) {
         var wl: android.os.PowerManager.WakeLock? = null
         try {
             val data = event.notification.additionalData ?: return
             if (data.optString("type") != "nova_chat_msg") return
+            // Suppress OneSignal's default popup IMMEDIATELY so timeout/error NEVER leaks a fake raw "New message" alert!
+            event.preventDefault()
             try {
                 val pm = event.context.applicationContext.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
                 wl = pm?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "novapulse:chat_push_wake")
                 wl?.setReferenceCounted(false)
-                wl?.acquire(6500L)
+                wl?.acquire(5500L)
             } catch (_: Throwable) {}
             try { NovaChatEngine.ensureChatNotificationChannel(event.context) } catch (_: Throwable) {}
-            val handled = NovaFriendZone.handleIncomingPushFromBackground(event.context, data)
-            if (handled) {
-                event.preventDefault()
-            }
+            NovaFriendZone.handleIncomingPushFromBackground(event.context, data)
         } catch (_: Throwable) {
         } finally {
             try { if (wl?.isHeld == true) wl.release() } catch (_: Throwable) {}

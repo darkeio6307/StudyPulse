@@ -8,6 +8,7 @@ import android.app.Activity
 import android.app.Dialog
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -42,6 +43,7 @@ import android.view.Window
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
+import android.view.animation.PathInterpolator
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
@@ -119,7 +121,8 @@ internal object NovaBirthdaySurpriseEngine {
         val songStreamUrl: String = "",
         val songArtUrl: String = "",
         val beatDropSec: Int = 38,
-        val lastCelebratedYear: Int = 0
+        val lastCelebratedYear: Int = 0,
+        val skyLine3: String = "STAY BLESSED"
     ) {
         fun toJson(): JSONObject = JSONObject().apply {
             put("friendUid", friendUid)
@@ -139,6 +142,7 @@ internal object NovaBirthdaySurpriseEngine {
             put("songArtUrl", songArtUrl)
             put("beatDropSec", beatDropSec)
             put("lastCelebratedYear", lastCelebratedYear)
+            put("skyLine3", skyLine3)
         }
 
         companion object {
@@ -160,7 +164,8 @@ internal object NovaBirthdaySurpriseEngine {
                     songStreamUrl = o.optString("songStreamUrl", ""),
                     songArtUrl = o.optString("songArtUrl", ""),
                     beatDropSec = o.optInt("beatDropSec", 38).coerceIn(10, 240),
-                    lastCelebratedYear = o.optInt("lastCelebratedYear", 0)
+                    lastCelebratedYear = o.optInt("lastCelebratedYear", 0),
+                    skyLine3 = o.optString("skyLine3", "STAY BLESSED").ifBlank { "STAY BLESSED" }
                 )
             }
         }
@@ -179,9 +184,10 @@ internal object NovaBirthdaySurpriseEngine {
     internal data class CoopSyncEvent(
         val sessionId: String,
         val friendUidKey: String,
-        val action: String, // "CANDLE" | "SLICE" | "SHARE_SLICE"
+        val action: String,
         val index: Int,
-        val actorName: String
+        val actorName: String,
+        val extraText: String = ""
     )
 
     private val grantedAccessMap = ConcurrentHashMap<String, String>() // safeKey/code -> label
@@ -419,10 +425,11 @@ internal object NovaBirthdaySurpriseEngine {
                     }
                 }
             }
-            "CANDLE", "SLICE", "SHARE_SLICE" -> {
+            "CANDLE", "SLICE", "SHARE_SLICE", "SKY_BURST", "LANTERN", "BALLOON", "SPARKLER", "FEED_BITE", "TOAST_POP" -> {
                 val idx = (map["idx"] as? Number)?.toInt() ?: 0
                 val actor = map["actorName"]?.toString().orEmpty().ifBlank { fromName.ifBlank { "Partner" } }
-                val ev = CoopSyncEvent(sessionId, fKey, action, idx, actor)
+                val extraTxt = map["extraText"]?.toString().orEmpty()
+                val ev = CoopSyncEvent(sessionId, fKey, action, idx, actor, extraTxt)
                 mainHandler.post {
                     for (l in activeCoopListeners) {
                         try { l(ev) } catch (_: Throwable) {}
@@ -481,7 +488,15 @@ internal object NovaBirthdaySurpriseEngine {
         launchBirthdayCelebrationShow(activity, friend, payload, blurTargetView)
     }
 
-    private fun broadcastCoopAction(ctx: Context, friendUid: String, sessionId: String, action: String, idx: Int, isPreview: Boolean) {
+    private fun broadcastCoopAction(
+        ctx: Context,
+        friendUid: String,
+        sessionId: String,
+        action: String,
+        idx: Int,
+        isPreview: Boolean,
+        extraText: String = ""
+    ) {
         if (isPreview) return
         val myUid = resolveMyUid(ctx)
         val myName = resolveMyName(ctx).ifBlank { "Partner" }
@@ -493,6 +508,7 @@ internal object NovaBirthdaySurpriseEngine {
             "fromName" to myName,
             "actorName" to myName,
             "idx" to idx,
+            "extraText" to extraText,
             "tsMs" to System.currentTimeMillis()
         )
         ioExec.execute {
@@ -524,7 +540,15 @@ internal object NovaBirthdaySurpriseEngine {
         notifyChatUpdated(fKey)
     }
 
-    private fun commitAnnualMemoryCard(ctx: Context, friend: FriendProfile, payload: LiveShowPayload, slicesCut: Int, sharedSlices: Int) {
+    private fun commitAnnualMemoryCard(
+        ctx: Context,
+        friend: FriendProfile,
+        payload: LiveShowPayload,
+        slicesCut: Int,
+        sharedSlices: Int,
+        lanternsReleased: Int = 0,
+        balloonsPopped: Int = 0
+    ) {
         if (payload.isPreview) return
         val myUid = resolveMyUid(ctx)
         val fKey = safeKey(friend.uid)
@@ -545,6 +569,9 @@ internal object NovaBirthdaySurpriseEngine {
             put("songArtist", payload.config.songArtist)
             put("slicesCut", slicesCut)
             put("sharedSlices", sharedSlices)
+            put("lanternsReleased", lanternsReleased)
+            put("balloonsPopped", balloonsPopped)
+            put("skyLine3", payload.config.skyLine3)
         }.toString()
         val summary = "${payload.config.cardTitle} • ${payload.year} Birthday Memory"
         saveBirthdayMemoryMessageLocally(ctx, fKey, payload.senderUid, msgId, summary, meta, now)
@@ -733,7 +760,54 @@ internal object NovaBirthdaySurpriseEngine {
         }
     }
 
-    // ================= ACT 1: UPGRADED PRO HOROLOGY ORBITAL 10s COUNTDOWN VIEW =================
+    // ================= SHARED STUDIO ATMOSPHERE & PROCEDURAL PAPER TEXTURE HELPERS =================
+
+    private fun createArchivalPaperTextureBitmap(baseCol: Int, grainDarkCol: Int, grainLightCol: Int, seed: Long): Bitmap {
+        val sz = 128
+        val bmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888)
+        val pix = IntArray(sz * sz)
+        val br = Color.red(baseCol)
+        val bg = Color.green(baseCol)
+        val bb = Color.blue(baseCol)
+        val dr = Color.red(grainDarkCol)
+        val dg = Color.green(grainDarkCol)
+        val db = Color.blue(grainDarkCol)
+        val lr = Color.red(grainLightCol)
+        val lg = Color.green(grainLightCol)
+        val lb = Color.blue(grainLightCol)
+        val r = java.util.Random(seed)
+        for (y in 0 until sz) {
+            val rowBias = if (y % 4 == 0) 0.05f else 0f
+            for (x in 0 until sz) {
+                val colBias = if (x % 6 == 0) 0.035f else 0f
+                val n = r.nextFloat()
+                val mix = when {
+                    n < 0.32f -> -(0.04f + r.nextFloat() * 0.07f + rowBias)
+                    n > 0.72f -> (0.04f + r.nextFloat() * 0.07f + colBias)
+                    else -> (r.nextFloat() - 0.5f) * 0.04f
+                }
+                val cr: Int
+                val cg: Int
+                val cb: Int
+                if (mix < 0f) {
+                    val t = (-mix).coerceIn(0f, 0.28f)
+                    cr = (br + (dr - br) * t).toInt().coerceIn(0, 255)
+                    cg = (bg + (dg - bg) * t).toInt().coerceIn(0, 255)
+                    cb = (bb + (db - bb) * t).toInt().coerceIn(0, 255)
+                } else {
+                    val t = mix.coerceIn(0f, 0.28f)
+                    cr = (br + (lr - br) * t).toInt().coerceIn(0, 255)
+                    cg = (bg + (lg - bg) * t).toInt().coerceIn(0, 255)
+                    cb = (bb + (lb - bb) * t).toInt().coerceIn(0, 255)
+                }
+                pix[y * sz + x] = (0xFF shl 24) or (cr shl 16) or (cg shl 8) or cb
+            }
+        }
+        bmp.setPixels(pix, 0, sz, 0, 0, sz, sz)
+        return bmp
+    }
+
+    // ================= ACT 1: CINEMATIC COSMIC HOROLOGY 10s COUNTDOWN VIEW =================
 
     private class BirthdayOrbitalCountdownView(
         ctx: Context,
@@ -741,38 +815,65 @@ internal object NovaBirthdaySurpriseEngine {
         private val songTitle: String
     ) : View(ctx) {
         private val d = resources.displayMetrics.density
-        private var progress = 0f // 0..1 across 10 seconds
+        private var progress = 0f
         private var currentSec = 10
         private var secPop = 1f
 
+        private val starCount = 56
+        private val sx = FloatArray(starCount)
+        private val sy = FloatArray(starCount)
+        private val sPhase = FloatArray(starCount)
+        private val sSize = FloatArray(starCount)
+
+        private val bokehCount = 16
+        private val bx = FloatArray(bokehCount)
+        private val by = FloatArray(bokehCount)
+        private val bRad = FloatArray(bokehCount)
+        private val bCol = IntArray(bokehCount)
+        private val bPhase = FloatArray(bokehCount)
+
+        private val bgPaint = Paint()
+        private val bokehPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val starPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
         private val auraPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val outerRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.5f * d }
+        private val outerRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.6f * d }
+        private val innerFiligreePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.0f * d }
         private val tickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
         private val trackArcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE; strokeWidth = 6.5f * d; color = Color.argb(46, 255, 255, 255)
+            style = Paint.Style.STROKE; strokeWidth = 6.8f * d; color = Color.argb(42, 255, 255, 255)
+        }
+        private val progressGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeWidth = 13f * d; strokeCap = Paint.Cap.ROUND
         }
         private val progressArcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE; strokeWidth = 6.5f * d; strokeCap = Paint.Cap.ROUND
+            style = Paint.Style.STROKE; strokeWidth = 6.4f * d; strokeCap = Paint.Cap.ROUND
         }
         private val dialFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-        private val dialRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.6f * d }
+        private val dialGlassSheenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val dialRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.0f * d }
+        private val numShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.CENTER
+            textSize = 80f * d
+            typeface = Typeface.create("serif", Typeface.BOLD)
+            color = Color.argb(150, 0, 0, 0)
+        }
         private val numPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textAlign = Paint.Align.CENTER
-            textSize = 78f * d
-            typeface = Typeface.create("sans-serif-light", Typeface.BOLD)
+            textSize = 80f * d
+            typeface = Typeface.create("serif", Typeface.BOLD)
         }
         private val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textAlign = Paint.Align.CENTER
-            textSize = 11.2f * d
+            textSize = 11.4f * d
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            letterSpacing = 0.24f
+            letterSpacing = 0.26f
             color = Color.parseColor("#F5D67B")
         }
         private val captionPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textAlign = Paint.Align.CENTER
-            textSize = 14.2f * d
-            typeface = Typeface.create("sans-serif", Typeface.NORMAL)
-            color = Color.parseColor("#E6EEF9")
+            textSize = 14.4f * d
+            typeface = Typeface.create("serif", Typeface.ITALIC)
+            color = Color.parseColor("#F1F5F9")
         }
         private val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textAlign = Paint.Align.CENTER
@@ -782,6 +883,7 @@ internal object NovaBirthdaySurpriseEngine {
         private val wavePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
         private val orbDotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
         private val arcRect = RectF()
+        private val glassClip = Path()
         private val barRect = RectF()
 
         override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -791,36 +893,71 @@ internal object NovaBirthdaySurpriseEngine {
             val cy = h * 0.45f
             val r = min(w, h) * 0.31f
 
+            val rng = java.util.Random(77L)
+            val bPalette = intArrayOf(
+                Color.parseColor("#FDE047"), Color.parseColor("#F472B6"),
+                Color.parseColor("#38BDF8"), Color.parseColor("#C084FC")
+            )
+            for (i in 0 until starCount) {
+                sx[i] = rng.nextFloat() * w
+                sy[i] = rng.nextFloat() * h
+                sPhase[i] = rng.nextFloat() * 6.28f
+                sSize[i] = (0.8f + rng.nextFloat() * 1.4f) * d
+            }
+            for (i in 0 until bokehCount) {
+                bx[i] = rng.nextFloat() * w
+                by[i] = rng.nextFloat() * h
+                bRad[i] = (14f + rng.nextFloat() * 34f) * d
+                bCol[i] = bPalette[i % bPalette.size]
+                bPhase[i] = rng.nextFloat() * 6.28f
+            }
+
+            bgPaint.shader = RadialGradient(
+                cx, cy, h * 0.78f,
+                intArrayOf(Color.parseColor("#131C3A"), Color.parseColor("#080D1F"), Color.parseColor("#03050C")),
+                floatArrayOf(0f, 0.54f, 1f), Shader.TileMode.CLAMP
+            )
             auraPaint.shader = RadialGradient(
-                cx, cy, r * 1.95f,
-                intArrayOf(Color.argb(95, 245, 208, 108), Color.argb(42, 56, 189, 248), Color.TRANSPARENT),
-                floatArrayOf(0f, 0.52f, 1f), Shader.TileMode.CLAMP
+                cx, cy, r * 2.05f,
+                intArrayOf(Color.argb(105, 250, 204, 21), Color.argb(46, 244, 114, 182), Color.argb(28, 56, 189, 248), Color.TRANSPARENT),
+                floatArrayOf(0f, 0.42f, 0.72f, 1f), Shader.TileMode.CLAMP
+            )
+            progressGlowPaint.shader = LinearGradient(
+                cx - r, cy - r, cx + r, cy + r,
+                intArrayOf(Color.argb(85, 56, 189, 248), Color.argb(115, 253, 224, 71), Color.argb(95, 244, 114, 182)),
+                floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP
             )
             progressArcPaint.shader = LinearGradient(
                 cx - r, cy - r, cx + r, cy + r,
-                intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#FDE047"), Color.parseColor("#F59E0B")),
-                floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP
+                intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#FEF08A"), Color.parseColor("#F59E0B"), Color.parseColor("#F472B6")),
+                floatArrayOf(0f, 0.40f, 0.74f, 1f), Shader.TileMode.CLAMP
             )
             dialFillPaint.shader = RadialGradient(
-                cx, cy - r * 0.25f, r * 1.05f,
-                intArrayOf(Color.argb(215, 20, 28, 46), Color.argb(232, 7, 10, 19)),
+                cx - r * 0.2f, cy - r * 0.28f, r * 1.15f,
+                intArrayOf(Color.argb(235, 24, 34, 58), Color.argb(245, 9, 13, 26), Color.argb(252, 4, 6, 14)),
+                floatArrayOf(0f, 0.65f, 1f), Shader.TileMode.CLAMP
+            )
+            dialGlassSheenPaint.shader = LinearGradient(
+                cx, cy - r * 0.9f, cx, cy + r * 0.1f,
+                intArrayOf(Color.argb(46, 255, 255, 255), Color.TRANSPARENT),
                 null, Shader.TileMode.CLAMP
             )
             dialRimPaint.shader = LinearGradient(
                 cx - r, cy - r, cx + r, cy + r,
-                intArrayOf(Color.argb(190, 245, 214, 123), Color.argb(95, 148, 163, 184), Color.argb(190, 56, 189, 248)),
-                floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP
+                intArrayOf(Color.parseColor("#FEF08A"), Color.parseColor("#B4882D"), Color.parseColor("#FFFBEB"), Color.parseColor("#38BDF8")),
+                floatArrayOf(0f, 0.35f, 0.68f, 1f), Shader.TileMode.CLAMP
             )
             numPaint.shader = LinearGradient(
                 cx, cy - 42f * d, cx, cy + 40f * d,
-                intArrayOf(Color.WHITE, Color.parseColor("#FDE68A"), Color.parseColor("#D4AF37")),
-                floatArrayOf(0f, 0.62f, 1f), Shader.TileMode.CLAMP
+                intArrayOf(Color.WHITE, Color.parseColor("#FEF08A"), Color.parseColor("#D4AF37")),
+                floatArrayOf(0f, 0.58f, 1f), Shader.TileMode.CLAMP
             )
             outerRingPaint.shader = LinearGradient(
-                cx - r * 1.25f, cy, cx + r * 1.25f, cy,
-                intArrayOf(Color.argb(20, 245, 214, 123), Color.argb(175, 245, 214, 123), Color.argb(25, 56, 189, 248)),
+                cx - r * 1.28f, cy, cx + r * 1.28f, cy,
+                intArrayOf(Color.argb(28, 245, 214, 123), Color.argb(195, 254, 240, 138), Color.argb(40, 56, 189, 248)),
                 floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP
             )
+            innerFiligreePaint.color = Color.argb(72, 245, 214, 123)
         }
 
         fun updateProgress(p: Float, sec: Int, pop: Float) {
@@ -837,41 +974,55 @@ internal object NovaBirthdaySurpriseEngine {
             val cy = h * 0.45f
             val r = min(w, h) * 0.31f
 
-            // Ambient breathing veil (deepens softly as countdown approaches 0)
-            val veilAlpha = (82 + (progress * 118f)).toInt().coerceIn(82, 200)
-            canvas.drawColor(Color.argb(veilAlpha, 4, 7, 16))
+            canvas.drawRect(0f, 0f, w, h, bgPaint)
 
-            // Golden ambient halo pulse
-            val pulseScale = 0.94f + 0.11f * sin(progress * 10f * PI.toFloat() * 2f)
+            starPaint.color = Color.WHITE
+            for (i in 0 until starCount) {
+                val tw = abs(sin((progress * 18f + sPhase[i]).toDouble())).toFloat()
+                starPaint.alpha = (45 + 145 * tw).toInt().coerceIn(30, 195)
+                canvas.drawCircle(sx[i], sy[i], sSize[i], starPaint)
+            }
+
+            for (i in 0 until bokehCount) {
+                val driftY = (by[i] - progress * 56f * d + h) % h
+                val driftX = bx[i] + sin((progress * 6f + bPhase[i]).toDouble()).toFloat() * 14f * d
+                val col = bCol[i]
+                bokehPaint.color = Color.argb(18, Color.red(col), Color.green(col), Color.blue(col))
+                canvas.drawCircle(driftX, driftY, bRad[i], bokehPaint)
+            }
+
+            val pulseScale = 0.94f + 0.12f * sin(progress * 10f * PI.toFloat() * 2f)
             canvas.save()
             canvas.scale(pulseScale, pulseScale, cx, cy)
-            canvas.drawCircle(cx, cy, r * 1.9f, auraPaint)
+            canvas.drawCircle(cx, cy, r * 2.0f, auraPaint)
             canvas.restore()
 
-            // Rotating Filigree Outer Ring + 2 Orbiting Celestial Diamonds
-            val orbitR = r * 1.26f
+            val orbitR = r * 1.27f
             canvas.save()
-            canvas.rotate(progress * 140f, cx, cy)
+            canvas.rotate(progress * 180f, cx, cy)
             canvas.drawCircle(cx, cy, orbitR, outerRingPaint)
-            orbDotPaint.color = Color.parseColor("#FDE68A")
-            canvas.drawCircle(cx + orbitR, cy, 3.6f * d, orbDotPaint)
-            orbDotPaint.color = Color.parseColor("#38BDF8")
-            canvas.drawCircle(cx - orbitR, cy, 2.8f * d, orbDotPaint)
+            orbDotPaint.color = Color.argb(75, 254, 240, 138)
+            canvas.drawCircle(cx + orbitR, cy, 8.5f * d, orbDotPaint)
+            orbDotPaint.color = Color.parseColor("#FEF08A")
+            canvas.drawCircle(cx + orbitR, cy, 3.8f * d, orbDotPaint)
+            orbDotPaint.color = Color.argb(70, 56, 189, 248)
+            canvas.drawCircle(cx - orbitR, cy, 7.2f * d, orbDotPaint)
+            orbDotPaint.color = Color.parseColor("#7DD3FC")
+            canvas.drawCircle(cx - orbitR, cy, 3.0f * d, orbDotPaint)
             canvas.restore()
 
-            // 60 Precision Horology Ticks
             val litTicks = (progress * 60f).toInt().coerceIn(0, 60)
             val tickInner = r * 1.07f
             for (i in 0 until 60) {
                 val angle = Math.toRadians(i * 6.0 - 90.0)
                 val isMajor = i % 5 == 0
-                val len = if (isMajor) 9.5f * d else 4.8f * d
+                val len = if (isMajor) 10.5f * d else 4.8f * d
                 val isLit = i <= litTicks
-                tickPaint.strokeWidth = if (isMajor) 2.2f * d else 1.2f * d
+                tickPaint.strokeWidth = if (isMajor) 2.4f * d else 1.2f * d
                 tickPaint.color = when {
-                    isLit && isMajor -> Color.parseColor("#FDE047")
-                    isLit -> Color.argb(215, 56, 189, 248)
-                    else -> Color.argb(55, 226, 232, 240)
+                    isLit && isMajor -> Color.parseColor("#FEF08A")
+                    isLit -> Color.argb(225, 125, 211, 252)
+                    else -> Color.argb(48, 226, 232, 240)
                 }
                 val ca = cos(angle).toFloat()
                 val sa = sin(angle).toFloat()
@@ -882,70 +1033,88 @@ internal object NovaBirthdaySurpriseEngine {
                 )
             }
 
-            // Inner Glass Medallion Dial
-            canvas.drawCircle(cx, cy, r * 0.90f, dialFillPaint)
-            canvas.drawCircle(cx, cy, r * 0.90f, dialRimPaint)
+            val dialR = r * 0.89f
+            canvas.drawCircle(cx, cy, dialR, dialFillPaint)
+            canvas.save()
+            glassClip.reset()
+            glassClip.addCircle(cx, cy, dialR - 1.5f * d, Path.Direction.CW)
+            canvas.clipPath(glassClip)
+            canvas.drawOval(cx - dialR * 0.92f, cy - dialR * 1.15f, cx + dialR * 0.92f, cy - dialR * 0.05f, dialGlassSheenPaint)
+            canvas.restore()
+            canvas.drawCircle(cx, cy, dialR, dialRimPaint)
+            canvas.drawCircle(cx, cy, dialR * 0.86f, innerFiligreePaint)
 
-            // Main Glowing Sweep Arc
             arcRect.set(cx - r * 0.97f, cy - r * 0.97f, cx + r * 0.97f, cy + r * 0.97f)
             canvas.drawArc(arcRect, -90f, 360f, false, trackArcPaint)
-            canvas.drawArc(arcRect, -90f, (progress * 360f).coerceAtLeast(4f), false, progressArcPaint)
+            val sweep = (progress * 360f).coerceAtLeast(4f)
+            canvas.drawArc(arcRect, -90f, sweep, false, progressGlowPaint)
+            canvas.drawArc(arcRect, -90f, sweep, false, progressArcPaint)
 
-            // Crisp Metallic Numeral with Per-Second Elastic Pop
             val numStr = currentSec.toString()
             val fm = numPaint.fontMetrics
             val baseline = cy - (fm.ascent + fm.descent) * 0.5f - 2f * d
             canvas.save()
-            val numScale = 0.88f + 0.16f * secPop
+            val numScale = 0.88f + 0.18f * secPop
             canvas.scale(numScale, numScale, cx, cy)
+            canvas.drawText(numStr, cx, baseline + 3f * d, numShadowPaint)
             canvas.drawText(numStr, cx, baseline, numPaint)
             canvas.restore()
 
-            // Top Crown Label
-            canvas.drawText("A SURPRISE FOR ${partnerName.uppercase(Locale.ENGLISH).take(16)}", cx, cy - r * 1.48f, badgePaint)
+            canvas.drawText("GRAND PARTY FOR ${partnerName.uppercase(Locale.ENGLISH).take(16)}", cx, cy - r * 1.50f, badgePaint)
 
-            // Dynamic Cinematic Caption Below Dial
             val caption = when {
-                currentSec >= 8 -> "Take a breath… something special begins"
-                currentSec >= 5 -> "Softly turning up the magic for you"
-                currentSec >= 2 -> "Eyes on the sky… beat drop incoming"
-                else -> "Make a wish…"
+                currentSec >= 8 -> "Get ready… a 5-minute birthday celebration begins"
+                currentSec >= 5 -> "Lighting the night sky & unsealing surprises"
+                currentSec >= 2 -> "Eyes on the sky… fireworks show incoming"
+                else -> "Happy Birthday…"
             }
-            canvas.drawText(caption, cx, cy + r * 1.46f, captionPaint)
+            canvas.drawText(caption, cx, cy + r * 1.48f, captionPaint)
 
-            // Subtle Reactive Soft-Audio Waveform Pill
-            val waveCy = cy + r * 1.72f
-            val barCount = 9
-            val barGap = 8.5f * d
+            val waveCy = cy + r * 1.74f
+            val barCount = 11
+            val barGap = 8.0f * d
             val startX = cx - ((barCount - 1) * barGap) * 0.5f
             for (bi in 0 until barCount) {
-                val ph = progress * 46f + bi * 0.85f
-                val hBar = (4f + abs(sin(ph.toDouble())).toFloat() * (8f + progress * 10f)) * d
-                wavePaint.color = if (bi % 2 == 0) Color.argb(195, 245, 214, 123) else Color.argb(185, 56, 189, 248)
-                val bx = startX + bi * barGap
-                barRect.set(bx - 1.8f * d, waveCy - hBar * 0.5f, bx + 1.8f * d, waveCy + hBar * 0.5f)
+                val ph = progress * 48f + bi * 0.82f
+                val hBar = (4f + abs(sin(ph.toDouble())).toFloat() * (8f + progress * 11f)) * d
+                wavePaint.color = when (bi % 3) {
+                    0 -> Color.argb(205, 253, 224, 71)
+                    1 -> Color.argb(195, 125, 211, 252)
+                    else -> Color.argb(195, 244, 114, 182)
+                }
+                val bxPos = startX + bi * barGap
+                barRect.set(bxPos - 1.8f * d, waveCy - hBar * 0.5f, bxPos + 1.8f * d, waveCy + hBar * 0.5f)
                 canvas.drawRoundRect(barRect, 2f * d, 2f * d, wavePaint)
             }
 
             if (songTitle.isNotBlank()) {
                 canvas.drawText("♪  ${songTitle.take(30)}  •  Soft Fade-In", cx, waveCy + 26f * d, subPaint)
             } else {
-                canvas.drawText("♪  Soft Birthday Music Box  •  Live Sync", cx, waveCy + 26f * d, subPaint)
+                canvas.drawText("♪  Soft Birthday Music Box  •  Live Party Sync", cx, waveCy + 26f * d, subPaint)
             }
         }
     }
 
-    // ================= ACT 2: PRO 10-SECOND 144Hz FIREWORKS + CRACKER-TEXT ENGINE =================
+    // ================= ACT 2: GRAND 4-CHAPTER 45s INTERACTIVE FIREWORKS + MULTI-MESSAGE SKY WRITING =================
 
     private class BirthdayFireworksCanvasView(
         ctx: Context,
         private val line1: String,
-        private val line2: String
+        private val line2: String,
+        private val extraWish: String,
+        private val partyYear: Int,
+        private val onChapterChanged: (Int, String) -> Unit,
+        private val onUserSkyTap: (Float, Float) -> Unit
     ) : View(ctx) {
         private val d = resources.displayMetrics.density
-        private val maxP = 960
+        private val rng = java.util.Random(2027L)
+
+        // 1. Free Aerial Firework Sparks with Real Motion-History Trails
+        private val maxP = 1450
         private val px = FloatArray(maxP)
         private val py = FloatArray(maxP)
+        private val pPrevX = FloatArray(maxP)
+        private val pPrevY = FloatArray(maxP)
         private val pvx = FloatArray(maxP)
         private val pvy = FloatArray(maxP)
         private val pLife = FloatArray(maxP)
@@ -955,84 +1124,92 @@ internal object NovaBirthdaySurpriseEngine {
         private val pGrav = FloatArray(maxP)
         private val pDrag = FloatArray(maxP)
         private val pTwinkle = BooleanArray(maxP)
+        private val pCrackle = BooleanArray(maxP)
         private var pCursor = 0
 
-        // Launching Rockets (with glowing upward streak before bursting!)
-        private val maxRockets = 14
+        // 2. Illuminated Pyrotechnic Smoke Puffs
+        private val maxSmoke = 84
+        private val smX = FloatArray(maxSmoke)
+        private val smY = FloatArray(maxSmoke)
+        private val smVx = FloatArray(maxSmoke)
+        private val smVy = FloatArray(maxSmoke)
+        private val smRad = FloatArray(maxSmoke)
+        private val smLife = FloatArray(maxSmoke)
+        private val smMaxLife = FloatArray(maxSmoke)
+        private val smCol = IntArray(maxSmoke)
+        private var smCursor = 0
+
+        // 3. Multi-Chapter Particle-Written Sky Formations (4 Full Chapters — Text + Heart + Year + Finale!)
+        private var textPCount = 0
+        private val maxTextP = 960
+        private val tpX = FloatArray(maxTextP)
+        private val tpY = FloatArray(maxTextP)
+        private val tpTargetX = FloatArray(maxTextP)
+        private val tpTargetY = FloatArray(maxTextP)
+        private val tpCol = IntArray(maxTextP)
+        private val tpPhase = FloatArray(maxTextP)
+        private val tpSize = FloatArray(maxTextP)
+        private val tpActive = BooleanArray(maxTextP)
+        private var currentChapter = -1
+        private var currentChapterFired = false
+
+        // 4. Launching Aerial Rockets
+        private val maxRockets = 22
         private val rx = FloatArray(maxRockets)
         private val ry = FloatArray(maxRockets)
+        private val rStartX = FloatArray(maxRockets)
+        private val rStartY = FloatArray(maxRockets)
         private val rtx = FloatArray(maxRockets)
         private val rty = FloatArray(maxRockets)
-        private val rStartY = FloatArray(maxRockets)
         private val rProg = FloatArray(maxRockets) { 1f }
+        private val rSpeed = FloatArray(maxRockets) { 1.85f }
         private val rCol = IntArray(maxRockets)
-        private val rKind = IntArray(maxRockets) // 0=willow, 1=ring, 2=heart
+        private val rCol2 = IntArray(maxRockets)
+        private val rKind = IntArray(maxRockets) // 0=willow, 1=double-ring, 2=heart, 3=chrysanthemum, 4=igniteChapter
 
-        private val starCount = 72
+        // 5. Night Sky Stars + Crescent Moon + Distant Skyline
+        private val starCount = 104
         private val sx = FloatArray(starCount)
         private val sy = FloatArray(starCount)
         private val sp = FloatArray(starCount)
         private val sRad = FloatArray(starCount)
-        private val rng = java.util.Random(42L)
+
+        private var flashAlpha = 0f
+        private var flashCol = Color.parseColor("#FDE047")
+        private var flashX = 0f
+        private var flashY = 0f
 
         private val bgPaint = Paint()
+        private val horizonPaint = Paint()
+        private val hillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.parseColor("#030610") }
+        private val hillPath = Path()
         private val pPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
         private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-        private val trailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        private val smokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val streakPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND
+        }
+        private val rocketTrailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeWidth = 2.6f * d
         }
-        private val badgeLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE; strokeWidth = 1.1f * d; strokeCap = Paint.Cap.ROUND
-        }
-        private val titleShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textAlign = Paint.Align.CENTER
-            typeface = Typeface.create("serif", Typeface.BOLD_ITALIC)
-            color = Color.argb(190, 4, 8, 22)
-        }
-        private val titleGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textAlign = Paint.Align.CENTER
-            typeface = Typeface.create("serif", Typeface.BOLD_ITALIC)
-            style = Paint.Style.STROKE
-            strokeJoin = Paint.Join.ROUND
-        }
-        private val titleMainPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textAlign = Paint.Align.CENTER
-            typeface = Typeface.create("serif", Typeface.BOLD_ITALIC)
-        }
-        private val nameShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textAlign = Paint.Align.CENTER
-            typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
-            color = Color.argb(210, 4, 7, 20)
-        }
-        private val nameGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textAlign = Paint.Align.CENTER
-            typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
-            style = Paint.Style.STROKE
-            strokeJoin = Paint.Join.ROUND
-        }
-        private val nameMainPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textAlign = Paint.Align.CENTER
-            typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
-        }
-        private val subGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textAlign = Paint.Align.CENTER
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            letterSpacing = 0.24f
-            textSize = 10.6f * d
-        }
 
-        private val palette = intArrayOf(
+        private val goldCols = intArrayOf(Color.parseColor("#FFFBEB"), Color.parseColor("#FDE047"), Color.parseColor("#F59E0B"), Color.parseColor("#FB923C"))
+        private val pinkCols = intArrayOf(Color.parseColor("#FCE7F3"), Color.parseColor("#F472B6"), Color.parseColor("#EC4899"), Color.parseColor("#FB7185"))
+        private val blueCols = intArrayOf(Color.parseColor("#E0F2FE"), Color.parseColor("#38BDF8"), Color.parseColor("#60A5FA"), Color.parseColor("#22D3EE"))
+        private val purpleCols = intArrayOf(Color.parseColor("#F3E8FF"), Color.parseColor("#C084FC"), Color.parseColor("#A855F7"), Color.parseColor("#818CF8"))
+        private val allHeroCols = intArrayOf(
             Color.parseColor("#FDE047"), Color.parseColor("#F59E0B"),
-            Color.parseColor("#38BDF8"), Color.parseColor("#67E8F9"),
             Color.parseColor("#F472B6"), Color.parseColor("#FB7185"),
-            Color.parseColor("#C084FC"), Color.parseColor("#FFFFFF")
+            Color.parseColor("#38BDF8"), Color.parseColor("#67E8F9"),
+            Color.parseColor("#C084FC"), Color.parseColor("#A855F7")
         )
 
         private var running = false
         private var startMs = 0L
         private var lastMs = 0L
         private var elapsedMs = 0L
-        private var nextBurstIdx = 0
+        private var nextAutoShellMs = 0L
+        private var dripTimer = 0f
 
         private val frameTicker = object : Runnable {
             override fun run() {
@@ -1047,52 +1224,251 @@ internal object NovaBirthdaySurpriseEngine {
             }
         }
 
+        private fun dissolveActiveTextIntoFallingSparks() {
+            for (i in 0 until textPCount) {
+                if (!tpActive[i]) continue
+                if (i % 2 == 0) {
+                    val ang = rng.nextFloat() * (2f * PI.toFloat())
+                    val spd = (24f + rng.nextFloat() * 78f) * d
+                    emitSpark(
+                        tpX[i], tpY[i], cos(ang) * spd, sin(ang) * spd - 16f * d,
+                        life = 0.85f + rng.nextFloat() * 0.55f,
+                        col = tpCol[i], rad = tpSize[i] * 0.9f,
+                        grav = 95f * d, drag = 0.95f, twinkle = true
+                    )
+                }
+                tpActive[i] = false
+            }
+        }
+
+        private fun buildChapterFormation(chapterIdx: Int) {
+            val w = width; val h = height
+            if (w < 80 || h < 120) return
+            dissolveActiveTextIntoFallingSparks()
+            textPCount = 0
+            currentChapter = chapterIdx
+            currentChapterFired = false
+
+            val nameClean = line2.trim().ifBlank { "STAR" }.uppercase(Locale.ENGLISH)
+            val l1Clean = line1.trim().ifBlank { "HAPPY BIRTHDAY" }.uppercase(Locale.ENGLISH)
+            val wishClean = extraWish.trim().ifBlank { "STAY BLESSED" }.uppercase(Locale.ENGLISH)
+
+            val scale = 0.5f
+            val bw = (w * scale).toInt().coerceIn(180, 620)
+            val bh = (h * scale).toInt().coerceIn(260, 900)
+            val bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
+            val c = Canvas(bmp)
+            val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                textAlign = Paint.Align.CENTER
+                typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
+                letterSpacing = 0.08f
+            }
+
+            fun sampleText(text: String, cyNorm: Float, maxWNorm: Float, maxSp: Float, budget: Int, paletteMode: Int, szScale: Float) {
+                if (text.isBlank()) return
+                c.drawColor(Color.TRANSPARENT, android.graphics.PorterDuff.Mode.CLEAR)
+                var ts = maxSp * d * scale
+                tp.textSize = ts
+                val maxW = bw * maxWNorm
+                val measured = tp.measureText(text)
+                if (measured > maxW && measured > 1f) {
+                    ts *= (maxW / measured)
+                    tp.textSize = ts
+                }
+                val fm = tp.fontMetrics
+                val cy = bh * cyNorm
+                c.drawText(text, bw * 0.5f, cy - (fm.ascent + fm.descent) * 0.5f, tp)
+
+                val minY = (cy + fm.ascent - 6f).toInt().coerceIn(0, bh - 1)
+                val maxY = (cy + fm.descent + 6f).toInt().coerceIn(0, bh - 1)
+                val pixels = IntArray(bw * (maxY - minY + 1))
+                bmp.getPixels(pixels, 0, bw, 0, minY, bw, maxY - minY + 1)
+
+                val candidates = ArrayList<Int>(budget * 3)
+                for (yy in minY..maxY step 2) {
+                    val rowOff = (yy - minY) * bw
+                    for (xx in 0 until bw step 2) {
+                        if (((pixels[rowOff + xx] ushr 24) and 0xFF) > 128) {
+                            candidates.add((xx shl 16) or yy)
+                        }
+                    }
+                }
+                if (candidates.isEmpty()) return
+
+                val takeCount = min(budget, maxTextP - textPCount)
+                if (takeCount <= 0) return
+                val pickStep = (candidates.size.toFloat() / takeCount.toFloat()).coerceAtLeast(1f)
+                val burstY = h * cyNorm
+                var acc = 0f
+                var added = 0
+                while (added < takeCount && acc.toInt() < candidates.size && textPCount < maxTextP) {
+                    val packed = candidates[acc.toInt()]
+                    acc += pickStep
+                    val gx = ((packed ushr 16) and 0xFFFF) / scale
+                    val gy = (packed and 0xFFFF) / scale
+                    val idx = textPCount++
+                    tpTargetX[idx] = gx
+                    tpTargetY[idx] = gy
+                    val cluster = ((gx / w.toFloat()).coerceIn(0.15f, 0.85f) * 3f).toInt().coerceIn(0, 2)
+                    val ox = if (cluster == 0) w * 0.28f else if (cluster == 1) w * 0.50f else w * 0.72f
+                    tpX[idx] = ox + (rng.nextFloat() - 0.5f) * 20f * d
+                    tpY[idx] = burstY + (rng.nextFloat() - 0.5f) * 20f * d
+                    tpActive[idx] = false
+                    tpPhase[idx] = rng.nextFloat() * 6.28f
+                    tpSize[idx] = (1.55f + rng.nextFloat() * 0.95f) * d * szScale
+
+                    val xr = (gx / w.toFloat()).coerceIn(0f, 1f)
+                    tpCol[idx] = when (paletteMode) {
+                        0 -> if (rng.nextFloat() < 0.22f) Color.WHITE else goldCols[rng.nextInt(goldCols.size)]
+                        1 -> when {
+                            rng.nextFloat() < 0.20f -> Color.WHITE
+                            xr < 0.28f -> goldCols[rng.nextInt(goldCols.size)]
+                            xr < 0.54f -> pinkCols[rng.nextInt(pinkCols.size)]
+                            xr < 0.78f -> blueCols[rng.nextInt(blueCols.size)]
+                            else -> purpleCols[rng.nextInt(purpleCols.size)]
+                        }
+                        2 -> if (rng.nextFloat() < 0.22f) Color.WHITE else if (rng.nextFloat() < 0.55f) pinkCols[rng.nextInt(pinkCols.size)] else goldCols[rng.nextInt(goldCols.size)]
+                        else -> if (rng.nextFloat() < 0.22f) Color.WHITE else if (xr < 0.5f) blueCols[rng.nextInt(blueCols.size)] else purpleCols[rng.nextInt(purpleCols.size)]
+                    }
+                    added++
+                }
+            }
+
+            fun sampleHeartEmblem(cxNorm: Float, cyNorm: Float, scaleRad: Float, count: Int) {
+                val cxH = w * cxNorm
+                val cyH = h * cyNorm
+                val take = min(count, maxTextP - textPCount)
+                for (k in 0 until take) {
+                    val t = (k.toFloat() / take.toFloat()) * (2f * PI.toFloat())
+                    val hx = 16f * sin(t) * sin(t) * sin(t)
+                    val hy = -(13f * cos(t) - 5f * cos(2f * t) - 2f * cos(3f * t) - cos(4f * t))
+                    val idx = textPCount++
+                    tpTargetX[idx] = cxH + hx * scaleRad
+                    tpTargetY[idx] = cyH + hy * scaleRad
+                    tpX[idx] = cxH + (rng.nextFloat() - 0.5f) * 14f * d
+                    tpY[idx] = cyH + (rng.nextFloat() - 0.5f) * 14f * d
+                    tpActive[idx] = false
+                    tpPhase[idx] = rng.nextFloat() * 6.28f
+                    tpSize[idx] = (1.9f + rng.nextFloat() * 1.1f) * d
+                    tpCol[idx] = if (k % 5 == 0) Color.WHITE else if (k % 2 == 0) pinkCols[rng.nextInt(pinkCols.size)] else goldCols[rng.nextInt(goldCols.size)]
+                }
+            }
+
+            val label: String
+            when (chapterIdx) {
+                0 -> {
+                    sampleText(l1Clean, 0.39f, 0.88f, 34f, 430, 0, 1.0f)
+                    sampleText(nameClean, 0.525f, 0.88f, 58f, 490, 1, 1.22f)
+                    label = "1/4  •  $l1Clean $nameClean"
+                }
+                1 -> {
+                    // Giant Glowing Firework Heart + Custom Extra Sky Wish (e.g. STAY BLESSED)!
+                    sampleHeartEmblem(0.50f, 0.33f, min(w, h) * 0.0115f, 175)
+                    sampleText(wishClean, 0.515f, 0.88f, 42f, 440, 2, 1.12f)
+                    sampleText("ALWAYS KEEP SMILING", 0.62f, 0.84f, 22f, 280, 0, 0.90f)
+                    label = "2/4  •  $wishClean"
+                }
+                2 -> {
+                    // MAKE A BIG WISH + YEAR (e.g. 2027) in Blue & Purple Electric Fireworks!
+                    sampleText("MAKE A BIG WISH", 0.385f, 0.88f, 34f, 420, 3, 1.05f)
+                    sampleText(partyYear.toString(), 0.525f, 0.72f, 66f, 380, 1, 1.26f)
+                    label = "3/4  •  MAKE A BIG WISH $partyYear"
+                }
+                else -> {
+                    // Grand Finale: SHINE FOREVER + PARTNER NAME!
+                    sampleText("SHINE FOREVER", 0.39f, 0.88f, 36f, 430, 0, 1.08f)
+                    sampleText(nameClean, 0.53f, 0.88f, 58f, 490, 1, 1.24f)
+                    label = "4/4  •  GRAND FINALE"
+                }
+            }
+            bmp.recycle()
+            onChapterChanged(chapterIdx, label)
+            // Fire a hero rocket straight into center sky to ignite this chapter's firework letters!
+            launchRocket(w * 0.50f, h * 0.45f, allHeroCols[chapterIdx % allHeroCols.size], Color.WHITE, 4, speed = 2.45f)
+        }
+
+        private fun igniteCurrentChapter() {
+            currentChapterFired = true
+            val w = width.toFloat(); val h = height.toFloat()
+            val cFlash = allHeroCols[(currentChapter.coerceAtLeast(0) * 2) % allHeroCols.size]
+            triggerSkyFlash(w * 0.5f, h * 0.46f, cFlash, 0.30f)
+            emitSmoke(w * 0.30f, h * 0.45f, cFlash, 3)
+            emitSmoke(w * 0.50f, h * 0.46f, Color.parseColor("#38BDF8"), 4)
+            emitSmoke(w * 0.70f, h * 0.45f, Color.parseColor("#F472B6"), 3)
+            for (cxFrac in floatArrayOf(0.28f, 0.50f, 0.72f)) {
+                val cPick = allHeroCols[rng.nextInt(allHeroCols.size)]
+                for (k in 0 until 28) {
+                    val ang = rng.nextFloat() * (2f * PI.toFloat())
+                    val spd = (42f + rng.nextFloat() * 120f) * d
+                    emitSpark(
+                        w * cxFrac, h * 0.46f, cos(ang) * spd, sin(ang) * spd,
+                        life = 0.85f + rng.nextFloat() * 0.55f, col = cPick,
+                        rad = (1.5f + rng.nextFloat() * 1.1f) * d, grav = 56f * d, drag = 0.95f, twinkle = true
+                    )
+                }
+            }
+            for (i in 0 until textPCount) tpActive[i] = true
+        }
+
+        fun launchInteractiveBurstAt(xNorm: Float, yNorm: Float) {
+            val w = width.toFloat(); val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+            val tx = (xNorm.coerceIn(0.08f, 0.92f)) * w
+            val ty = (yNorm.coerceIn(0.10f, 0.76f)) * h
+            val c1 = allHeroCols[rng.nextInt(allHeroCols.size)]
+            val c2 = allHeroCols[rng.nextInt(allHeroCols.size)]
+            val kind = rng.nextInt(4)
+            launchRocket(tx, ty, c1, c2, kind, speed = 2.35f)
+        }
+
         override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
             super.onSizeChanged(w, h, oldw, oldh)
             if (w <= 0 || h <= 0) return
-            bgPaint.shader = RadialGradient(
-                w * 0.5f, h * 0.42f, h * 0.78f,
-                intArrayOf(Color.parseColor("#131E3E"), Color.parseColor("#080E22"), Color.parseColor("#030612")),
-                floatArrayOf(0f, 0.54f, 1f), Shader.TileMode.CLAMP
+            bgPaint.shader = LinearGradient(
+                0f, 0f, 0f, h.toFloat(),
+                intArrayOf(Color.parseColor("#02040D"), Color.parseColor("#070D24"), Color.parseColor("#111738"), Color.parseColor("#090C1C")),
+                floatArrayOf(0f, 0.42f, 0.82f, 1f), Shader.TileMode.CLAMP
             )
+            horizonPaint.shader = RadialGradient(
+                w * 0.5f, h * 0.96f, w * 0.88f,
+                intArrayOf(Color.argb(68, 245, 158, 11), Color.argb(40, 192, 132, 252), Color.TRANSPARENT),
+                floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP
+            )
+            hillPath.reset()
+            hillPath.moveTo(0f, h.toFloat())
+            hillPath.lineTo(0f, h * 0.92f)
+            hillPath.cubicTo(w * 0.22f, h * 0.885f, w * 0.42f, h * 0.935f, w * 0.64f, h * 0.905f)
+            hillPath.cubicTo(w * 0.82f, h * 0.885f, w * 0.92f, h * 0.915f, w.toFloat(), h * 0.90f)
+            hillPath.lineTo(w.toFloat(), h.toFloat())
+            hillPath.close()
+
             for (i in 0 until starCount) {
                 sx[i] = rng.nextFloat() * w
-                sy[i] = rng.nextFloat() * h * 0.90f
+                sy[i] = rng.nextFloat() * h * 0.86f
                 sp[i] = rng.nextFloat() * 6.28f
-                sRad[i] = (0.85f + rng.nextFloat() * 1.45f) * d
+                sRad[i] = (0.7f + rng.nextFloat() * 1.4f) * d
             }
-            val clean1 = line1.trim().ifBlank { "HAPPY BIRTHDAY" }
-            val clean2 = line2.trim()
-            val t1Sz = when {
-                clean1.length <= 12 -> 28f * d
-                clean1.length <= 16 -> 24f * d
-                else -> 20f * d
+            if (running && currentChapter < 0) {
+                buildChapterFormation(0)
             }
-            titleShadowPaint.textSize = t1Sz
-            titleGlowPaint.textSize = t1Sz
-            titleGlowPaint.strokeWidth = 6f * d
-            titleMainPaint.textSize = t1Sz
-            titleMainPaint.shader = LinearGradient(
-                w * 0.15f, h * 0.40f, w * 0.85f, h * 0.48f,
-                intArrayOf(Color.parseColor("#FEF08A"), Color.WHITE, Color.parseColor("#F59E0B")),
-                floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP
-            )
+        }
 
-            val t2Sz = when {
-                clean2.length <= 8 -> 46f * d
-                clean2.length <= 12 -> 38f * d
-                clean2.length <= 16 -> 30f * d
-                else -> 24f * d
+        @SuppressLint("ClickableViewAccessibility")
+        override fun onTouchEvent(ev: MotionEvent): Boolean {
+            if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+                val w = width.toFloat().coerceAtLeast(1f)
+                val h = height.toFloat().coerceAtLeast(1f)
+                // Keep outer 11% strips open for side navigation
+                if (ev.x < w * 0.11f || ev.x > w * 0.89f) return false
+                val xn = (ev.x / w).coerceIn(0.10f, 0.90f)
+                val yn = (ev.y / h).coerceIn(0.12f, 0.74f)
+                performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                launchInteractiveBurstAt(xn, yn)
+                onUserSkyTap(xn, yn)
+                return true
             }
-            nameShadowPaint.textSize = t2Sz
-            nameGlowPaint.textSize = t2Sz
-            nameGlowPaint.strokeWidth = 8.5f * d
-            nameMainPaint.textSize = t2Sz
-            nameMainPaint.shader = LinearGradient(
-                w * 0.12f, h * 0.48f, w * 0.88f, h * 0.58f,
-                intArrayOf(Color.parseColor("#BAE6FD"), Color.WHITE, Color.parseColor("#FDE68A"), Color.parseColor("#F9A8D4")),
-                floatArrayOf(0f, 0.34f, 0.68f, 1f), Shader.TileMode.CLAMP
-            )
+            return false
         }
 
         fun startShow() {
@@ -1101,9 +1477,16 @@ internal object NovaBirthdaySurpriseEngine {
             startMs = System.currentTimeMillis()
             lastMs = startMs
             elapsedMs = 0L
-            nextBurstIdx = 0
+            nextAutoShellMs = 150L
+            currentChapter = -1
+            currentChapterFired = false
+            flashAlpha = 0f
             for (i in 0 until maxP) pLife[i] = 0f
+            for (i in 0 until maxSmoke) smLife[i] = 0f
             for (i in 0 until maxRockets) rProg[i] = 1f
+            if (width > 80 && height > 120) {
+                buildChapterFormation(0)
+            }
             postOnAnimation(frameTicker)
         }
 
@@ -1117,104 +1500,140 @@ internal object NovaBirthdaySurpriseEngine {
             stopShow()
         }
 
-        private fun emit(
+        override fun onVisibilityChanged(changedView: View, visibility: Int) {
+            super.onVisibilityChanged(changedView, visibility)
+            if (visibility != VISIBLE) removeCallbacks(frameTicker)
+            else if (running) postOnAnimation(frameTicker)
+        }
+
+        private fun triggerSkyFlash(cx: Float, cy: Float, col: Int, strength: Float = 0.24f) {
+            flashX = cx
+            flashY = cy
+            flashCol = col
+            flashAlpha = (flashAlpha + strength).coerceAtMost(0.32f)
+        }
+
+        private fun emitSmoke(cx: Float, cy: Float, col: Int, count: Int = 5) {
+            for (k in 0 until count) {
+                val i = smCursor
+                smCursor = (smCursor + 1) % maxSmoke
+                smX[i] = cx + (rng.nextFloat() - 0.5f) * 34f * d
+                smY[i] = cy + (rng.nextFloat() - 0.5f) * 26f * d
+                smVx[i] = (rng.nextFloat() - 0.35f) * 14f * d
+                smVy[i] = (-8f - rng.nextFloat() * 14f) * d
+                smRad[i] = (24f + rng.nextFloat() * 30f) * d
+                smLife[i] = 2.4f + rng.nextFloat() * 1.4f
+                smMaxLife[i] = smLife[i]
+                smCol[i] = col
+            }
+        }
+
+        private fun emitSpark(
             x: Float, y: Float, vx: Float, vy: Float,
-            life: Float, col: Int, rad: Float, grav: Float, drag: Float, twinkle: Boolean
+            life: Float, col: Int, rad: Float, grav: Float, drag: Float,
+            twinkle: Boolean, crackle: Boolean = false
         ) {
             val i = pCursor
             pCursor = (pCursor + 1) % maxP
-            px[i] = x; py[i] = y; pvx[i] = vx; pvy[i] = vy
+            px[i] = x; py[i] = y
+            pPrevX[i] = x; pPrevY[i] = y
+            pvx[i] = vx; pvy[i] = vy
             pLife[i] = life; pMaxLife[i] = life
             pCol[i] = col; pRad[i] = rad
-            pGrav[i] = grav; pDrag[i] = drag; pTwinkle[i] = twinkle
+            pGrav[i] = grav; pDrag[i] = drag
+            pTwinkle[i] = twinkle; pCrackle[i] = crackle
         }
 
-        private fun launchRocket(tx: Float, ty: Float, col: Int, kind: Int) {
+        private fun launchRocket(tx: Float, ty: Float, col1: Int, col2: Int, kind: Int, speed: Float = 1.95f) {
             val h = height.toFloat().coerceAtLeast(1f)
             for (i in 0 until maxRockets) {
                 if (rProg[i] >= 1f) {
+                    rStartX[i] = tx + (rng.nextFloat() - 0.5f) * 48f * d
                     rStartY[i] = h * 0.94f
-                    rx[i] = tx + (rng.nextFloat() - 0.5f) * 32f * d
-                    ry[i] = rStartY[i]
-                    rtx[i] = tx
-                    rty[i] = ty
+                    rx[i] = rStartX[i]; ry[i] = rStartY[i]
+                    rtx[i] = tx; rty[i] = ty
                     rProg[i] = 0f
-                    rCol[i] = col
+                    rSpeed[i] = speed
+                    rCol[i] = col1; rCol2[i] = col2
                     rKind[i] = kind
                     return
                 }
             }
-            spawnBurstByKind(tx, ty, col, kind)
+            explodeShell(tx, ty, col1, col2, kind)
         }
 
-        private fun spawnBurstByKind(cx: Float, cy: Float, col: Int, kind: Int) {
+        private fun explodeShell(cx: Float, cy: Float, col1: Int, col2: Int, kind: Int) {
+            if (kind == 4) { igniteCurrentChapter(); return }
+            triggerSkyFlash(cx, cy, col1, 0.20f)
+            emitSmoke(cx, cy, col1, 5)
             when (kind) {
-                1 -> spawnRingBurst(cx, cy, col, 68)
-                2 -> spawnHeartBurst(cx, cy, col)
-                else -> spawnWillowBurst(cx, cy, col, Color.WHITE, 105)
-            }
-        }
-
-        private fun spawnWillowBurst(cx: Float, cy: Float, col1: Int, col2: Int, count: Int = 100) {
-            for (i in 0 until count) {
-                val ang = rng.nextFloat() * (2f * PI.toFloat())
-                val spd = (48f + rng.nextFloat() * 195f) * d
-                val c = if (i % 3 == 0) col2 else col1
-                emit(
-                    cx, cy, cos(ang) * spd, sin(ang) * spd,
-                    life = 1.45f + rng.nextFloat() * 0.95f,
-                    col = c,
-                    rad = (1.7f + rng.nextFloat() * 1.9f) * d,
-                    grav = 86f * d, drag = 0.964f, twinkle = (i % 2 == 0)
-                )
-            }
-        }
-
-        private fun spawnRingBurst(cx: Float, cy: Float, col: Int, count: Int = 68) {
-            for (i in 0 until count) {
-                val ang = (i.toFloat() / count) * (2f * PI.toFloat())
-                val spd = (120f + rng.nextFloat() * 16f) * d
-                emit(
-                    cx, cy, cos(ang) * spd, sin(ang) * spd,
-                    life = 1.35f + rng.nextFloat() * 0.45f,
-                    col = if (i % 5 == 0) Color.WHITE else col,
-                    rad = (2.0f + rng.nextFloat() * 0.9f) * d,
-                    grav = 48f * d, drag = 0.962f, twinkle = true
-                )
-            }
-        }
-
-        private fun spawnHeartBurst(cx: Float, cy: Float, col: Int) {
-            val count = 88
-            for (i in 0 until count) {
-                val t = (i.toFloat() / count) * (2f * PI.toFloat())
-                val hx = 16f * sin(t) * sin(t) * sin(t)
-                val hy = -(13f * cos(t) - 5f * cos(2f * t) - 2f * cos(3f * t) - cos(4f * t))
-                val spd = 7.4f * d
-                emit(
-                    cx, cy, hx * spd, hy * spd,
-                    life = 1.75f + rng.nextFloat() * 0.55f,
-                    col = if (i % 4 == 0) Color.WHITE else col,
-                    rad = (2.0f + rng.nextFloat() * 1.1f) * d,
-                    grav = 42f * d, drag = 0.969f, twinkle = true
-                )
-            }
-        }
-
-        private fun spawnNameHaloSparkles(centerY: Float) {
-            val w = width.toFloat()
-            for (i in 0 until 72) {
-                val x = w * (0.14f + rng.nextFloat() * 0.72f)
-                val y = centerY + (rng.nextFloat() - 0.5f) * 86f * d
-                emit(
-                    x, y,
-                    (rng.nextFloat() - 0.5f) * 44f * d,
-                    (-18f - rng.nextFloat() * 48f) * d,
-                    life = 1.25f + rng.nextFloat() * 0.85f,
-                    col = palette[i % palette.size],
-                    rad = (1.6f + rng.nextFloat() * 1.5f) * d,
-                    grav = 28f * d, drag = 0.96f, twinkle = true
-                )
+                0 -> {
+                    for (i in 0 until 115) {
+                        val ang = rng.nextFloat() * (2f * PI.toFloat())
+                        val spd = (42f + rng.nextFloat() * 185f) * d
+                        val c = if (i % 4 == 0) Color.WHITE else if (i % 2 == 0) col1 else col2
+                        emitSpark(
+                            cx, cy, cos(ang) * spd, sin(ang) * spd,
+                            life = 1.65f + rng.nextFloat() * 1.05f, col = c,
+                            rad = (1.8f + rng.nextFloat() * 1.6f) * d,
+                            grav = 98f * d, drag = 0.962f, twinkle = (i % 2 == 0), crackle = (i % 13 == 0)
+                        )
+                    }
+                }
+                1 -> {
+                    val outerN = 76
+                    for (i in 0 until outerN) {
+                        val ang = (i.toFloat() / outerN) * (2f * PI.toFloat())
+                        val spd = (132f + rng.nextFloat() * 18f) * d
+                        emitSpark(
+                            cx, cy, cos(ang) * spd, sin(ang) * spd,
+                            life = 1.40f + rng.nextFloat() * 0.45f,
+                            col = if (i % 5 == 0) Color.WHITE else col1,
+                            rad = (2.1f + rng.nextFloat() * 0.9f) * d,
+                            grav = 52f * d, drag = 0.960f, twinkle = true
+                        )
+                    }
+                    for (i in 0 until 42) {
+                        val ang = rng.nextFloat() * (2f * PI.toFloat())
+                        val spd = (36f + rng.nextFloat() * 68f) * d
+                        emitSpark(
+                            cx, cy, cos(ang) * spd, sin(ang) * spd,
+                            life = 1.15f + rng.nextFloat() * 0.4f, col = col2,
+                            rad = (1.7f + rng.nextFloat() * 0.9f) * d,
+                            grav = 48f * d, drag = 0.955f, twinkle = true
+                        )
+                    }
+                }
+                2 -> {
+                    val count = 92
+                    for (i in 0 until count) {
+                        val t = (i.toFloat() / count) * (2f * PI.toFloat())
+                        val hx = 16f * sin(t) * sin(t) * sin(t)
+                        val hy = -(13f * cos(t) - 5f * cos(2f * t) - 2f * cos(3f * t) - cos(4f * t))
+                        val spd = 7.6f * d
+                        emitSpark(
+                            cx, cy, hx * spd, hy * spd,
+                            life = 1.80f + rng.nextFloat() * 0.55f,
+                            col = if (i % 4 == 0) Color.WHITE else col1,
+                            rad = (2.1f + rng.nextFloat() * 1.1f) * d,
+                            grav = 42f * d, drag = 0.968f, twinkle = true
+                        )
+                    }
+                }
+                else -> {
+                    for (i in 0 until 128) {
+                        val ang = rng.nextFloat() * (2f * PI.toFloat())
+                        val layerSpd = if (i % 3 == 0) (140f + rng.nextFloat() * 65f) else (55f + rng.nextFloat() * 95f)
+                        val spd = layerSpd * d
+                        val c = if (i % 5 == 0) Color.WHITE else if (i % 2 == 0) col1 else col2
+                        emitSpark(
+                            cx, cy, cos(ang) * spd, sin(ang) * spd,
+                            life = 1.45f + rng.nextFloat() * 0.75f, col = c,
+                            rad = (1.7f + rng.nextFloat() * 1.5f) * d,
+                            grav = 72f * d, drag = 0.964f, twinkle = true, crackle = (i % 10 == 0)
+                        )
+                    }
+                }
             }
         }
 
@@ -1222,84 +1641,861 @@ internal object NovaBirthdaySurpriseEngine {
             val w = width.toFloat(); val h = height.toFloat()
             if (w <= 0f || h <= 0f) return
 
-            val scheduleMs = longArrayOf(60, 520, 1150, 1900, 2750, 3600, 4550, 5500, 6450, 7400, 8350, 9100)
-            while (nextBurstIdx < scheduleMs.size && elapsedMs >= scheduleMs[nextBurstIdx]) {
-                when (nextBurstIdx) {
-                    0 -> {
-                        spawnWillowBurst(w * 0.50f, h * 0.24f, palette[0], Color.WHITE, 125)
-                        spawnRingBurst(w * 0.50f, h * 0.24f, palette[2], 60)
-                    }
-                    1 -> {
-                        launchRocket(w * 0.22f, h * 0.26f, palette[4], 0)
-                        launchRocket(w * 0.78f, h * 0.24f, palette[2], 1)
-                    }
-                    2 -> spawnNameHaloSparkles(h * 0.49f)
-                    3 -> {
-                        launchRocket(w * 0.50f, h * 0.22f, Color.parseColor("#FB7185"), 2)
-                        launchRocket(w * 0.26f, h * 0.72f, palette[0], 0)
-                    }
-                    4 -> {
-                        launchRocket(w * 0.74f, h * 0.70f, palette[3], 1)
-                        spawnHeartBurst(w * 0.22f, h * 0.30f, Color.parseColor("#F472B6"))
-                    }
-                    5 -> {
-                        launchRocket(w * 0.78f, h * 0.29f, Color.parseColor("#38BDF8"), 2)
-                        spawnNameHaloSparkles(h * 0.49f)
-                    }
-                    6 -> {
-                        launchRocket(w * 0.30f, h * 0.22f, palette[6], 0)
-                        launchRocket(w * 0.70f, h * 0.22f, palette[0], 0)
-                    }
-                    7 -> spawnHeartBurst(w * 0.50f, h * 0.25f, Color.parseColor("#FB7185"))
-                    8 -> {
-                        launchRocket(w * 0.20f, h * 0.68f, palette[4], 1)
-                        launchRocket(w * 0.80f, h * 0.68f, palette[0], 1)
-                    }
-                    9 -> {
-                        spawnWillowBurst(w * 0.24f, h * 0.24f, palette[0], Color.WHITE, 96)
-                        spawnWillowBurst(w * 0.76f, h * 0.24f, palette[2], Color.WHITE, 96)
-                    }
-                    10 -> {
-                        spawnWillowBurst(w * 0.50f, h * 0.22f, palette[0], palette[4], 130)
-                        spawnNameHaloSparkles(h * 0.49f)
-                    }
-                    11 -> spawnRingBurst(w * 0.50f, h * 0.26f, Color.parseColor("#FDE047"), 74)
-                }
-                nextBurstIdx++
+            // 4-Chapter Continuous 45-Second Choreographed Sky Show!
+            val targetChapter = when {
+                elapsedMs < 11_000L -> 0
+                elapsedMs < 22_000L -> 1
+                elapsedMs < 33_000L -> 2
+                else -> 3
+            }
+            if (targetChapter != currentChapter) {
+                buildChapterFormation(targetChapter)
+            }
+            // Safety ignite if rocket took >900ms
+            if (!currentChapterFired && (elapsedMs % 11_000L) > 950L) {
+                igniteCurrentChapter()
             }
 
-            // Advance Rockets
+            // Continuous varied multi-height fireworks barrage synchronized across all 4 chapters!
+            if (elapsedMs >= nextAutoShellMs) {
+                val finaleBoost = targetChapter == 3
+                nextAutoShellMs = elapsedMs + (if (finaleBoost) 680L else 1050L) + rng.nextInt(450).toLong()
+                val side = rng.nextInt(3)
+                val tx = when (side) {
+                    0 -> w * (0.14f + rng.nextFloat() * 0.20f)
+                    1 -> w * (0.66f + rng.nextFloat() * 0.20f)
+                    else -> w * (0.30f + rng.nextFloat() * 0.40f)
+                }
+                val ty = if (side == 2) h * (0.16f + rng.nextFloat() * 0.12f) else h * (0.18f + rng.nextFloat() * 0.56f)
+                val c1 = allHeroCols[rng.nextInt(allHeroCols.size)]
+                val c2 = allHeroCols[rng.nextInt(allHeroCols.size)]
+                val kind = rng.nextInt(4)
+                launchRocket(tx, ty, c1, c2, kind, speed = 1.85f + rng.nextFloat() * 0.45f)
+                if (finaleBoost && rng.nextFloat() < 0.65f) {
+                    launchRocket(w - tx, h * (0.16f + rng.nextFloat() * 0.18f), Color.parseColor("#FDE047"), c1, 0, speed = 2.05f)
+                }
+            }
+
+            if (flashAlpha > 0f) flashAlpha = (flashAlpha - dt * 0.65f).coerceAtLeast(0f)
+
             for (i in 0 until maxRockets) {
                 if (rProg[i] >= 1f) continue
                 val prevX = rx[i]; val prevY = ry[i]
-                rProg[i] = (rProg[i] + dt * 1.95f).coerceAtMost(1f)
+                rProg[i] = (rProg[i] + dt * rSpeed[i]).coerceAtMost(1f)
                 val p = rProg[i]
                 val ease = 1f - (1f - p) * (1f - p)
-                rx[i] = prevX + (rtx[i] - prevX) * 0.18f
+                rx[i] = rStartX[i] + (rtx[i] - rStartX[i]) * p + sin(p * PI).toFloat() * 14f * d
                 ry[i] = rStartY[i] + (rty[i] - rStartY[i]) * ease
-                // Sparkle tail behind rocket
-                emit(
+                emitSpark(
                     rx[i], ry[i],
-                    (rng.nextFloat() - 0.5f) * 18f * d,
-                    36f * d,
-                    life = 0.28f, col = Color.parseColor("#FEF08A"),
-                    rad = 1.4f * d, grav = 45f * d, drag = 0.92f, twinkle = false
+                    (prevX - rx[i]) * 2.2f + (rng.nextFloat() - 0.5f) * 24f * d,
+                    (prevY - ry[i]) * 2.2f + 42f * d,
+                    life = 0.26f + rng.nextFloat() * 0.14f,
+                    col = Color.parseColor("#FEF08A"),
+                    rad = (1.35f + rng.nextFloat() * 0.6f) * d,
+                    grav = 62f * d, drag = 0.90f, twinkle = false
                 )
-                if (p >= 1f) {
-                    spawnBurstByKind(rtx[i], rty[i], rCol[i], rKind[i])
+                if (p >= 1f) explodeShell(rtx[i], rty[i], rCol[i], rCol2[i], rKind[i])
+            }
+
+            dripTimer += dt
+            val emitDripNow = dripTimer >= 0.045f
+            if (emitDripNow) dripTimer = 0f
+
+            for (i in 0 until textPCount) {
+                if (!tpActive[i]) continue
+                val springRate = (dt * 6.5f).coerceAtMost(0.38f)
+                tpX[i] += (tpTargetX[i] - tpX[i]) * springRate
+                tpY[i] += (tpTargetY[i] - tpY[i]) * springRate
+                if (emitDripNow && rng.nextFloat() < 0.022f) {
+                    emitSpark(
+                        tpX[i], tpY[i],
+                        (rng.nextFloat() - 0.5f) * 18f * d,
+                        (18f + rng.nextFloat() * 34f) * d,
+                        life = 0.55f + rng.nextFloat() * 0.45f,
+                        col = tpCol[i],
+                        rad = (1.15f + rng.nextFloat() * 0.65f) * d,
+                        grav = 92f * d, drag = 0.95f, twinkle = true
+                    )
                 }
             }
 
-            // Advance Embers
             for (i in 0 until maxP) {
                 val lf = pLife[i]
                 if (lf <= 0f) continue
-                pLife[i] = lf - dt
+                pPrevX[i] = px[i]
+                pPrevY[i] = py[i]
+                val nextLf = lf - dt
+                pLife[i] = nextLf
                 pvx[i] *= pDrag[i]
                 pvy[i] = pvy[i] * pDrag[i] + pGrav[i] * dt
                 px[i] += pvx[i] * dt
                 py[i] += pvy[i] * dt
+                if (pCrackle[i] && nextLf <= 0.14f) {
+                    pCrackle[i] = false
+                    for (k in 0 until 4) {
+                        val a = rng.nextFloat() * (2f * PI.toFloat())
+                        val s = (24f + rng.nextFloat() * 44f) * d
+                        emitSpark(
+                            px[i], py[i], cos(a) * s, sin(a) * s,
+                            life = 0.24f + rng.nextFloat() * 0.12f, col = Color.WHITE,
+                            rad = 1.3f * d, grav = 55f * d, drag = 0.92f, twinkle = true
+                        )
+                    }
+                }
             }
+
+            for (i in 0 until maxSmoke) {
+                val lf = smLife[i]
+                if (lf <= 0f) continue
+                smLife[i] = lf - dt
+                smX[i] += smVx[i] * dt
+                smY[i] += smVy[i] * dt
+                smRad[i] += 11f * d * dt
+            }
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val w = width.toFloat(); val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+            val tSec = elapsedMs / 1000f
+
+            canvas.drawRect(0f, 0f, w, h, bgPaint)
+            canvas.drawCircle(w * 0.5f, h * 0.96f, w * 0.88f, horizonPaint)
+
+            if (flashAlpha > 0.005f) {
+                glowPaint.color = Color.argb((flashAlpha * 255f).toInt().coerceIn(0, 88), Color.red(flashCol), Color.green(flashCol), Color.blue(flashCol))
+                canvas.drawCircle(flashX, flashY, w * 0.65f, glowPaint)
+            }
+
+            pPaint.color = Color.WHITE
+            for (i in 0 until starCount) {
+                val a = (48 + 152 * abs(sin((tSec * 2.2f + sp[i]).toDouble()))).toInt().coerceIn(30, 210)
+                pPaint.alpha = a
+                canvas.drawCircle(sx[i], sy[i], sRad[i], pPaint)
+            }
+
+            for (i in 0 until maxSmoke) {
+                val lf = smLife[i]
+                if (lf <= 0f) continue
+                val ratio = (lf / smMaxLife[i]).coerceIn(0f, 1f)
+                val alpha = (ratio * ratio * 30f).toInt().coerceIn(0, 34)
+                val col = smCol[i]
+                val sr = ((Color.red(col) + 140) / 2).coerceIn(0, 255)
+                val sg = ((Color.green(col) + 145) / 2).coerceIn(0, 255)
+                val sb = ((Color.blue(col) + 165) / 2).coerceIn(0, 255)
+                smokePaint.color = Color.argb(alpha, sr, sg, sb)
+                canvas.drawCircle(smX[i], smY[i], smRad[i], smokePaint)
+            }
+
+            for (i in 0 until maxRockets) {
+                if (rProg[i] >= 1f) continue
+                rocketTrailPaint.color = Color.argb(230, 254, 240, 138)
+                canvas.drawLine(rx[i], ry[i], rx[i], ry[i] + 24f * d, rocketTrailPaint)
+                glowPaint.color = Color.argb(120, 254, 240, 138)
+                canvas.drawCircle(rx[i], ry[i], 6.5f * d, glowPaint)
+                pPaint.color = Color.WHITE
+                canvas.drawCircle(rx[i], ry[i], 2.7f * d, pPaint)
+            }
+
+            for (i in 0 until maxP) {
+                val lf = pLife[i]
+                if (lf <= 0f) continue
+                val ratio = (lf / pMaxLife[i]).coerceIn(0f, 1f)
+                val tw = if (pTwinkle[i]) (0.62f + 0.38f * abs(sin((tSec * 24f + i * 1.3f).toDouble()).toFloat())) else 1f
+                val alpha = (255f * ratio * tw).toInt().coerceIn(0, 255)
+                val col = pCol[i]
+                val r = pRad[i] * (0.42f + 0.58f * ratio)
+                val cr = Color.red(col); val cg = Color.green(col); val cb = Color.blue(col)
+
+                val txEnd = px[i] - (px[i] - pPrevX[i]) * 4.2f
+                val tyEnd = py[i] - (py[i] - pPrevY[i]) * 4.2f
+                streakPaint.strokeWidth = r * 1.25f
+                streakPaint.color = Color.argb((alpha * 0.52f).toInt(), cr, cg, cb)
+                canvas.drawLine(txEnd, tyEnd, px[i], py[i], streakPaint)
+
+                glowPaint.color = Color.argb((alpha * 0.24f).toInt(), cr, cg, cb)
+                canvas.drawCircle(px[i], py[i], r * 2.9f, glowPaint)
+                pPaint.color = Color.argb(alpha, cr, cg, cb)
+                canvas.drawCircle(px[i], py[i], r, pPaint)
+                if (ratio > 0.55f) {
+                    pPaint.color = Color.argb((alpha * 0.78f).toInt(), 255, 255, 255)
+                    canvas.drawCircle(px[i], py[i], r * 0.48f, pPaint)
+                }
+            }
+
+            if (currentChapterFired) {
+                val floatY = sin((tSec * 1.85f).toDouble()).toFloat() * 3.2f * d
+                glowPaint.color = Color.argb(26, 253, 224, 71)
+                canvas.drawOval(w * 0.08f, h * 0.30f + floatY, w * 0.92f, h * 0.64f + floatY, glowPaint)
+
+                for (i in 0 until textPCount) {
+                    if (!tpActive[i]) continue
+                    val ph = tpPhase[i]
+                    val jitterX = sin((tSec * 14f + ph).toDouble()).toFloat() * 0.9f * d
+                    val jitterY = cos((tSec * 13f + ph * 1.3f).toDouble()).toFloat() * 0.9f * d
+                    val cxP = tpX[i] + jitterX
+                    val cyP = tpY[i] + floatY + jitterY
+                    val twinkle = 0.66f + 0.34f * abs(sin((tSec * 18f + ph * 2.1f).toDouble()).toFloat())
+                    val col = tpCol[i]
+                    val cr = Color.red(col); val cg = Color.green(col); val cb = Color.blue(col)
+                    val sz = tpSize[i] * (0.85f + 0.30f * twinkle)
+
+                    glowPaint.color = Color.argb((74 * twinkle).toInt().coerceIn(22, 95), cr, cg, cb)
+                    canvas.drawCircle(cxP, cyP, sz * 2.75f, glowPaint)
+                    pPaint.color = Color.argb((245 * twinkle).toInt().coerceIn(135, 255), cr, cg, cb)
+                    canvas.drawCircle(cxP, cyP, sz, pPaint)
+                    if (twinkle > 0.78f) {
+                        pPaint.color = Color.argb((225 * twinkle).toInt().coerceIn(100, 245), 255, 255, 255)
+                        canvas.drawCircle(cxP, cyP, sz * 0.48f, pPaint)
+                        streakPaint.strokeWidth = 0.85f * d
+                        streakPaint.color = Color.argb((145 * twinkle).toInt(), 255, 255, 255)
+                        val flare = sz * 2.2f
+                        canvas.drawLine(cxP - flare, cyP, cxP + flare, cyP, streakPaint)
+                        canvas.drawLine(cxP, cyP - flare, cxP, cyP + flare, streakPaint)
+                    }
+                }
+            }
+
+            canvas.drawPath(hillPath, hillPaint)
+        }
+    }
+
+    // ================= ACT 3: REAL PHYSICAL 3D FOLDED PAPER WISH CARD =================
+
+    private class StudioBokehBackdropView(ctx: Context, private val accentCol: Int) : View(ctx) {
+        private val d = resources.displayMetrics.density
+        private val count = 22
+        private val ox = FloatArray(count)
+        private val oy = FloatArray(count)
+        private val oRad = FloatArray(count)
+        private val oSpd = FloatArray(count)
+        private val oPhase = FloatArray(count)
+        private val bgPaint = Paint()
+        private val orbPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private var animT = 0f
+        private var lastMs = System.currentTimeMillis()
+        private var active = true
+
+        private val ticker = object : Runnable {
+            override fun run() {
+                if (!active) return
+                val now = System.currentTimeMillis()
+                val dt = ((now - lastMs).coerceIn(8L, 35L)) / 1000f
+                lastMs = now
+                animT += dt
+                postInvalidateOnAnimation()
+                postOnAnimation(this)
+            }
+        }
+
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            super.onSizeChanged(w, h, oldw, oldh)
+            if (w <= 0 || h <= 0) return
+            bgPaint.shader = RadialGradient(
+                w * 0.5f, h * 0.44f, h * 0.78f,
+                intArrayOf(
+                    Color.argb(255, (18 + Color.red(accentCol) / 14).coerceAtMost(48), (16 + Color.green(accentCol) / 16).coerceAtMost(42), (24 + Color.blue(accentCol) / 14).coerceAtMost(54)),
+                    Color.parseColor("#0B0D18"),
+                    Color.parseColor("#04050B")
+                ),
+                floatArrayOf(0f, 0.56f, 1f), Shader.TileMode.CLAMP
+            )
+            val r = java.util.Random(909L)
+            for (i in 0 until count) {
+                ox[i] = r.nextFloat() * w
+                oy[i] = r.nextFloat() * h
+                oRad[i] = (6f + r.nextFloat() * 26f) * d
+                oSpd[i] = (8f + r.nextFloat() * 14f) * d
+                oPhase[i] = r.nextFloat() * 6.28f
+            }
+        }
+
+        override fun onAttachedToWindow() {
+            super.onAttachedToWindow()
+            active = true
+            lastMs = System.currentTimeMillis()
+            postOnAnimation(ticker)
+        }
+
+        override fun onDetachedFromWindow() {
+            super.onDetachedFromWindow()
+            active = false
+            removeCallbacks(ticker)
+        }
+
+        override fun onVisibilityChanged(changedView: View, visibility: Int) {
+            super.onVisibilityChanged(changedView, visibility)
+            if (visibility != VISIBLE) removeCallbacks(ticker)
+            else if (active) postOnAnimation(ticker)
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val w = width.toFloat(); val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+            canvas.drawRect(0f, 0f, w, h, bgPaint)
+            val cr = Color.red(accentCol); val cg = Color.green(accentCol); val cb = Color.blue(accentCol)
+            for (i in 0 until count) {
+                val y = (oy[i] - animT * oSpd[i] % h + h) % h
+                val x = ox[i] + sin((animT * 0.8f + oPhase[i]).toDouble()).toFloat() * 14f * d
+                val pulse = 0.55f + 0.45f * sin((animT * 1.6f + oPhase[i]).toDouble()).toFloat()
+                orbPaint.color = Color.argb((22 * pulse).toInt().coerceIn(6, 30), cr, cg, cb)
+                canvas.drawCircle(x, y, oRad[i], orbPaint)
+                orbPaint.color = Color.argb((75 * pulse).toInt().coerceIn(18, 95), 255, 250, 230)
+                canvas.drawCircle(x, y, oRad[i] * 0.14f, orbPaint)
+            }
+        }
+    }
+
+    private class PhysicalPaperCoverView(
+        ctx: Context,
+        private val cardTheme: String,
+        private val titleText: String,
+        private val partnerName: String,
+        private val year: Int,
+        private val dateLabel: String
+    ) : View(ctx) {
+        private val d = resources.displayMetrics.density
+        private var paperBmp: Bitmap? = null
+        private val paperPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val coverGradPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val foilStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+        private val foilFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val spineCreasePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val thicknessEdgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val sheenOverlayPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val waxShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.argb(125, 0, 0, 0) }
+        private val waxOuterPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val waxInnerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.6f * d }
+        private val waxHiPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.argb(90, 255, 255, 255) }
+        private val serifTitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.CENTER; typeface = Typeface.create("serif", Typeface.BOLD_ITALIC)
+        }
+        private val smallCapsPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.CENTER; typeface = Typeface.create("sans-serif-medium", Typeface.BOLD); letterSpacing = 0.22f
+        }
+        private val namePlatePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.CENTER; typeface = Typeface.create("serif", Typeface.BOLD)
+        }
+        private val rectF = RectF()
+        private val clipPath = Path()
+        private val ornPath = Path()
+        private val coverRadii = FloatArray(8)
+        private var foldLightFactor = 0f
+
+        private val coverCols: IntArray
+        private val foilBright: Int
+        private val foilMid: Int
+        private val foilDark: Int
+        private val waxCols: IntArray
+
+        init {
+            when (cardTheme) {
+                "ROSE_VELVET" -> {
+                    coverCols = intArrayOf(Color.parseColor("#3B1324"), Color.parseColor("#250A16"), Color.parseColor("#14050C"))
+                    foilBright = Color.parseColor("#FDE2EB")
+                    foilMid = Color.parseColor("#F4A4C0")
+                    foilDark = Color.parseColor("#A65B76")
+                    waxCols = intArrayOf(Color.parseColor("#F472B6"), Color.parseColor("#BE185D"), Color.parseColor("#701037"))
+                }
+                "MIDNIGHT_SAPPHIRE" -> {
+                    coverCols = intArrayOf(Color.parseColor("#132852"), Color.parseColor("#0B1836"), Color.parseColor("#060D21"))
+                    foilBright = Color.parseColor("#E0F2FE")
+                    foilMid = Color.parseColor("#93C5FD")
+                    foilDark = Color.parseColor("#5478A8")
+                    waxCols = intArrayOf(Color.parseColor("#FDE68A"), Color.parseColor("#D4AF37"), Color.parseColor("#8A6216"))
+                }
+                else -> {
+                    coverCols = intArrayOf(Color.parseColor("#261E14"), Color.parseColor("#17120C"), Color.parseColor("#0C0906"))
+                    foilBright = Color.parseColor("#FEF3C7")
+                    foilMid = Color.parseColor("#E5B94C")
+                    foilDark = Color.parseColor("#966E1E")
+                    waxCols = intArrayOf(Color.parseColor("#DC2626"), Color.parseColor("#991B1B"), Color.parseColor("#5C0D0D"))
+                }
+            }
+        }
+
+        fun setFoldLightFactor(f: Float) {
+            foldLightFactor = f.coerceIn(0f, 1f)
+            invalidate()
+        }
+
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            super.onSizeChanged(w, h, oldw, oldh)
+            if (w <= 0 || h <= 0) return
+            try { paperBmp?.recycle() } catch (_: Throwable) {}
+            paperBmp = createArchivalPaperTextureBitmap(coverCols[1], Color.BLACK, Color.WHITE, 101L)
+            paperPaint.shader = BitmapShader(paperBmp!!, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
+            coverGradPaint.shader = LinearGradient(
+                0f, 0f, w.toFloat(), h.toFloat(),
+                intArrayOf(
+                    Color.argb(175, Color.red(coverCols[0]), Color.green(coverCols[0]), Color.blue(coverCols[0])),
+                    Color.argb(145, Color.red(coverCols[1]), Color.green(coverCols[1]), Color.blue(coverCols[1])),
+                    Color.argb(215, Color.red(coverCols[2]), Color.green(coverCols[2]), Color.blue(coverCols[2]))
+                ),
+                floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP
+            )
+            foilStrokePaint.shader = LinearGradient(
+                0f, 0f, w.toFloat(), h.toFloat(),
+                intArrayOf(foilBright, foilMid, foilBright, foilDark),
+                floatArrayOf(0f, 0.36f, 0.68f, 1f), Shader.TileMode.CLAMP
+            )
+            foilFillPaint.shader = LinearGradient(
+                w * 0.2f, h * 0.15f, w * 0.8f, h * 0.85f,
+                intArrayOf(foilBright, foilMid, foilBright),
+                floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP
+            )
+            spineCreasePaint.shader = LinearGradient(
+                0f, 0f, 22f * d, 0f,
+                intArrayOf(Color.argb(135, 0, 0, 0), Color.argb(45, 255, 255, 255), Color.TRANSPARENT),
+                floatArrayOf(0f, 0.28f, 1f), Shader.TileMode.CLAMP
+            )
+            serifTitlePaint.shader = foilFillPaint.shader
+            namePlatePaint.shader = foilFillPaint.shader
+            smallCapsPaint.color = foilMid
+            thicknessEdgePaint.color = Color.parseColor("#E8DEC8")
+        }
+
+        override fun onDetachedFromWindow() {
+            super.onDetachedFromWindow()
+            try { paperBmp?.recycle() } catch (_: Throwable) {}
+            paperBmp = null
+        }
+
+        private fun drawCornerFlourish(canvas: Canvas, x: Float, y: Float, sx: Float, sy: Float) {
+            canvas.save()
+            canvas.translate(x, y)
+            canvas.scale(sx, sy)
+            ornPath.reset()
+            ornPath.moveTo(0f, 22f * d)
+            ornPath.lineTo(0f, 4f * d)
+            ornPath.quadTo(0f, 0f, 4f * d, 0f)
+            ornPath.lineTo(22f * d, 0f)
+            ornPath.moveTo(5f * d, 14f * d)
+            ornPath.quadTo(5f * d, 5f * d, 14f * d, 5f * d)
+            canvas.drawPath(ornPath, foilStrokePaint)
+            canvas.drawCircle(7f * d, 7f * d, 1.8f * d, foilFillPaint)
+            canvas.restore()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val w = width.toFloat(); val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+            val rad = 14f * d
+            val edgeThick = 4.5f * d
+
+            rectF.set(edgeThick, edgeThick * 0.7f, w, h)
+            canvas.drawRoundRect(rectF, rad, rad, thicknessEdgePaint)
+            thicknessEdgePaint.color = Color.parseColor("#C7B99D")
+            canvas.drawRect(w - edgeThick + 1f * d, rad, w - edgeThick + 2.2f * d, h - rad, thicknessEdgePaint)
+            thicknessEdgePaint.color = Color.parseColor("#E8DEC8")
+
+            val cw = w - edgeThick
+            val ch = h - edgeThick * 0.7f
+            rectF.set(0f, 0f, cw, ch)
+            coverRadii[0] = 4f * d; coverRadii[1] = 4f * d; coverRadii[2] = rad; coverRadii[3] = rad
+            coverRadii[4] = rad; coverRadii[5] = rad; coverRadii[6] = 4f * d; coverRadii[7] = 4f * d
+            clipPath.reset()
+            clipPath.addRoundRect(rectF, coverRadii, Path.Direction.CW)
+            canvas.save()
+            canvas.clipPath(clipPath)
+            canvas.drawRect(0f, 0f, cw, ch, paperPaint)
+            canvas.drawRect(0f, 0f, cw, ch, coverGradPaint)
+
+            canvas.drawRect(0f, 0f, 22f * d, ch, spineCreasePaint)
+            foilStrokePaint.strokeWidth = 0.8f * d
+            canvas.drawLine(11f * d, 10f * d, 11f * d, ch - 10f * d, foilStrokePaint)
+
+            val m1 = 15f * d
+            foilStrokePaint.strokeWidth = 1.6f * d
+            rectF.set(m1 + 4f * d, m1, cw - m1, ch - m1)
+            canvas.drawRoundRect(rectF, 8f * d, 8f * d, foilStrokePaint)
+            foilStrokePaint.strokeWidth = 0.8f * d
+            rectF.set(m1 + 8.5f * d, m1 + 4.5f * d, cw - m1 - 4.5f * d, ch - m1 - 4.5f * d)
+            canvas.drawRoundRect(rectF, 5f * d, 5f * d, foilStrokePaint)
+
+            foilStrokePaint.strokeWidth = 1.4f * d
+            drawCornerFlourish(canvas, m1 + 11f * d, m1 + 7f * d, 1f, 1f)
+            drawCornerFlourish(canvas, cw - m1 - 7f * d, m1 + 7f * d, -1f, 1f)
+            drawCornerFlourish(canvas, m1 + 11f * d, ch - m1 - 7f * d, 1f, -1f)
+            drawCornerFlourish(canvas, cw - m1 - 7f * d, ch - m1 - 7f * d, -1f, -1f)
+
+            val centerX = cw * 0.52f
+            smallCapsPaint.textSize = 9.4f * d
+            canvas.drawText("LIMITED EDITION  •  $year", centerX, ch * 0.165f, smallCapsPaint)
+
+            val crestY = ch * 0.305f
+            foilStrokePaint.strokeWidth = 1.3f * d
+            canvas.drawCircle(centerX, crestY, 24f * d, foilStrokePaint)
+            foilStrokePaint.strokeWidth = 0.75f * d
+            canvas.drawCircle(centerX, crestY, 19.5f * d, foilStrokePaint)
+            ornPath.reset()
+            ornPath.moveTo(centerX, crestY - 12f * d)
+            ornPath.quadTo(centerX + 2.5f * d, crestY - 2.5f * d, centerX + 12f * d, crestY)
+            ornPath.quadTo(centerX + 2.5f * d, crestY + 2.5f * d, centerX, crestY + 12f * d)
+            ornPath.quadTo(centerX - 2.5f * d, crestY + 2.5f * d, centerX - 12f * d, crestY)
+            ornPath.quadTo(centerX - 2.5f * d, crestY - 2.5f * d, centerX, crestY - 12f * d)
+            ornPath.close()
+            canvas.drawPath(ornPath, foilFillPaint)
+
+            val cleanTitle = titleText.ifBlank { "Happy Birthday" }
+            serifTitlePaint.textSize = if (cleanTitle.length <= 15) 26f * d else 21f * d
+            canvas.drawText(cleanTitle, centerX, ch * 0.495f, serifTitlePaint)
+
+            foilStrokePaint.strokeWidth = 1.0f * d
+            canvas.drawLine(centerX - 54f * d, ch * 0.545f, centerX - 10f * d, ch * 0.545f, foilStrokePaint)
+            canvas.drawLine(centerX + 10f * d, ch * 0.545f, centerX + 54f * d, ch * 0.545f, foilStrokePaint)
+            canvas.drawCircle(centerX, ch * 0.545f, 2.4f * d, foilFillPaint)
+
+            smallCapsPaint.textSize = 9.0f * d
+            canvas.drawText("SPECIALLY FOR", centerX, ch * 0.625f, smallCapsPaint)
+            val cleanName = partnerName.ifBlank { "You" }.take(18)
+            namePlatePaint.textSize = if (cleanName.length <= 11) 22f * d else 17.5f * d
+            canvas.drawText(cleanName, centerX, ch * 0.705f, namePlatePaint)
+
+            val waxX = centerX
+            val waxY = ch * 0.835f
+            val waxR = 23f * d
+            canvas.drawCircle(waxX + 2f * d, waxY + 3.5f * d, waxR + 2f * d, waxShadowPaint)
+            waxOuterPaint.shader = RadialGradient(
+                waxX - waxR * 0.28f, waxY - waxR * 0.30f, waxR * 1.25f,
+                waxCols, floatArrayOf(0f, 0.58f, 1f), Shader.TileMode.CLAMP
+            )
+            ornPath.reset()
+            for (k in 0 until 24) {
+                val a = k * (2.0 * PI / 24.0)
+                val wobble = 1.0 + 0.065 * sin(k * 3.0) + 0.04 * cos(k * 5.0)
+                val pxW = waxX + (waxR * wobble * cos(a)).toFloat()
+                val pyW = waxY + (waxR * wobble * sin(a)).toFloat()
+                if (k == 0) ornPath.moveTo(pxW, pyW) else ornPath.lineTo(pxW, pyW)
+            }
+            ornPath.close()
+            canvas.drawPath(ornPath, waxOuterPaint)
+            waxInnerPaint.color = Color.argb(145, 254, 240, 138)
+            canvas.drawCircle(waxX, waxY, waxR * 0.72f, waxInnerPaint)
+            canvas.drawOval(waxX - waxR * 0.48f, waxY - waxR * 0.54f, waxX - waxR * 0.05f, waxY - waxR * 0.24f, waxHiPaint)
+            smallCapsPaint.textSize = 7.6f * d
+            smallCapsPaint.color = Color.parseColor("#FEF3C7")
+            canvas.drawText(dateLabel.uppercase(Locale.ENGLISH), waxX, waxY + 2.8f * d, smallCapsPaint)
+            smallCapsPaint.color = foilMid
+
+            if (foldLightFactor > 0.01f) {
+                sheenOverlayPaint.shader = LinearGradient(
+                    0f, 0f, cw, 0f,
+                    intArrayOf(
+                        Color.argb((foldLightFactor * 75f).toInt(), 0, 0, 0),
+                        Color.argb((foldLightFactor * 42f).toInt(), 255, 248, 225),
+                        Color.argb((foldLightFactor * 95f).toInt(), 0, 0, 0)
+                    ),
+                    floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP
+                )
+                canvas.drawRect(0f, 0f, cw, ch, sheenOverlayPaint)
+            }
+            canvas.restore()
+        }
+    }
+
+    private class PhysicalPaperStationeryBgView(
+        ctx: Context,
+        private val cardTheme: String,
+        private val isLeftPage: Boolean
+    ) : View(ctx) {
+        private val d = resources.displayMetrics.density
+        private var paperBmp: Bitmap? = null
+        private val paperPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val tintGradPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val gutterShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val castShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+        private val cornerDotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val edgeStackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val rectF = RectF()
+        private val clipPath = Path()
+        private val pageRadii = FloatArray(8)
+        private var coverShadowStrength = 0f
+
+        private val paperBase: Int
+        private val paperEdge: Int
+        private val foilColor: Int
+
+        init {
+            when (cardTheme) {
+                "ROSE_VELVET" -> {
+                    paperBase = Color.parseColor("#FFF8FA")
+                    paperEdge = Color.parseColor("#F5DCE5")
+                    foilColor = Color.parseColor("#C26A8A")
+                }
+                "MIDNIGHT_SAPPHIRE" -> {
+                    paperBase = Color.parseColor("#F6F9FE")
+                    paperEdge = Color.parseColor("#DCE6F5")
+                    foilColor = Color.parseColor("#4B76B2")
+                }
+                else -> {
+                    paperBase = Color.parseColor("#FCF8EE")
+                    paperEdge = Color.parseColor("#EBE0C8")
+                    foilColor = Color.parseColor("#B8892D")
+                }
+            }
+        }
+
+        fun setCoverShadowStrength(s: Float) {
+            coverShadowStrength = s.coerceIn(0f, 1f)
+            invalidate()
+        }
+
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            super.onSizeChanged(w, h, oldw, oldh)
+            if (w <= 0 || h <= 0) return
+            try { paperBmp?.recycle() } catch (_: Throwable) {}
+            paperBmp = createArchivalPaperTextureBitmap(paperBase, paperEdge, Color.WHITE, if (isLeftPage) 202L else 303L)
+            paperPaint.shader = BitmapShader(paperBmp!!, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
+            tintGradPaint.shader = LinearGradient(
+                0f, 0f, w.toFloat(), h.toFloat(),
+                intArrayOf(Color.argb(65, 255, 255, 255), Color.TRANSPARENT, Color.argb(72, Color.red(paperEdge), Color.green(paperEdge), Color.blue(paperEdge))),
+                floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP
+            )
+            gutterShadowPaint.shader = if (isLeftPage) {
+                LinearGradient(
+                    w - 28f * d, 0f, w.toFloat(), 0f,
+                    intArrayOf(Color.TRANSPARENT, Color.argb(26, 35, 22, 10), Color.argb(82, 24, 15, 6)),
+                    floatArrayOf(0f, 0.65f, 1f), Shader.TileMode.CLAMP
+                )
+            } else {
+                LinearGradient(
+                    0f, 0f, 30f * d, 0f,
+                    intArrayOf(Color.argb(88, 24, 15, 6), Color.argb(28, 35, 22, 10), Color.TRANSPARENT),
+                    floatArrayOf(0f, 0.35f, 1f), Shader.TileMode.CLAMP
+                )
+            }
+            borderPaint.color = Color.argb(125, Color.red(foilColor), Color.green(foilColor), Color.blue(foilColor))
+            cornerDotPaint.color = foilColor
+            edgeStackPaint.color = paperEdge
+        }
+
+        override fun onDetachedFromWindow() {
+            super.onDetachedFromWindow()
+            try { paperBmp?.recycle() } catch (_: Throwable) {}
+            paperBmp = null
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val w = width.toFloat(); val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+            val rad = 12f * d
+            val stackW = 3.5f * d
+
+            if (!isLeftPage) {
+                rectF.set(0f, stackW * 0.6f, w, h)
+                canvas.drawRoundRect(rectF, rad, rad, edgeStackPaint)
+            }
+            val pw = if (isLeftPage) w else (w - stackW)
+            val ph = h - stackW * 0.6f
+
+            rectF.set(0f, 0f, pw, ph)
+            if (isLeftPage) {
+                pageRadii[0] = rad; pageRadii[1] = rad; pageRadii[2] = 2f * d; pageRadii[3] = 2f * d
+                pageRadii[4] = 2f * d; pageRadii[5] = 2f * d; pageRadii[6] = rad; pageRadii[7] = rad
+            } else {
+                pageRadii[0] = 2f * d; pageRadii[1] = 2f * d; pageRadii[2] = rad; pageRadii[3] = rad
+                pageRadii[4] = rad; pageRadii[5] = rad; pageRadii[6] = 2f * d; pageRadii[7] = 2f * d
+            }
+            clipPath.reset()
+            clipPath.addRoundRect(rectF, pageRadii, Path.Direction.CW)
+            canvas.save()
+            canvas.clipPath(clipPath)
+
+            canvas.drawRect(0f, 0f, pw, ph, paperPaint)
+            canvas.drawRect(0f, 0f, pw, ph, tintGradPaint)
+
+            val pad = 11f * d
+            borderPaint.strokeWidth = 1.0f * d
+            rectF.set(pad, pad, pw - pad, ph - pad)
+            canvas.drawRoundRect(rectF, 6f * d, 6f * d, borderPaint)
+            canvas.drawCircle(pad + 5f * d, pad + 5f * d, 1.5f * d, cornerDotPaint)
+            canvas.drawCircle(pw - pad - 5f * d, pad + 5f * d, 1.5f * d, cornerDotPaint)
+            canvas.drawCircle(pad + 5f * d, ph - pad - 5f * d, 1.5f * d, cornerDotPaint)
+            canvas.drawCircle(pw - pad - 5f * d, ph - pad - 5f * d, 1.5f * d, cornerDotPaint)
+
+            if (isLeftPage) {
+                canvas.drawRect(pw - 28f * d, 0f, pw, ph, gutterShadowPaint)
+            } else {
+                canvas.drawRect(0f, 0f, 30f * d, ph, gutterShadowPaint)
+            }
+
+            if (!isLeftPage && coverShadowStrength > 0.01f) {
+                val shadowW = pw * (0.28f + 0.72f * coverShadowStrength)
+                castShadowPaint.shader = LinearGradient(
+                    0f, 0f, shadowW, 0f,
+                    intArrayOf(
+                        Color.argb((155 * coverShadowStrength).toInt().coerceIn(0, 175), 14, 10, 6),
+                        Color.argb((68 * coverShadowStrength).toInt().coerceIn(0, 90), 14, 10, 6),
+                        Color.TRANSPARENT
+                    ),
+                    floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP
+                )
+                canvas.drawRect(0f, 0f, shadowW, ph, castShadowPaint)
+            }
+            canvas.restore()
+        }
+    }
+
+    // ================= ACT 4: FLOATING GLOWING SKY WISH LANTERNS (LIVE CO-OP) =================
+
+    private class BirthdaySkyLanternsView(
+        ctx: Context,
+        private val onSwipeRelease: () -> Unit
+    ) : View(ctx) {
+        private val d = resources.displayMetrics.density
+        private val rng = java.util.Random(404L)
+        private val maxLanterns = 22
+        private val lx = FloatArray(maxLanterns)
+        private val ly = FloatArray(maxLanterns)
+        private val lScale = FloatArray(maxLanterns)
+        private val lSpeed = FloatArray(maxLanterns)
+        private val lPhase = FloatArray(maxLanterns)
+        private val lActive = BooleanArray(maxLanterns)
+        private val lText = Array(maxLanterns) { "" }
+        private val lHue = IntArray(maxLanterns) // 0=amber gold, 1=warm rose, 2=peach honey
+        private var lCursor = 0
+
+        private val starCount = 72
+        private val sx = FloatArray(starCount)
+        private val sy = FloatArray(starCount)
+        private val sp = FloatArray(starCount)
+        private val sRad = FloatArray(starCount)
+
+        private val bgPaint = Paint()
+        private val moonGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val moonPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.parseColor("#FEF9C3") }
+        private val moonCutPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.parseColor("#0A132C") }
+        private val starPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.WHITE }
+        private val auraPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val silkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val ribPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.0f * d; color = Color.argb(95, 120, 48, 12) }
+        private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.8f * d; color = Color.parseColor("#78350F") }
+        private val flamePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val wishTxtPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create("serif", Typeface.BOLD_ITALIC)
+            color = Color.parseColor("#451A03")
+        }
+        private val lanternPath = Path()
+        private val rectF = RectF()
+        private var animT = 0f
+        private var lastMs = System.currentTimeMillis()
+        private var active = true
+        private var downY = 0f
+
+        private val ticker = object : Runnable {
+            override fun run() {
+                if (!active) return
+                val now = System.currentTimeMillis()
+                val dt = ((now - lastMs).coerceIn(8L, 35L)) / 1000f
+                lastMs = now
+                animT += dt
+                val h = height.toFloat().coerceAtLeast(1f)
+                for (i in 0 until maxLanterns) {
+                    if (!lActive[i]) continue
+                    ly[i] -= lSpeed[i] * dt
+                    lx[i] += sin((animT * 1.15f + lPhase[i]).toDouble()).toFloat() * 14f * d * dt
+                    if (ly[i] < -95f * d) {
+                        // Gently respawn background ambient lanterns; keep user-released ones recycling softly so sky stays magical!
+                        ly[i] = h + 65f * d
+                    }
+                }
+                postInvalidateOnAnimation()
+                postOnAnimation(this)
+            }
+        }
+
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            super.onSizeChanged(w, h, oldw, oldh)
+            if (w <= 0 || h <= 0) return
+            bgPaint.shader = LinearGradient(
+                0f, 0f, 0f, h.toFloat(),
+                intArrayOf(Color.parseColor("#04091B"), Color.parseColor("#0C1838"), Color.parseColor("#1D1B3A"), Color.parseColor("#281A2E")),
+                floatArrayOf(0f, 0.42f, 0.78f, 1f), Shader.TileMode.CLAMP
+            )
+            moonGlowPaint.shader = RadialGradient(
+                w * 0.80f, h * 0.19f, 76f * d,
+                intArrayOf(Color.argb(95, 254, 243, 199), Color.argb(30, 147, 197, 253), Color.TRANSPARENT),
+                floatArrayOf(0f, 0.48f, 1f), Shader.TileMode.CLAMP
+            )
+            for (i in 0 until starCount) {
+                sx[i] = rng.nextFloat() * w
+                sy[i] = rng.nextFloat() * h * 0.72f
+                sp[i] = rng.nextFloat() * 6.28f
+                sRad[i] = (0.7f + rng.nextFloat() * 1.35f) * d
+            }
+            // Seed 6 distant ambient golden lanterns already drifting softly in the twilight sky
+            if (!lActive[0]) {
+                for (k in 0 until 6) {
+                    val idx = lCursor
+                    lCursor = (lCursor + 1) % maxLanterns
+                    lx[idx] = w * (0.12f + rng.nextFloat() * 0.76f)
+                    ly[idx] = h * (0.20f + rng.nextFloat() * 0.65f)
+                    lScale[idx] = 0.44f + rng.nextFloat() * 0.28f
+                    lSpeed[idx] = (14f + rng.nextFloat() * 12f) * d
+                    lPhase[idx] = rng.nextFloat() * 6.28f
+                    lActive[idx] = true
+                    lText[idx] = ""
+                    lHue[idx] = k % 3
+                }
+            }
+        }
+
+        fun spawnWishLantern(wishText: String) {
+            val w = width.toFloat().coerceAtLeast(300f)
+            val h = height.toFloat().coerceAtLeast(500f)
+            val idx = lCursor
+            lCursor = (lCursor + 1) % maxLanterns
+            lx[idx] = w * (0.24f + rng.nextFloat() * 0.52f)
+            ly[idx] = h * 0.78f
+            lScale[idx] = 0.96f + rng.nextFloat() * 0.16f
+            lSpeed[idx] = (28f + rng.nextFloat() * 10f) * d
+            lPhase[idx] = rng.nextFloat() * 6.28f
+            lActive[idx] = true
+            lText[idx] = wishText.trim().take(18)
+            lHue[idx] = rng.nextInt(3)
+        }
+
+        @SuppressLint("ClickableViewAccessibility")
+        override fun onTouchEvent(ev: MotionEvent): Boolean {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    val edgeW = width * 0.13f
+                    if (ev.x < edgeW || ev.x > width - edgeW) return false
+                    downY = ev.y
+                    return true
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (downY - ev.y > 38f * d) {
+                        performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                        onSwipeRelease()
+                    }
+                    return true
+                }
+            }
+            return false
+        }
+
+        override fun onAttachedToWindow() {
+            super.onAttachedToWindow()
+            active = true
+            lastMs = System.currentTimeMillis()
+            postOnAnimation(ticker)
+        }
+
+        override fun onDetachedFromWindow() {
+            super.onDetachedFromWindow()
+            active = false
+            removeCallbacks(ticker)
+        }
+
+        override fun onVisibilityChanged(changedView: View, visibility: Int) {
+            super.onVisibilityChanged(changedView, visibility)
+            if (visibility != VISIBLE) removeCallbacks(ticker)
+            else if (active) postOnAnimation(ticker)
         }
 
         override fun onDraw(canvas: Canvas) {
@@ -1307,108 +2503,385 @@ internal object NovaBirthdaySurpriseEngine {
             if (w <= 0f || h <= 0f) return
             canvas.drawRect(0f, 0f, w, h, bgPaint)
 
-            // 1. Twinkling Deep Night Sky Stars
-            val tSec = elapsedMs / 1000f
-            pPaint.color = Color.WHITE
+            // Stars & Crescent Moon
             for (i in 0 until starCount) {
-                val a = (55 + 145 * abs(sin((tSec * 2.1f + sp[i]).toDouble()))).toInt().coerceIn(35, 210)
-                pPaint.alpha = a
-                canvas.drawCircle(sx[i], sy[i], sRad[i], pPaint)
+                val a = (45 + 145 * abs(sin((animT * 1.9f + sp[i]).toDouble()))).toInt().coerceIn(25, 200)
+                starPaint.alpha = a
+                canvas.drawCircle(sx[i], sy[i], sRad[i], starPaint)
             }
+            val mx = w * 0.80f; val my = h * 0.19f
+            canvas.drawCircle(mx, my, 76f * d, moonGlowPaint)
+            canvas.drawCircle(mx, my, 21f * d, moonPaint)
+            canvas.drawCircle(mx - 8f * d, my - 5f * d, 19f * d, moonCutPaint)
 
-            // 2. Firework Embers & Rockets (BEHIND the crisp typography so text is always 100% readable!)
-            for (i in 0 until maxRockets) {
-                if (rProg[i] >= 1f) continue
-                trailPaint.color = Color.argb(215, 254, 240, 138)
-                canvas.drawLine(rx[i], ry[i], rx[i], ry[i] + 22f * d, trailPaint)
-                pPaint.color = Color.WHITE
-                canvas.drawCircle(rx[i], ry[i], 2.8f * d, pPaint)
-            }
-            for (i in 0 until maxP) {
-                val lf = pLife[i]
-                if (lf <= 0f) continue
-                val ratio = (lf / pMaxLife[i]).coerceIn(0f, 1f)
-                val tw = if (pTwinkle[i]) (0.68f + 0.32f * abs(sin((tSec * 20f + i).toDouble()).toFloat())) else 1f
-                val alpha = (255f * ratio * tw).toInt().coerceIn(0, 255)
-                val col = pCol[i]
-                val r = pRad[i] * (0.45f + 0.55f * ratio)
-                glowPaint.color = Color.argb((alpha * 0.28f).toInt(), Color.red(col), Color.green(col), Color.blue(col))
-                canvas.drawCircle(px[i], py[i], r * 2.5f, glowPaint)
-                pPaint.color = Color.argb(alpha, Color.red(col), Color.green(col), Color.blue(col))
-                canvas.drawCircle(px[i], py[i], r, pPaint)
-            }
-
-            // 3. CRYSTAL-CLEAR RADIANT CINEMA SKY TYPOGRAPHY (Always sharp, glowing, and unmistakably readable!)
-            val revealP = ((elapsedMs - 380L).coerceAtLeast(0L) / 720f).coerceIn(0f, 1f)
-            if (revealP > 0.01f) {
-                val ease = 1f - (1f - revealP) * (1f - revealP) * (1f - revealP)
-                val textAlpha = (255f * ease).toInt().coerceIn(0, 255)
-                val floatY = sin((tSec * 2.0f).toDouble()).toFloat() * 3.5f * d
-                val scalePop = 0.84f + 0.16f * ease
-                val cx = w * 0.5f
-                val cy = h * 0.50f + floatY
+            // Draw All Floating 3D Glowing Silk Sky Lanterns
+            for (i in 0 until maxLanterns) {
+                if (!lActive[i]) continue
+                val sc = lScale[i]
+                val cxL = lx[i]; val cyL = ly[i]
+                val lw = 34f * d * sc
+                val lh = 46f * d * sc
+                val flick = 0.90f + 0.10f * sin((animT * 9.5f + lPhase[i]).toDouble()).toFloat()
 
                 canvas.save()
-                canvas.scale(scalePop, scalePop, cx, cy)
+                canvas.translate(cxL, cyL)
+                val tilt = sin((animT * 1.3f + lPhase[i]).toDouble()).toFloat() * 5.5f
+                canvas.rotate(tilt)
 
-                // Soft warm cinematic halo behind the name so sky sparkles never reduce contrast
-                glowPaint.color = Color.argb((58 * ease).toInt(), 250, 204, 21)
-                canvas.drawCircle(cx, cy, w * 0.34f, glowPaint)
+                // Soft Warm Candlelight Halo around lantern
+                auraPaint.shader = RadialGradient(
+                    0f, lh * 0.1f, lw * 2.35f,
+                    intArrayOf(Color.argb((110 * flick).toInt(), 255, 192, 82), Color.argb((38 * flick).toInt(), 249, 115, 22), Color.TRANSPARENT),
+                    floatArrayOf(0f, 0.48f, 1f), Shader.TileMode.CLAMP
+                )
+                canvas.drawCircle(0f, lh * 0.1f, lw * 2.35f, auraPaint)
 
-                // Ornamental gold hairline accents above
-                val lineHalfW = 54f * d * ease
-                badgeLinePaint.color = Color.argb((180 * ease).toInt(), 245, 214, 123)
-                canvas.drawLine(cx - lineHalfW - 22f * d, cy - 58f * d, cx - 22f * d, cy - 58f * d, badgeLinePaint)
-                canvas.drawLine(cx + 22f * d, cy - 58f * d, cx + lineHalfW + 22f * d, cy - 58f * d, badgeLinePaint)
-                subGlowPaint.color = Color.argb(textAlpha, 245, 214, 123)
-                canvas.drawText("✦", cx, cy - 54f * d, subGlowPaint)
+                // Curved Translucent Silk Paper Lantern Silhouette
+                lanternPath.reset()
+                lanternPath.moveTo(-lw * 0.56f, -lh * 0.52f)
+                lanternPath.quadTo(0f, -lh * 0.64f, lw * 0.56f, -lh * 0.52f)
+                lanternPath.cubicTo(lw * 0.88f, -lh * 0.16f, lw * 0.72f, lh * 0.25f, lw * 0.42f, lh * 0.48f)
+                lanternPath.lineTo(-lw * 0.42f, lh * 0.48f)
+                lanternPath.cubicTo(-lw * 0.72f, lh * 0.25f, -lw * 0.88f, -lh * 0.16f, -lw * 0.56f, -lh * 0.52f)
+                lanternPath.close()
 
-                // Line 1: "HAPPY BIRTHDAY"
-                val l1 = line1.trim().ifBlank { "HAPPY BIRTHDAY" }.uppercase(Locale.ENGLISH)
-                val y1 = cy - 18f * d
-                titleShadowPaint.alpha = (195 * ease).toInt()
-                canvas.drawText(l1, cx, y1 + 3f * d, titleShadowPaint)
-                titleGlowPaint.color = Color.argb((95 * ease).toInt(), 253, 224, 71)
-                canvas.drawText(l1, cx, y1, titleGlowPaint)
-                titleMainPaint.alpha = textAlpha
-                canvas.drawText(l1, cx, y1, titleMainPaint)
-
-                // Line 2: PARTNER NAME (Huge, ultra-crisp, impossible to miss!)
-                val l2 = line2.trim().uppercase(Locale.ENGLISH)
-                if (l2.isNotBlank()) {
-                    val y2 = cy + 38f * d
-                    nameShadowPaint.alpha = (225 * ease).toInt()
-                    canvas.drawText(l2, cx, y2 + 4f * d, nameShadowPaint)
-                    nameGlowPaint.color = Color.argb((115 * ease).toInt(), 56, 189, 248)
-                    canvas.drawText(l2, cx, y2, nameGlowPaint)
-                    nameMainPaint.alpha = textAlpha
-                    canvas.drawText(l2, cx, y2, nameMainPaint)
+                val topC = when (lHue[i]) {
+                    1 -> Color.parseColor("#FB7185")
+                    2 -> Color.parseColor("#F97316")
+                    else -> Color.parseColor("#EA580C")
                 }
+                val midC = when (lHue[i]) {
+                    1 -> Color.parseColor("#FDE047")
+                    else -> Color.parseColor("#FBBF24")
+                }
+                silkPaint.shader = RadialGradient(
+                    0f, lh * 0.28f, lh * 0.92f,
+                    intArrayOf(Color.parseColor("#FFFBEB"), midC, topC),
+                    floatArrayOf(0f, 0.48f, 1f), Shader.TileMode.CLAMP
+                )
+                canvas.drawPath(lanternPath, silkPaint)
 
-                // Bottom shimmer accent
-                subGlowPaint.color = Color.argb((210 * ease).toInt(), 186, 230, 253)
-                canvas.drawText("MAKE A WISH", cx, cy + 72f * d, subGlowPaint)
+                // Curved Bamboo Lantern Ribs
+                canvas.drawLine(-lw * 0.22f, -lh * 0.56f, -lw * 0.18f, lh * 0.48f, ribPaint)
+                canvas.drawLine(lw * 0.22f, -lh * 0.56f, lw * 0.18f, lh * 0.48f, ribPaint)
 
+                // Bottom Bamboo Rim + Bright Inner Flame Core
+                rectF.set(-lw * 0.42f, lh * 0.42f, lw * 0.42f, lh * 0.54f)
+                canvas.drawOval(rectF, rimPaint)
+                flamePaint.color = Color.argb((235 * flick).toInt(), 255, 251, 215)
+                canvas.drawCircle(0f, lh * 0.40f, 5.5f * d * sc, flamePaint)
+
+                // Wish Text softly glowing on foreground lanterns
+                val wt = lText[i]
+                if (wt.isNotBlank() && sc > 0.72f) {
+                    wishTxtPaint.textSize = 7.8f * d * sc
+                    canvas.drawText(wt.take(15), 0f, -lh * 0.02f, wishTxtPaint)
+                }
                 canvas.restore()
             }
         }
     }
 
-    // ================= ACT 4: LUXURY 3D VELVET-GANACHE 6-SLICE CAKE CUTTING VIEW =================
+    // ================= ACT 5: BALLOON POP SURPRISE PARTY + METALLIC CONFETTI (LIVE CO-OP) =================
+
+    private class BirthdayBalloonPopPartyView(
+        ctx: Context,
+        private val onBalloonPopped: (Int, String) -> Unit
+    ) : View(ctx) {
+        private val d = resources.displayMetrics.density
+        private val rng = java.util.Random(707L)
+
+        private val blessings = arrayOf(
+            "Pure Gold Heart 💛", "Endless Smiles ✨", "All Dreams Come True 🌟",
+            "Superstar Energy ⭐", "Best Year Ahead 🏆", "Unstoppable Glow 🔥",
+            "Forever Special 💖", "Peace & Good Vibes 🕊️", "Lucky Charm 🍀",
+            "Countless Laughs 😊", "Royal Treatment 👑", "Big Adventures Await 🚀"
+        )
+        private val balloonCount = 12
+        private val bx = FloatArray(balloonCount)
+        private val by = FloatArray(balloonCount)
+        private val bRad = FloatArray(balloonCount)
+        private val bPhase = FloatArray(balloonCount)
+        private val bColLight = IntArray(balloonCount)
+        private val bColMid = IntArray(balloonCount)
+        private val bColDark = IntArray(balloonCount)
+        val bPopped = BooleanArray(balloonCount) { false }
+        private val popRingProg = FloatArray(balloonCount) { 1f }
+        private val popRingX = FloatArray(balloonCount)
+        private val popRingY = FloatArray(balloonCount)
+
+        // Metallic Confetti Pieces
+        private val maxConf = 260
+        private val cxP = FloatArray(maxConf)
+        private val cyP = FloatArray(maxConf)
+        private val cvx = FloatArray(maxConf)
+        private val cvy = FloatArray(maxConf)
+        private val cRot = FloatArray(maxConf)
+        private val cVRot = FloatArray(maxConf)
+        private val cLife = FloatArray(maxConf)
+        private val cCol = IntArray(maxConf)
+        private var confCursor = 0
+
+        // Floating Revealed Blessing Text
+        private var lastBlessingText = ""
+        private var lastBlessingAlpha = 0f
+        private var lastBlessingX = 0f
+        private var lastBlessingY = 0f
+
+        private val bgPaint = Paint()
+        private val balloonPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.argb(135, 255, 255, 255) }
+        private val stringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.4f * d; color = Color.argb(145, 226, 232, 240) }
+        private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.6f * d }
+        private val confPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val badgeNumPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.CENTER; textSize = 14f * d; color = Color.argb(215, 255, 255, 255)
+            typeface = Typeface.create("serif", Typeface.BOLD)
+        }
+        private val revealPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.CENTER; textSize = 17f * d; color = Color.parseColor("#FEF08A")
+            typeface = Typeface.create("serif", Typeface.BOLD_ITALIC)
+        }
+        private val stringPath = Path()
+        private val rectF = RectF()
+        private var animT = 0f
+        private var lastMs = System.currentTimeMillis()
+        private var active = true
+
+        private val ticker = object : Runnable {
+            override fun run() {
+                if (!active) return
+                val now = System.currentTimeMillis()
+                val dt = ((now - lastMs).coerceIn(8L, 35L)) / 1000f
+                lastMs = now
+                animT += dt
+                for (i in 0 until balloonCount) {
+                    if (popRingProg[i] < 1f) popRingProg[i] = (popRingProg[i] + dt * 2.6f).coerceAtMost(1f)
+                }
+                for (i in 0 until maxConf) {
+                    if (cLife[i] <= 0f) continue
+                    cLife[i] -= dt
+                    cxP[i] += cvx[i] * dt
+                    cyP[i] += cvy[i] * dt
+                    cvx[i] *= 0.97f
+                    cvy[i] = cvy[i] * 0.97f + 165f * d * dt
+                    cRot[i] += cVRot[i] * dt
+                }
+                if (lastBlessingAlpha > 0f) {
+                    lastBlessingY -= 16f * d * dt
+                    lastBlessingAlpha = (lastBlessingAlpha - dt * 0.42f).coerceAtLeast(0f)
+                }
+                postInvalidateOnAnimation()
+                postOnAnimation(this)
+            }
+        }
+
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            super.onSizeChanged(w, h, oldw, oldh)
+            if (w <= 0 || h <= 0) return
+            bgPaint.shader = RadialGradient(
+                w * 0.5f, h * 0.42f, h * 0.78f,
+                intArrayOf(Color.parseColor("#1D1336"), Color.parseColor("#0D0B1F"), Color.parseColor("#04060E")),
+                floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP
+            )
+            val cols = arrayOf(
+                intArrayOf(Color.parseColor("#FEF08A"), Color.parseColor("#F59E0B"), Color.parseColor("#92400E")),
+                intArrayOf(Color.parseColor("#FBCFE8"), Color.parseColor("#EC4899"), Color.parseColor("#831843")),
+                intArrayOf(Color.parseColor("#BAE6FD"), Color.parseColor("#0EA5E9"), Color.parseColor("#0C4A6E")),
+                intArrayOf(Color.parseColor("#E9D5FF"), Color.parseColor("#A855F7"), Color.parseColor("#581C87"))
+            )
+            // Distribute 12 studio balloons cleanly across 3 balanced rows x 4 columns
+            val colsN = 4; val rowsN = 3
+            val usableW = w * 0.80f; val startX = w * 0.10f
+            val usableH = h * 0.58f; val startY = h * 0.20f
+            for (i in 0 until balloonCount) {
+                val c = i % colsN; val r = i / colsN
+                val cellW = usableW / colsN; val cellH = usableH / rowsN
+                bx[i] = startX + cellW * (c + 0.5f) + ((r % 2) * 8f - 4f) * d
+                by[i] = startY + cellH * (r + 0.5f) + ((c % 2) * 14f - 7f) * d
+                bRad[i] = (min(cellW, cellH) * 0.36f).coerceIn(24f * d, 35f * d)
+                bPhase[i] = rng.nextFloat() * 6.28f
+                val pal = cols[i % cols.size]
+                bColLight[i] = pal[0]; bColMid[i] = pal[1]; bColDark[i] = pal[2]
+            }
+        }
+
+        fun popCount(): Int = bPopped.count { it }
+
+        fun popBalloonAt(idx: Int, fromRemote: Boolean = false) {
+            if (idx !in 0 until balloonCount || bPopped[idx]) return
+            bPopped[idx] = true
+            val pxB = bx[idx]
+            val pyB = by[idx] + sin((animT * 2.0f + bPhase[idx]).toDouble()).toFloat() * 9f * d
+            popRingX[idx] = pxB; popRingY[idx] = pyB; popRingProg[idx] = 0f
+
+            val confPalette = intArrayOf(
+                Color.parseColor("#FDE047"), Color.parseColor("#F472B6"),
+                Color.parseColor("#38BDF8"), Color.parseColor("#C084FC"), Color.WHITE
+            )
+            for (k in 0 until 32) {
+                val ci = confCursor
+                confCursor = (confCursor + 1) % maxConf
+                val ang = rng.nextFloat() * (2f * PI.toFloat())
+                val spd = (65f + rng.nextFloat() * 175f) * d
+                cxP[ci] = pxB; cyP[ci] = pyB
+                cvx[ci] = cos(ang) * spd; cvy[ci] = sin(ang) * spd - 65f * d
+                cRot[ci] = rng.nextFloat() * 360f
+                cVRot[ci] = (rng.nextFloat() - 0.5f) * 420f
+                cLife[ci] = 1.4f + rng.nextFloat() * 0.8f
+                cCol[ci] = confPalette[k % confPalette.size]
+            }
+
+            val blessing = blessings[idx % blessings.size]
+            lastBlessingText = blessing
+            lastBlessingX = pxB.coerceIn(width * 0.25f, width * 0.75f)
+            lastBlessingY = (pyB - 14f * d).coerceAtLeast(height * 0.18f)
+            lastBlessingAlpha = 1f
+
+            if (!fromRemote) {
+                performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                onBalloonPopped(idx, blessing)
+            }
+        }
+
+        fun popRandomRemainingLocal() {
+            val rem = (0 until balloonCount).filter { !bPopped[it] }
+            if (rem.isNotEmpty()) popBalloonAt(rem[rng.nextInt(rem.size)], fromRemote = false)
+        }
+
+        @SuppressLint("ClickableViewAccessibility")
+        override fun onTouchEvent(ev: MotionEvent): Boolean {
+            if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+                val edgeW = width * 0.11f
+                if (ev.x < edgeW || ev.x > width - edgeW) return false
+                for (i in 0 until balloonCount) {
+                    if (bPopped[i]) continue
+                    val bobY = by[i] + sin((animT * 2.0f + bPhase[i]).toDouble()).toFloat() * 9f * d
+                    val bobX = bx[i] + cos((animT * 1.4f + bPhase[i]).toDouble()).toFloat() * 5f * d
+                    if (hypot(ev.x - bobX, ev.y - bobY) <= bRad[i] * 1.38f) {
+                        popBalloonAt(i, fromRemote = false)
+                        return true
+                    }
+                }
+            }
+            return false
+        }
+
+        override fun onAttachedToWindow() {
+            super.onAttachedToWindow()
+            active = true
+            lastMs = System.currentTimeMillis()
+            postOnAnimation(ticker)
+        }
+
+        override fun onDetachedFromWindow() {
+            super.onDetachedFromWindow()
+            active = false
+            removeCallbacks(ticker)
+        }
+
+        override fun onVisibilityChanged(changedView: View, visibility: Int) {
+            super.onVisibilityChanged(changedView, visibility)
+            if (visibility != VISIBLE) removeCallbacks(ticker)
+            else if (active) postOnAnimation(ticker)
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val w = width.toFloat(); val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+            canvas.drawRect(0f, 0f, w, h, bgPaint)
+
+            // Draw Unpopped Glossy 3D Balloons
+            for (i in 0 until balloonCount) {
+                if (bPopped[i]) continue
+                val r = bRad[i]
+                val cxB = bx[i] + cos((animT * 1.4f + bPhase[i]).toDouble()).toFloat() * 5f * d
+                val cyB = by[i] + sin((animT * 2.0f + bPhase[i]).toDouble()).toFloat() * 9f * d
+
+                // Curly floating balloon string
+                stringPath.reset()
+                stringPath.moveTo(cxB, cyB + r * 1.24f)
+                val sw = sin((animT * 2.4f + bPhase[i]).toDouble()).toFloat() * 6f * d
+                stringPath.cubicTo(cxB + sw, cyB + r * 1.75f, cxB - sw, cyB + r * 2.15f, cxB + sw * 0.5f, cyB + r * 2.65f)
+                canvas.drawPath(stringPath, stringPaint)
+
+                // Balloon Knot Triangle
+                balloonPaint.shader = null
+                balloonPaint.color = bColDark[i]
+                canvas.drawCircle(cxB, cyB + r * 1.20f, 3.2f * d, balloonPaint)
+
+                // 3D Glossy Metallic Balloon Body
+                balloonPaint.shader = RadialGradient(
+                    cxB - r * 0.30f, cyB - r * 0.36f, r * 1.45f,
+                    intArrayOf(bColLight[i], bColMid[i], bColDark[i]),
+                    floatArrayOf(0f, 0.52f, 1f), Shader.TileMode.CLAMP
+                )
+                rectF.set(cxB - r * 0.94f, cyB - r * 1.12f, cxB + r * 0.94f, cyB + r * 1.16f)
+                canvas.drawOval(rectF, balloonPaint)
+                balloonPaint.shader = null
+
+                // Crisp Curved Studio Specular Catchlight
+                canvas.save()
+                canvas.rotate(-22f, cxB - r * 0.36f, cyB - r * 0.44f)
+                rectF.set(cxB - r * 0.52f, cyB - r * 0.72f, cxB - r * 0.22f, cyB - r * 0.22f)
+                canvas.drawOval(rectF, sheenPaint)
+                canvas.restore()
+
+                canvas.drawText("✦", cxB, cyB + 5f * d, badgeNumPaint)
+            }
+
+            // Pop Shockwave Rings
+            for (i in 0 until balloonCount) {
+                val p = popRingProg[i]
+                if (p >= 1f) continue
+                val a = ((1f - p) * 230f).toInt().coerceIn(0, 230)
+                ringPaint.color = Color.argb(a, Color.red(bColLight[i]), Color.green(bColLight[i]), Color.blue(bColLight[i]))
+                canvas.drawCircle(popRingX[i], popRingY[i], bRad[i] * (0.8f + p * 1.45f), ringPaint)
+            }
+
+            // Spinning Metallic Confetti Ribbons
+            for (i in 0 until maxConf) {
+                val lf = cLife[i]
+                if (lf <= 0f) continue
+                val a = (255f * (lf / 1.8f).coerceIn(0f, 1f)).toInt()
+                val col = cCol[i]
+                confPaint.color = Color.argb(a, Color.red(col), Color.green(col), Color.blue(col))
+                canvas.save()
+                canvas.translate(cxP[i], cyP[i])
+                canvas.rotate(cRot[i])
+                rectF.set(-4.2f * d, -2.1f * d, 4.2f * d, 2.1f * d)
+                canvas.drawRect(rectF, confPaint)
+                canvas.restore()
+            }
+
+            // Floating Blessing Reveal Text
+            if (lastBlessingAlpha > 0.02f && lastBlessingText.isNotBlank()) {
+                revealPaint.alpha = (255f * lastBlessingAlpha).toInt().coerceIn(0, 255)
+                canvas.drawText(lastBlessingText, lastBlessingX, lastBlessingY, revealPaint)
+            }
+        }
+    }
+
+    // ================= ACT 6: MEGA TWO-TIER 3D PATISSERIE CAKE CUTTING CEREMONY (8 SLICES + SPARKLERS + FEED BITE) =================
 
     private class BirthdayCoopCakeView(
         ctx: Context,
         private val partnerName: String,
+        private val onSparklersLit: () -> Unit,
         private val onCandleBlown: (Int) -> Unit,
         private val onSliceCut: (Int) -> Unit,
         private val onSliceTapped: (Int) -> Unit
     ) : View(ctx) {
         private val d = resources.displayMetrics.density
-        val candleLit = BooleanArray(5) { true }
-        val candleSmoke = FloatArray(5) { 0f }
+        val candleCount = 7
+        val sliceTotal = 8
+        val candleLit = BooleanArray(candleCount) { true }
+        val candleSmoke = FloatArray(candleCount) { 0f }
+        var sparklersActive = false
+            private set
         var slicesCutCount = 0
             private set
-        private val sliceOffsets = FloatArray(6) { 0f }
+        private val sliceOffsets = FloatArray(sliceTotal) { 0f }
         private var selectedSliceIdx = -1
         private var animTime = 0f
         private var lastFrameMs = System.currentTimeMillis()
@@ -1417,68 +2890,125 @@ internal object NovaBirthdaySurpriseEngine {
         private var knifeDragging = false
         private var knifeStartY = 0f
         private var cutCommittedInDrag = false
+        private var cutBeamAlpha = 0f
+        private var cutBeamX = 0f
         private var activeAnim = true
 
-        // Sparkle feedback particles on blow / slice
-        private val spMax = 48
+        // Flying Sweet Bite Animation (when feeding a slice bite to partner!)
+        private var biteAnimProg = 1f
+        private var biteStartX = 0f
+        private var biteStartY = 0f
+        private var biteBannerText = ""
+
+        // Celebration Sparkles, Fountain Sparkler Micro-Sparks & Party Popper Confetti
+        private val spMax = 220
         private val spX = FloatArray(spMax)
         private val spY = FloatArray(spMax)
         private val spVx = FloatArray(spMax)
         private val spVy = FloatArray(spMax)
         private val spLife = FloatArray(spMax)
+        private val spMaxLife = FloatArray(spMax)
         private val spCol = IntArray(spMax)
+        private val spRad = FloatArray(spMax)
+        private val spIsConf = BooleanArray(spMax)
         private var spIdx = 0
+        private var sparklerEmitAccum = 0f
         private val rng = java.util.Random()
 
-        private val spotlightPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val plateBasePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        // Studio Lighting & Marble Table Paints
+        private val studioBgPaint = Paint()
+        private val tableTopPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val tableHorizonPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.2f * d }
+        private val candleAuraPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val pedestalShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val pedestalStemPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val pedestalFootPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val plateUnderPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val plateTopPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val plateRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.0f * d; color = Color.parseColor("#CCF5D67B") }
-        private val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val topPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val topRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.6f * d; color = Color.parseColor("#66FDE68A") }
-        private val dripPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.parseColor("#3B1418") }
-        private val dripHiPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.parseColor("#55FFFFFF") }
-        private val creamBandPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.BUTT; color = Color.parseColor("#FCE7F3") }
-        private val berryBandPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.BUTT; color = Color.parseColor("#F43F5E") }
-        private val spongePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.parseColor("#783526") }
-        private val spongeDarkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.parseColor("#59231B") }
-        private val creamFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.parseColor("#FFF1F2") }
-        private val jamFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.parseColor("#E11D48") }
-        private val rosettePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.parseColor("#FFF5F7") }
-        private val rosetteShadePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.parseColor("#FBCFE8") }
-        private val pearlPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.parseColor("#FDE68A") }
-        private val candlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-        private val candleStripePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.6f * d; color = Color.argb(125, 255, 255, 255) }
-        private val holderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.parseColor("#D4AF37") }
+        private val plateSpecPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.2f * d }
+        private val cakeContactAoPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        // Two-Tier Artisanal Frosting & Tempered Belgian Chocolate Ganache Paints
+        private val frostingBodyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val frostingHighlightPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val upperTierBodyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val ganacheTopPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val ganacheSpecPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val ganacheRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.4f * d; color = Color.argb(120, 255, 236, 200) }
+        private val dripBasePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val dripShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.argb(85, 22, 8, 6) }
+        private val dripGlossPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.argb(145, 255, 248, 240) }
+        private val goldBandPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.BUTT }
+        private val shellShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.parseColor("#D6C3B3") }
+        private val shellBasePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.parseColor("#FFF8F0") }
+        private val shellHiPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.WHITE }
+
+        // Interior Slice Cross-Section (Velvet Sponge + Mascarpone Cream + Ruby Compote)
+        private val spongeLightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.parseColor("#8C392B") }
+        private val spongeDarkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.parseColor("#66251C") }
+        private val crumbPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.argb(75, 42, 12, 8) }
+        private val creamLayerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.parseColor("#FFF8F4") }
+        private val berryLayerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.parseColor("#BE123C") }
+        private val cutEdgeLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.6f * d }
+        private val cutBeamPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeWidth = 4.5f * d }
+
+        // Decorations: Strawberries, Blueberries, Rosettes, Gold Pearls & Twin Fountain Sparklers
+        private val berryPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val berrySeedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.parseColor("#FDE68A") }
+        private val leafPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.parseColor("#15803D") }
+        private val leafHiPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.parseColor("#4ADE80") }
+        private val blueberryPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val rosetteShadePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.parseColor("#E9D5C8") }
+        private val rosetteMidPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.parseColor("#FFF7F2") }
+        private val rosetteSwirlPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.3f * d; strokeCap = Paint.Cap.ROUND; color = Color.parseColor("#E2C6B8") }
+        private val goldPearlPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val sparklerTubePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+
+        // Candles, Subsurface Glow, Multi-Layer Flames & Smoke
+        private val candleShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.argb(95, 18, 8, 4) }
+        private val candleBodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val candleSubsurfacePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val candleStripePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.4f * d; color = Color.argb(135, 255, 255, 255) }
+        private val brassHolderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val wickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.5f * d; strokeCap = Paint.Cap.ROUND; color = Color.parseColor("#27272A") }
         private val flamePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
         private val smokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-        private val cutLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.0f * d; color = Color.parseColor("#FDE68A") }
-        private val plaqueBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.parseColor("#EE1E1114") }
-        private val plaqueRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.4f * d; color = Color.parseColor("#F5D67B") }
+
+        // Plaque, Knife & Bite Toast
+        private val plaqueBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val plaqueRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.5f * d; color = Color.parseColor("#F5D67B") }
         private val plaqueTxtPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textAlign = Paint.Align.CENTER; textSize = 11.2f * d; color = Color.parseColor("#FEF08A")
+            textAlign = Paint.Align.CENTER; textSize = 11.4f * d; color = Color.parseColor("#FEF3C7")
             typeface = Typeface.create("serif", Typeface.BOLD_ITALIC)
         }
         private val knifeBladePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-        private val knifeHandlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.parseColor("#1E293B") }
-        private val knifeGoldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.5f * d; color = Color.parseColor("#F5D67B") }
+        private val knifeEdgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.0f * d; color = Color.WHITE }
+        private val knifeHandlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val knifeGoldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.4f * d; color = Color.parseColor("#F5D67B") }
         private val sparkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val biteToastPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.CENTER; textSize = 15.2f * d; color = Color.parseColor("#FEF08A")
+            typeface = Typeface.create("serif", Typeface.BOLD_ITALIC)
+        }
         private val hintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textAlign = Paint.Align.CENTER; textSize = 11.6f * d; color = Color.parseColor("#CBD5E1")
+            textAlign = Paint.Align.CENTER; textSize = 11.6f * d; color = Color.parseColor("#E2E8F0")
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
         }
+
         private val rectF = RectF()
         private val rectTop = RectF()
         private val rectBot = RectF()
         private val wallPath = Path()
         private val facePath = Path()
         private val dripPath = Path()
+        private val flamePath = Path()
+        private val berryPath = Path()
+        private val stemPath = Path()
         private val knifePath = Path()
 
-        // Depth-ordered slice indices: Back-center (240..300) -> Back sides -> Front sides -> Front-center (60..120)
-        private val sliceDrawOrder = intArrayOf(4, 3, 5, 2, 0, 1)
+        // 8-Slice Depth Order (45 deg each: 0=0..45, 1=45..90, 2=90..135, 3=135..180, 4=180..225, 5=225..270, 6=270..315, 7=315..360)
+        // Back-center (5,6) -> Back sides (4,7) -> Front sides (3,0) -> Front center (2,1)
+        private val sliceDrawOrder = intArrayOf(5, 6, 4, 7, 3, 0, 2, 1)
 
         private val ticker = object : Runnable {
             override fun run() {
@@ -1487,21 +3017,54 @@ internal object NovaBirthdaySurpriseEngine {
                 val dt = ((now - lastFrameMs).coerceIn(6L, 35L)) / 1000f
                 lastFrameMs = now
                 animTime += dt
-                for (i in 0 until 5) {
+                for (i in 0 until candleCount) {
                     if (!candleLit[i] && candleSmoke[i] < 1f) {
-                        candleSmoke[i] = (candleSmoke[i] + dt * 0.85f).coerceAtMost(1f)
+                        candleSmoke[i] = (candleSmoke[i] + dt * 0.65f).coerceAtMost(1f)
                     }
                 }
-                for (s in 0 until 6) {
-                    val target = if (s < slicesCutCount) (if (s == selectedSliceIdx) 22f * d else 11f * d) else 0f
-                    sliceOffsets[s] += (target - sliceOffsets[s]) * 0.18f
+                for (s in 0 until sliceTotal) {
+                    val target = if (s < slicesCutCount) (if (s == selectedSliceIdx) 26f * d else 12f * d) else 0f
+                    sliceOffsets[s] += (target - sliceOffsets[s]) * 0.16f
                 }
+                if (cutBeamAlpha > 0f) cutBeamAlpha = (cutBeamAlpha - dt * 1.9f).coerceAtLeast(0f)
+                if (biteAnimProg < 1f) biteAnimProg = (biteAnimProg + dt * 0.85f).coerceAtMost(1f)
+
+                // Emit continuous golden fountain micro-sparks when Twin Cake Sparklers are lit!
+                if (sparklersActive && width > 40) {
+                    sparklerEmitAccum += dt
+                    if (sparklerEmitAccum >= 0.028f) {
+                        sparklerEmitAccum = 0f
+                        val w = width.toFloat(); val h = height.toFloat()
+                        val cx = w * 0.5f; val cy = h * 0.57f
+                        val rx = min(w * 0.39f, 150f * d)
+                        val tipY = cy - 76f * d
+                        val tipCols = intArrayOf(Color.WHITE, Color.parseColor("#FEF08A"), Color.parseColor("#F59E0B"), Color.parseColor("#FDE68A"))
+                        for (side in intArrayOf(-1, 1)) {
+                            val sxTip = cx + side * (rx * 0.78f)
+                            for (k in 0 until 4) {
+                                val ang = -PI.toFloat() * 0.5f + (rng.nextFloat() - 0.5f) * 1.15f
+                                val spd = (55f + rng.nextFloat() * 115f) * d
+                                emitParticle(
+                                    sxTip, tipY, cos(ang) * spd, sin(ang) * spd,
+                                    life = 0.42f + rng.nextFloat() * 0.32f,
+                                    col = tipCols[rng.nextInt(tipCols.size)],
+                                    rad = (1.3f + rng.nextFloat() * 1.1f) * d, isConf = false
+                                )
+                            }
+                        }
+                    }
+                }
+
                 for (i in 0 until spMax) {
-                    if (spLife[i] > 0f) {
-                        spLife[i] -= dt
-                        spX[i] += spVx[i] * dt
-                        spY[i] += spVy[i] * dt
-                        spVy[i] += 130f * d * dt
+                    if (spLife[i] <= 0f) continue
+                    spLife[i] -= dt
+                    spX[i] += spVx[i] * dt
+                    spY[i] += spVy[i] * dt
+                    if (spIsConf[i]) {
+                        spVx[i] *= 0.97f
+                        spVy[i] = spVy[i] * 0.97f + 135f * d * dt
+                    } else {
+                        spVy[i] += 185f * d * dt
                     }
                 }
                 postInvalidateOnAnimation()
@@ -1513,24 +3076,62 @@ internal object NovaBirthdaySurpriseEngine {
             postOnAnimation(ticker)
         }
 
-        private fun burstSparkles(cx: Float, cy: Float, count: Int = 18) {
-            val cols = intArrayOf(Color.parseColor("#FDE047"), Color.parseColor("#F9A8D4"), Color.parseColor("#7DD3FC"), Color.WHITE)
+        private fun emitParticle(x: Float, y: Float, vx: Float, vy: Float, life: Float, col: Int, rad: Float, isConf: Boolean) {
+            val i = spIdx
+            spIdx = (spIdx + 1) % spMax
+            spX[i] = x; spY[i] = y; spVx[i] = vx; spVy[i] = vy
+            spLife[i] = life; spMaxLife[i] = life; spCol[i] = col; spRad[i] = rad; spIsConf[i] = isConf
+        }
+
+        private fun burstSparkles(cx: Float, cy: Float, count: Int = 26, includeConfetti: Boolean = false) {
+            val cols = intArrayOf(Color.parseColor("#FEF08A"), Color.parseColor("#F9A8D4"), Color.parseColor("#7DD3FC"), Color.parseColor("#C084FC"), Color.WHITE)
             for (k in 0 until count) {
-                val i = spIdx
-                spIdx = (spIdx + 1) % spMax
                 val a = rng.nextFloat() * (2f * PI.toFloat())
-                val spd = (35f + rng.nextFloat() * 115f) * d
-                spX[i] = cx; spY[i] = cy
-                spVx[i] = cos(a) * spd; spVy[i] = sin(a) * spd - 40f * d
-                spLife[i] = 0.65f + rng.nextFloat() * 0.45f
-                spCol[i] = cols[k % cols.size]
+                val spd = (45f + rng.nextFloat() * 150f) * d
+                emitParticle(
+                    cx, cy, cos(a) * spd, sin(a) * spd - 55f * d,
+                    life = 0.85f + rng.nextFloat() * 0.70f,
+                    col = cols[k % cols.size],
+                    rad = (2.2f + rng.nextFloat() * 1.6f) * d,
+                    isConf = includeConfetti && (k % 2 == 0)
+                )
             }
+        }
+
+        fun igniteSparklers(fromRemote: Boolean = false) {
+            if (sparklersActive) return
+            sparklersActive = true
+            burstSparkles(width * 0.5f, height * 0.42f, 30, includeConfetti = false)
+            if (!fromRemote) {
+                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                onSparklersLit()
+            }
+        }
+
+        fun triggerFeedBiteAnim(label: String) {
+            biteStartX = width * 0.5f
+            biteStartY = height * 0.54f
+            biteBannerText = label
+            biteAnimProg = 0f
+            burstSparkles(biteStartX, biteStartY - 12f * d, 32, includeConfetti = true)
+        }
+
+        fun firePartyPopperToast() {
+            val w = width.toFloat(); val h = height.toFloat()
+            burstSparkles(w * 0.22f, h * 0.36f, 44, includeConfetti = true)
+            burstSparkles(w * 0.78f, h * 0.36f, 44, includeConfetti = true)
         }
 
         override fun onDetachedFromWindow() {
             super.onDetachedFromWindow()
             activeAnim = false
             removeCallbacks(ticker)
+        }
+
+        override fun onVisibilityChanged(changedView: View, visibility: Int) {
+            super.onVisibilityChanged(changedView, visibility)
+            if (visibility != VISIBLE) removeCallbacks(ticker)
+            else if (activeAnim) postOnAnimation(ticker)
         }
 
         fun allCandlesOut(): Boolean = candleLit.none { it }
@@ -1550,67 +3151,147 @@ internal object NovaBirthdaySurpriseEngine {
                     onCandleBlown(i)
                 }
             }
-            burstSparkles(width * 0.5f, height * 0.38f, 22)
+            burstSparkles(width * 0.5f, height * 0.34f, 30)
         }
 
         fun cutNextSliceLocal(): Int {
-            if (!allCandlesOut() || slicesCutCount >= 6) return -1
+            if (!allCandlesOut() || slicesCutCount >= sliceTotal) return -1
             val idx = slicesCutCount
             slicesCutCount++
             selectedSliceIdx = idx
+            cutBeamX = width * 0.5f
+            cutBeamAlpha = 1f
             performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-            burstSparkles(width * 0.5f, height * 0.52f, 24)
+            burstSparkles(width * 0.5f, height * 0.52f, 32, includeConfetti = (slicesCutCount == sliceTotal))
             onSliceCut(idx)
             return idx
         }
 
         fun applyRemoteSlice(idx: Int) {
-            if (idx in 0..5 && slicesCutCount <= idx) {
-                slicesCutCount = (idx + 1).coerceAtMost(6)
+            if (idx in 0 until sliceTotal && slicesCutCount <= idx) {
+                slicesCutCount = (idx + 1).coerceAtMost(sliceTotal)
                 selectedSliceIdx = idx
-                burstSparkles(width * 0.5f, height * 0.52f, 18)
+                cutBeamX = width * 0.5f
+                cutBeamAlpha = 0.9f
+                burstSparkles(width * 0.5f, height * 0.52f, 22)
             }
         }
 
         override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
             super.onSizeChanged(w, h, oldw, oldh)
             if (w <= 0 || h <= 0) return
-            val cx = w * 0.5f; val cy = h * 0.56f
-            val rx = min(w * 0.38f, 146f * d)
-            spotlightPaint.shader = RadialGradient(
-                cx, cy - 34f * d, rx * 1.95f,
-                intArrayOf(Color.argb(62, 245, 208, 120), Color.argb(24, 244, 114, 182), Color.TRANSPARENT),
-                floatArrayOf(0f, 0.52f, 1f), Shader.TileMode.CLAMP
+            val cx = w * 0.5f
+            val cy = h * 0.57f
+            val rx = min(w * 0.40f, 154f * d)
+            val topCy = cy - 36f * d
+            val cakeH = 78f * d
+            val tableY = topCy + cakeH + rx * 0.35f + 10f * d
+
+            studioBgPaint.shader = RadialGradient(
+                cx, cy - 42f * d, h * 0.74f,
+                intArrayOf(Color.parseColor("#1D1528"), Color.parseColor("#0B0C18"), Color.parseColor("#04050B")),
+                floatArrayOf(0f, 0.54f, 1f), Shader.TileMode.CLAMP
             )
-            shadowPaint.shader = RadialGradient(
-                cx, cy + 68f * d, rx * 1.42f,
-                intArrayOf(Color.argb(180, 2, 4, 10), Color.TRANSPARENT),
-                floatArrayOf(0.45f, 1f), Shader.TileMode.CLAMP
-            )
-            plateBasePaint.shader = LinearGradient(
-                cx - rx * 1.32f, cy, cx + rx * 1.32f, cy,
-                intArrayOf(Color.parseColor("#1E293B"), Color.parseColor("#475569"), Color.parseColor("#0F172A")),
+            tableTopPaint.shader = LinearGradient(
+                0f, tableY, 0f, h.toFloat(),
+                intArrayOf(Color.parseColor("#171926"), Color.parseColor("#0B0D16"), Color.parseColor("#05060B")),
                 floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP
             )
+            tableHorizonPaint.shader = LinearGradient(
+                0f, tableY, w.toFloat(), tableY,
+                intArrayOf(Color.TRANSPARENT, Color.argb(85, 245, 214, 123), Color.TRANSPARENT),
+                floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP
+            )
+            pedestalShadowPaint.shader = RadialGradient(
+                cx, tableY + 42f * d, rx * 1.15f,
+                intArrayOf(Color.argb(215, 0, 0, 0), Color.argb(95, 0, 0, 0), Color.TRANSPARENT),
+                floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP
+            )
+            pedestalStemPaint.shader = LinearGradient(
+                cx - 26f * d, 0f, cx + 26f * d, 0f,
+                intArrayOf(Color.parseColor("#5C451A"), Color.parseColor("#E8C872"), Color.parseColor("#FFF4C8"), Color.parseColor("#A57B29"), Color.parseColor("#3B2B0E")),
+                floatArrayOf(0f, 0.25f, 0.46f, 0.78f, 1f), Shader.TileMode.CLAMP
+            )
+            pedestalFootPaint.shader = LinearGradient(
+                cx - rx * 0.55f, 0f, cx + rx * 0.55f, 0f,
+                intArrayOf(Color.parseColor("#3F2E10"), Color.parseColor("#C9A143"), Color.parseColor("#FEF3C7"), Color.parseColor("#8A651D"), Color.parseColor("#2A1E0A")),
+                floatArrayOf(0f, 0.28f, 0.50f, 0.78f, 1f), Shader.TileMode.CLAMP
+            )
+            plateUnderPaint.shader = LinearGradient(
+                cx - rx * 1.26f, 0f, cx + rx * 1.26f, 0f,
+                intArrayOf(Color.parseColor("#5C4418"), Color.parseColor("#DFBA5D"), Color.parseColor("#FFF8DC"), Color.parseColor("#9C7628"), Color.parseColor("#3E2D0F")),
+                floatArrayOf(0f, 0.24f, 0.48f, 0.78f, 1f), Shader.TileMode.CLAMP
+            )
             plateTopPaint.shader = RadialGradient(
-                cx - rx * 0.2f, cy + 44f * d, rx * 1.35f,
-                intArrayOf(Color.parseColor("#3B4963"), Color.parseColor("#1E293B"), Color.parseColor("#0F172A")),
+                cx - rx * 0.26f, topCy + cakeH + 8f * d, rx * 1.38f,
+                intArrayOf(Color.parseColor("#F8F5F0"), Color.parseColor("#E7E0D6"), Color.parseColor("#BFB5A7")),
                 floatArrayOf(0f, 0.62f, 1f), Shader.TileMode.CLAMP
             )
-            bodyPaint.shader = LinearGradient(
-                cx - rx, cy, cx + rx, cy,
-                intArrayOf(Color.parseColor("#3D1819"), Color.parseColor("#8C3B34"), Color.parseColor("#6A2825"), Color.parseColor("#2E1012")),
-                floatArrayOf(0f, 0.30f, 0.72f, 1f), Shader.TileMode.CLAMP
+            plateSpecPaint.shader = LinearGradient(
+                cx - rx * 1.26f, 0f, cx + rx * 1.26f, 0f,
+                intArrayOf(Color.parseColor("#B5892E"), Color.parseColor("#FEF3C7"), Color.parseColor("#D4AF37"), Color.parseColor("#7E5D1A")),
+                floatArrayOf(0f, 0.34f, 0.70f, 1f), Shader.TileMode.CLAMP
             )
-            topPaint.shader = RadialGradient(
-                cx - rx * 0.24f, cy - 42f * d, rx * 1.18f,
-                intArrayOf(Color.parseColor("#A44A40"), Color.parseColor("#6E2A26"), Color.parseColor("#3F1616")),
-                floatArrayOf(0f, 0.58f, 1f), Shader.TileMode.CLAMP
+            cakeContactAoPaint.shader = RadialGradient(
+                cx, topCy + cakeH + 4f * d, rx * 1.08f,
+                intArrayOf(Color.argb(145, 22, 12, 8), Color.argb(65, 22, 12, 8), Color.TRANSPARENT),
+                floatArrayOf(0.72f, 0.90f, 1f), Shader.TileMode.CLAMP
+            )
+            frostingBodyPaint.shader = LinearGradient(
+                cx - rx, 0f, cx + rx, 0f,
+                intArrayOf(
+                    Color.parseColor("#B89E8E"), Color.parseColor("#F6EAE0"), Color.parseColor("#FFFBF7"),
+                    Color.parseColor("#F8EDE4"), Color.parseColor("#DEC7B8"), Color.parseColor("#B59786"), Color.parseColor("#D7C2B4")
+                ),
+                floatArrayOf(0f, 0.16f, 0.32f, 0.52f, 0.74f, 0.90f, 1f), Shader.TileMode.CLAMP
+            )
+            upperTierBodyPaint.shader = LinearGradient(
+                cx - rx * 0.66f, 0f, cx + rx * 0.66f, 0f,
+                intArrayOf(
+                    Color.parseColor("#B07A86"), Color.parseColor("#FADCE4"), Color.parseColor("#FFF5F8"),
+                    Color.parseColor("#F7D4DF"), Color.parseColor("#C78A9A"), Color.parseColor("#9B6372")
+                ),
+                floatArrayOf(0f, 0.18f, 0.36f, 0.62f, 0.84f, 1f), Shader.TileMode.CLAMP
+            )
+            frostingHighlightPaint.shader = LinearGradient(
+                0f, topCy, 0f, topCy + cakeH,
+                intArrayOf(Color.argb(38, 45, 18, 12), Color.TRANSPARENT, Color.argb(54, 42, 24, 16)),
+                floatArrayOf(0f, 0.48f, 1f), Shader.TileMode.CLAMP
+            )
+            ganacheTopPaint.shader = RadialGradient(
+                cx - rx * 0.25f, topCy - rx * 0.12f, rx * 1.20f,
+                intArrayOf(Color.parseColor("#6B3326"), Color.parseColor("#421A14"), Color.parseColor("#240C09")),
+                floatArrayOf(0f, 0.56f, 1f), Shader.TileMode.CLAMP
+            )
+            ganacheSpecPaint.shader = RadialGradient(
+                cx - rx * 0.28f, topCy - rx * 0.10f, rx * 0.65f,
+                intArrayOf(Color.argb(95, 255, 232, 210), Color.argb(28, 255, 224, 195), Color.TRANSPARENT),
+                floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP
+            )
+            dripBasePaint.shader = LinearGradient(
+                0f, topCy - 44f * d, 0f, topCy + 42f * d,
+                intArrayOf(Color.parseColor("#3B1611"), Color.parseColor("#542219"), Color.parseColor("#260C09")),
+                floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP
+            )
+            goldBandPaint.shader = LinearGradient(
+                cx - rx, 0f, cx + rx, 0f,
+                intArrayOf(Color.parseColor("#9C7624"), Color.parseColor("#FEF08A"), Color.parseColor("#D4AF37"), Color.parseColor("#8A651A")),
+                floatArrayOf(0f, 0.34f, 0.68f, 1f), Shader.TileMode.CLAMP
+            )
+            plaqueBgPaint.shader = LinearGradient(
+                cx - 60f * d, 0f, cx + 60f * d, 0f,
+                intArrayOf(Color.parseColor("#2E120E"), Color.parseColor("#4A1E17"), Color.parseColor("#230D0A")),
+                floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP
             )
             knifeBladePaint.shader = LinearGradient(
-                -60f * d, -8f * d, 18f * d, 8f * d,
-                intArrayOf(Color.parseColor("#FFFFFF"), Color.parseColor("#E2E8F0"), Color.parseColor("#94A3B8")),
-                floatArrayOf(0f, 0.52f, 1f), Shader.TileMode.CLAMP
+                -66f * d, -9f * d, 18f * d, 9f * d,
+                intArrayOf(Color.parseColor("#FFFFFF"), Color.parseColor("#E2E8F0"), Color.parseColor("#94A3B8"), Color.parseColor("#F8FAFC")),
+                floatArrayOf(0f, 0.40f, 0.72f, 1f), Shader.TileMode.CLAMP
+            )
+            knifeHandlePaint.shader = LinearGradient(
+                16f * d, -6f * d, 58f * d, 6f * d,
+                intArrayOf(Color.parseColor("#451A03"), Color.parseColor("#78350F"), Color.parseColor("#271104")),
+                floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP
             )
         }
 
@@ -1619,28 +3300,28 @@ internal object NovaBirthdaySurpriseEngine {
             val w = width.toFloat(); val h = height.toFloat()
             if (w <= 0f || h <= 0f) return false
             val cx = w * 0.5f
-            val cy = h * 0.56f
-            val rx = min(w * 0.38f, 146f * d)
-            val ry = rx * 0.35f
-            val topCy = cy - 40f * d
+            val cy = h * 0.57f
+            val rx = min(w * 0.40f, 154f * d)
+            val ry = rx * 0.34f
+            val topCy = cy - 36f * d
+            val upperTopCy = topCy - 40f * d
 
-            // Allow left/right screen edge taps to pass through to Stories navigation when not dragging knife!
             if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
-                val edgeW = w * 0.14f
+                val edgeW = w * 0.12f
                 if (ev.x < edgeW || ev.x > w - edgeW) return false
             }
 
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     if (!allCandlesOut()) {
-                        checkCandleTouch(ev.x, ev.y, cx, topCy, rx)
+                        checkCandleTouch(ev.x, ev.y, cx, if (slicesCutCount == 0) upperTopCy else topCy, rx * 0.68f)
                         return true
                     }
                     if (slicesCutCount > 0) {
                         for (s in 0 until slicesCutCount) {
-                            val midAngle = Math.toRadians((s * 60f + 30f).toDouble())
-                            val sxPos = cx + cos(midAngle).toFloat() * (rx * 0.55f + sliceOffsets[s])
-                            val syPos = topCy + 20f * d + sin(midAngle).toFloat() * (ry * 0.65f + sliceOffsets[s] * 0.45f)
+                            val midAngle = Math.toRadians((s * 45f + 22.5f).toDouble())
+                            val sxPos = cx + cos(midAngle).toFloat() * (rx * 0.56f + sliceOffsets[s])
+                            val syPos = topCy + 22f * d + sin(midAngle).toFloat() * (ry * 0.65f + sliceOffsets[s] * 0.45f)
                             if (hypot(ev.x - sxPos, ev.y - syPos) < 34f * d) {
                                 selectedSliceIdx = s
                                 performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
@@ -1649,7 +3330,7 @@ internal object NovaBirthdaySurpriseEngine {
                             }
                         }
                     }
-                    if (slicesCutCount < 6) {
+                    if (slicesCutCount < sliceTotal) {
                         knifeDragging = true
                         cutCommittedInDrag = false
                         knifeStartY = ev.y
@@ -1660,13 +3341,13 @@ internal object NovaBirthdaySurpriseEngine {
                 }
                 MotionEvent.ACTION_MOVE -> {
                     if (!allCandlesOut()) {
-                        checkCandleTouch(ev.x, ev.y, cx, topCy, rx)
+                        checkCandleTouch(ev.x, ev.y, cx, if (slicesCutCount == 0) upperTopCy else topCy, rx * 0.68f)
                         return true
                     }
                     if (knifeDragging) {
                         knifeX = ev.x
                         knifeY = ev.y
-                        if (!cutCommittedInDrag && ev.y - knifeStartY > 42f * d && abs(ev.x - cx) < rx * 1.15f) {
+                        if (!cutCommittedInDrag && ev.y - knifeStartY > 38f * d && abs(ev.x - cx) < rx * 1.15f) {
                             cutCommittedInDrag = true
                             cutNextSliceLocal()
                         }
@@ -1681,18 +3362,17 @@ internal object NovaBirthdaySurpriseEngine {
             return true
         }
 
-        private fun checkCandleTouch(tx: Float, ty: Float, cx: Float, topCy: Float, rx: Float) {
-            val spread = rx * 0.66f
-            for (i in 0 until 5) {
+        private fun checkCandleTouch(tx: Float, ty: Float, cx: Float, candleBaseY: Float, spreadW: Float) {
+            for (i in 0 until candleCount) {
                 if (!candleLit[i]) continue
-                val frac = (i - 2) / 2f
-                val kx = cx + frac * spread
-                val flameY = topCy - 54f * d
+                val frac = (i - 3) / 3f
+                val kx = cx + frac * spreadW
+                val flameY = candleBaseY - 48f * d
                 if (hypot(tx - kx, ty - flameY) < 38f * d) {
                     candleLit[i] = false
                     candleSmoke[i] = 0.01f
                     performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                    burstSparkles(kx, flameY, 10)
+                    burstSparkles(kx, flameY, 12)
                     onCandleBlown(i)
                 }
             }
@@ -1705,38 +3385,46 @@ internal object NovaBirthdaySurpriseEngine {
             facePath.lineTo(ex, ey + cakeH)
             facePath.lineTo(cx, topCy + cakeH)
             facePath.close()
-            canvas.drawPath(facePath, if (darker) spongeDarkPaint else spongePaint)
+            canvas.drawPath(facePath, if (darker) spongeDarkPaint else spongeLightPaint)
 
-            // Fluffy buttercream layer 1
-            facePath.reset()
-            facePath.moveTo(cx, topCy + cakeH * 0.30f)
-            facePath.lineTo(ex, ey + cakeH * 0.30f)
-            facePath.lineTo(ex, ey + cakeH * 0.42f)
-            facePath.lineTo(cx, topCy + cakeH * 0.42f)
-            facePath.close()
-            canvas.drawPath(facePath, creamFillPaint)
+            for (k in 1..6) {
+                val t = k / 7f
+                val mx = cx + (ex - cx) * t
+                val my = topCy + (ey - topCy) * t
+                canvas.drawCircle(mx, my + cakeH * (0.16f + (k % 3) * 0.04f), 1.3f * d, crumbPaint)
+                canvas.drawCircle(mx, my + cakeH * (0.56f + (k % 2) * 0.05f), 1.2f * d, crumbPaint)
+                canvas.drawCircle(mx, my + cakeH * (0.86f - (k % 3) * 0.03f), 1.2f * d, crumbPaint)
+            }
 
-            // Berry jam ribbon
             facePath.reset()
-            facePath.moveTo(cx, topCy + cakeH * 0.42f)
-            facePath.lineTo(ex, ey + cakeH * 0.42f)
-            facePath.lineTo(ex, ey + cakeH * 0.50f)
-            facePath.lineTo(cx, topCy + cakeH * 0.50f)
+            facePath.moveTo(cx, topCy + cakeH * 0.28f)
+            facePath.lineTo(ex, ey + cakeH * 0.28f)
+            facePath.lineTo(ex, ey + cakeH * 0.41f)
+            facePath.lineTo(cx, topCy + cakeH * 0.41f)
             facePath.close()
-            canvas.drawPath(facePath, jamFillPaint)
+            canvas.drawPath(facePath, creamLayerPaint)
 
-            // Fluffy buttercream layer 2
             facePath.reset()
-            facePath.moveTo(cx, topCy + cakeH * 0.68f)
-            facePath.lineTo(ex, ey + cakeH * 0.68f)
-            facePath.lineTo(ex, ey + cakeH * 0.78f)
-            facePath.lineTo(cx, topCy + cakeH * 0.78f)
+            facePath.moveTo(cx, topCy + cakeH * 0.41f)
+            facePath.lineTo(ex, ey + cakeH * 0.41f)
+            facePath.lineTo(ex, ey + cakeH * 0.49f)
+            facePath.lineTo(cx, topCy + cakeH * 0.49f)
             facePath.close()
-            canvas.drawPath(facePath, creamFillPaint)
+            canvas.drawPath(facePath, berryLayerPaint)
+
+            facePath.reset()
+            facePath.moveTo(cx, topCy + cakeH * 0.67f)
+            facePath.lineTo(ex, ey + cakeH * 0.67f)
+            facePath.lineTo(ex, ey + cakeH * 0.79f)
+            facePath.lineTo(cx, topCy + cakeH * 0.79f)
+            facePath.close()
+            canvas.drawPath(facePath, creamLayerPaint)
         }
 
-        private fun drawCurvedOuterWallArc(canvas: Canvas, cx: Float, topCy: Float, rx: Float, ry: Float, cakeH: Float, startDeg: Float, sweepDeg: Float) {
-            // Restrict wall strictly to front-visible hemisphere [0..180] so back wall NEVER bleeds through!
+        private fun drawCurvedOuterWallArc(
+            canvas: Canvas, cx: Float, topCy: Float, rx: Float, ry: Float, cakeH: Float,
+            startDeg: Float, sweepDeg: Float, wallPaint: Paint, withDrips: Boolean
+        ) {
             val sDeg = startDeg.coerceIn(0f, 180f)
             val eDeg = (startDeg + sweepDeg).coerceIn(0f, 180f)
             val sw = eDeg - sDeg
@@ -1752,101 +3440,249 @@ internal object NovaBirthdaySurpriseEngine {
             val x2 = cx + rx * cos(radEnd).toFloat()
             val y2 = topCy + ry * sin(radEnd).toFloat()
 
-            // True curved cylindrical wall using arcTo (ZERO jagged straight lines!)
             wallPath.reset()
             wallPath.moveTo(x1, y1)
             wallPath.arcTo(rectTop, sDeg, sw, false)
             wallPath.lineTo(x2, y2 + cakeH)
             wallPath.arcTo(rectBot, eDeg, -sw, false)
             wallPath.close()
-            canvas.drawPath(wallPath, bodyPaint)
+            canvas.drawPath(wallPath, wallPaint)
+            canvas.drawPath(wallPath, frostingHighlightPaint)
 
-            // Smooth curved cream + berry mid-band hugging the exact cylinder contour!
-            creamBandPaint.strokeWidth = 7.5f * d
-            rectF.set(cx - rx, topCy + cakeH * 0.50f - ry, cx + rx, topCy + cakeH * 0.50f + ry)
-            canvas.drawArc(rectF, sDeg, sw, false, creamBandPaint)
-            berryBandPaint.strokeWidth = 2.6f * d
-            rectF.set(cx - rx, topCy + cakeH * 0.55f - ry, cx + rx, topCy + cakeH * 0.55f + ry)
-            canvas.drawArc(rectF, sDeg, sw, false, berryBandPaint)
+            goldBandPaint.strokeWidth = 2.4f * d
+            rectF.set(cx - rx, topCy + cakeH * 0.78f - ry, cx + rx, topCy + cakeH * 0.78f + ry)
+            canvas.drawArc(rectF, sDeg, sw, false, goldBandPaint)
 
-            // Glossy dark chocolate ganache drips cascading neatly over the front top rim
-            val dripCount = ((sw / 26f).toInt()).coerceAtLeast(2)
-            for (k in 0 until dripCount) {
-                val frac = (k + 0.5f) / dripCount.toFloat()
-                val deg = sDeg + frac * sw
+            val shellCount = ((sw / 11f).toInt()).coerceAtLeast(3)
+            for (k in 0 until shellCount) {
+                val deg = sDeg + ((k + 0.5f) / shellCount) * sw
                 val rad = Math.toRadians(deg.toDouble())
-                val dx = cx + rx * cos(rad).toFloat()
-                val dy = topCy + ry * sin(rad).toFloat()
-                val dripLen = (14f + ((k * 11 + sDeg.toInt()) % 17)) * d
-                val dripW = 6.2f * d
-                dripPath.reset()
-                dripPath.moveTo(dx - dripW, dy - 1f * d)
-                dripPath.lineTo(dx + dripW, dy - 1f * d)
-                dripPath.lineTo(dx + dripW * 0.65f, dy + dripLen - dripW * 0.6f)
-                dripPath.quadTo(dx, dy + dripLen + 4f * d, dx - dripW * 0.65f, dy + dripLen - dripW * 0.6f)
-                dripPath.close()
-                canvas.drawPath(dripPath, dripPaint)
-                canvas.drawCircle(dx - 1.5f * d, dy + dripLen * 0.58f, 1.4f * d, dripHiPaint)
+                val bx = cx + rx * 0.99f * cos(rad).toFloat()
+                val by = topCy + cakeH + ry * 0.99f * sin(rad).toFloat()
+                canvas.drawCircle(bx, by + 1.3f * d, 4.9f * d, shellShadowPaint)
+                canvas.drawCircle(bx, by - 0.3f * d, 4.4f * d, shellBasePaint)
+                canvas.drawCircle(bx - 1.1f * d, by - 1.6f * d, 1.8f * d, shellHiPaint)
+            }
+
+            if (withDrips) {
+                val dripCount = ((sw / 19f).toInt()).coerceAtLeast(2)
+                for (k in 0 until dripCount) {
+                    val frac = (k + 0.5f) / dripCount.toFloat()
+                    val deg = sDeg + frac * sw
+                    val rad = Math.toRadians(deg.toDouble())
+                    val dx = cx + rx * cos(rad).toFloat()
+                    val dy = topCy + ry * sin(rad).toFloat()
+                    val seed = (deg * 1.7f + k * 23f).toInt()
+                    val dripLen = (12f + (abs(seed) % 21)) * d
+                    val topW = (5.8f + (abs(seed) % 3) * 0.8f) * d
+                    val bulbW = topW * 0.74f
+
+                    dripPath.reset()
+                    dripPath.moveTo(dx - topW + 1.2f * d, dy)
+                    dripPath.lineTo(dx + topW + 1.4f * d, dy)
+                    dripPath.cubicTo(dx + topW * 0.65f + 1.4f * d, dy + dripLen * 0.55f, dx + bulbW + 1.4f * d, dy + dripLen * 0.85f, dx + 1.2f * d, dy + dripLen + 4.2f * d)
+                    dripPath.cubicTo(dx - bulbW + 1.2f * d, dy + dripLen * 0.85f, dx - topW * 0.65f + 1.2f * d, dy + dripLen * 0.55f, dx - topW + 1.2f * d, dy)
+                    dripPath.close()
+                    canvas.drawPath(dripPath, dripShadowPaint)
+
+                    dripPath.reset()
+                    dripPath.moveTo(dx - topW, dy - 1f * d)
+                    dripPath.lineTo(dx + topW, dy - 1f * d)
+                    dripPath.cubicTo(dx + topW * 0.62f, dy + dripLen * 0.55f, dx + bulbW, dy + dripLen * 0.86f, dx, dy + dripLen + 3.5f * d)
+                    dripPath.cubicTo(dx - bulbW, dy + dripLen * 0.86f, dx - topW * 0.62f, dy + dripLen * 0.55f, dx - topW, dy - 1f * d)
+                    dripPath.close()
+                    canvas.drawPath(dripPath, dripBasePaint)
+                    canvas.drawOval(dx - bulbW * 0.42f, dy + dripLen * 0.66f, dx - bulbW * 0.05f, dy + dripLen * 0.90f, dripGlossPaint)
+                }
             }
         }
 
-        private fun drawRosette(canvas: Canvas, x: Float, y: Float) {
-            canvas.drawCircle(x, y + 1.4f * d, 6.2f * d, rosetteShadePaint)
-            canvas.drawCircle(x, y, 5.4f * d, rosettePaint)
-            canvas.drawCircle(x, y - 0.8f * d, 2.3f * d, pearlPaint)
+        private fun drawPipedRosette(canvas: Canvas, x: Float, y: Float, sc: Float = 1f) {
+            canvas.drawCircle(x + 0.8f * d * sc, y + 2.0f * d * sc, 6.8f * d * sc, rosetteShadePaint)
+            canvas.drawCircle(x, y, 6.2f * d * sc, rosetteMidPaint)
+            rectF.set(x - 4.1f * d * sc, y - 4.1f * d * sc, x + 4.1f * d * sc, y + 4.1f * d * sc)
+            canvas.drawArc(rectF, 15f, 250f, false, rosetteSwirlPaint)
+            canvas.drawCircle(x - 1.1f * d * sc, y - 1.5f * d * sc, 2.0f * d * sc, shellHiPaint)
+        }
+
+        private fun drawRealisticStrawberry(canvas: Canvas, x: Float, y: Float, scale: Float = 1f) {
+            val r = 7.0f * d * scale
+            canvas.save()
+            canvas.translate(x, y)
+            canvas.drawOval(-r * 0.9f, r * 0.25f, r * 0.95f, r * 0.95f, candleShadowPaint)
+            berryPath.reset()
+            berryPath.moveTo(0f, -r * 1.15f)
+            berryPath.cubicTo(r * 0.95f, -r * 0.65f, r * 1.05f, r * 0.45f, 0f, r * 0.88f)
+            berryPath.cubicTo(-r * 1.05f, r * 0.45f, -r * 0.95f, -r * 0.65f, 0f, -r * 1.15f)
+            berryPath.close()
+            berryPaint.shader = RadialGradient(
+                -r * 0.28f, -r * 0.35f, r * 1.4f,
+                intArrayOf(Color.parseColor("#FF4D6D"), Color.parseColor("#DC2626"), Color.parseColor("#7F1D1D")),
+                floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP
+            )
+            canvas.drawPath(berryPath, berryPaint)
+            canvas.drawCircle(-r * 0.32f, -r * 0.05f, 0.72f * d, berrySeedPaint)
+            canvas.drawCircle(r * 0.28f, -r * 0.12f, 0.72f * d, berrySeedPaint)
+            canvas.drawCircle(0f, r * 0.22f, 0.72f * d, berrySeedPaint)
+            canvas.drawOval(-r * 0.46f, -r * 0.62f, -r * 0.14f, -r * 0.22f, dripGlossPaint)
+            canvas.drawOval(-r * 0.58f, -r * 1.25f, r * 0.05f, -r * 0.82f, leafPaint)
+            canvas.drawOval(-r * 0.05f, -r * 1.25f, r * 0.58f, -r * 0.82f, leafHiPaint)
+            canvas.restore()
+        }
+
+        private fun drawBlueberryAndGoldPearl(canvas: Canvas, x: Float, y: Float) {
+            val r = 4.0f * d
+            blueberryPaint.shader = RadialGradient(
+                x - r * 0.3f, y - r * 0.35f, r * 1.4f,
+                intArrayOf(Color.parseColor("#60A5FA"), Color.parseColor("#1E3A8A"), Color.parseColor("#0F172A")),
+                floatArrayOf(0f, 0.52f, 1f), Shader.TileMode.CLAMP
+            )
+            canvas.drawCircle(x, y, r, blueberryPaint)
+            canvas.drawCircle(x - r * 0.32f, y - r * 0.35f, r * 0.28f, dripGlossPaint)
+
+            val gx = x + 6.0f * d; val gy = y + 1.8f * d
+            goldPearlPaint.shader = RadialGradient(
+                gx - 1.2f * d, gy - 1.2f * d, 3.4f * d,
+                intArrayOf(Color.WHITE, Color.parseColor("#FDE047"), Color.parseColor("#926517")),
+                floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP
+            )
+            canvas.drawCircle(gx, gy, 2.5f * d, goldPearlPaint)
+        }
+
+        private fun drawCrownDecorationsOnAngle(canvas: Canvas, cx: Float, topCy: Float, rx: Float, ry: Float, deg: Float, idx: Int, sc: Float = 1f) {
+            val rad = Math.toRadians(deg.toDouble())
+            val dx = cx + rx * 0.80f * cos(rad).toFloat()
+            val dy = topCy + ry * 0.80f * sin(rad).toFloat()
+            drawPipedRosette(canvas, dx, dy, sc)
+            if (idx % 2 == 0) {
+                drawRealisticStrawberry(canvas, dx, dy - 3.0f * d * sc, scale = 0.88f * sc)
+            } else {
+                drawBlueberryAndGoldPearl(canvas, dx - 2f * d, dy - 2f * d)
+            }
         }
 
         override fun onDraw(canvas: Canvas) {
             val w = width.toFloat(); val h = height.toFloat()
             if (w <= 0f || h <= 0f) return
             val cx = w * 0.5f
-            val cy = h * 0.56f
-            val rx = min(w * 0.38f, 146f * d)
-            val ry = rx * 0.35f
+            val cy = h * 0.57f
+            val rx = min(w * 0.40f, 154f * d)
+            val ry = rx * 0.34f
             val cakeH = 78f * d
-            val topCy = cy - 40f * d
+            val topCy = cy - 36f * d
+            val tableY = topCy + cakeH + ry + 10f * d
 
-            // 0. Warm golden celebration spotlight + soft drop shadow
-            canvas.drawCircle(cx, cy - 34f * d, rx * 1.95f, spotlightPaint)
-            canvas.drawOval(cx - rx * 1.38f, topCy + cakeH - ry * 0.25f, cx + rx * 1.38f, topCy + cakeH + ry * 1.55f, shadowPaint)
+            val litCount = candleLit.count { it }
+            val litRatio = (litCount.toFloat() / candleCount.toFloat())
+            val sparkBoost = if (sparklersActive) 0.45f else 0f
+            val flicker = 1f + 0.048f * sin((animTime * 11.5f).toDouble()).toFloat()
 
-            // 1. Luxury 3D Porcelain & Gold-Rim Cake Stand
-            rectF.set(cx - rx * 1.28f, topCy + cakeH - ry * 0.52f + 7f * d, cx + rx * 1.28f, topCy + cakeH + ry * 1.24f + 7f * d)
-            canvas.drawOval(rectF, plateBasePaint)
-            rectF.set(cx - rx * 1.28f, topCy + cakeH - ry * 0.58f, cx + rx * 1.28f, topCy + cakeH + ry * 1.18f)
+            // 1. Studio Backdrop & Polished Marble Tabletop
+            canvas.drawRect(0f, 0f, w, h, studioBgPaint)
+            canvas.drawRect(0f, tableY, w, h, tableTopPaint)
+            canvas.drawLine(0f, tableY, w, tableY, tableHorizonPaint)
+
+            val auraAlpha = ((26 + (litRatio + sparkBoost).coerceAtMost(1.3f) * 66f) * flicker).toInt().coerceIn(18, 118)
+            candleAuraPaint.shader = RadialGradient(
+                cx, topCy - 64f * d, rx * 2.25f,
+                intArrayOf(Color.argb(auraAlpha, 255, 198, 92), Color.argb((auraAlpha * 0.42f).toInt(), 244, 114, 182), Color.TRANSPARENT),
+                floatArrayOf(0f, 0.52f, 1f), Shader.TileMode.CLAMP
+            )
+            canvas.drawCircle(cx, topCy - 64f * d, rx * 2.25f, candleAuraPaint)
+
+            // 2. Sculpted Turned Brushed-Gold & Porcelain Pedestal Stand
+            val footY = tableY + 38f * d
+            canvas.drawOval(cx - rx * 1.10f, footY - 11f * d, cx + rx * 1.10f, footY + 24f * d, pedestalShadowPaint)
+            rectF.set(cx - rx * 0.52f, footY - 8f * d, cx + rx * 0.52f, footY + 12f * d)
+            canvas.drawOval(rectF, pedestalFootPaint)
+            rectF.set(cx - rx * 0.44f, footY - 11f * d, cx + rx * 0.44f, footY + 5f * d)
+            canvas.drawOval(rectF, pedestalFootPaint)
+
+            val platterBottomY = topCy + cakeH + ry * 0.96f
+            stemPath.reset()
+            stemPath.moveTo(cx - 24f * d, platterBottomY - 6f * d)
+            stemPath.cubicTo(cx - 12f * d, (platterBottomY + footY) * 0.5f, cx - 14f * d, footY - 14f * d, cx - 32f * d, footY - 4f * d)
+            stemPath.lineTo(cx + 32f * d, footY - 4f * d)
+            stemPath.cubicTo(cx + 14f * d, footY - 14f * d, cx + 12f * d, (platterBottomY + footY) * 0.5f, cx + 24f * d, platterBottomY - 6f * d)
+            stemPath.close()
+            canvas.drawPath(stemPath, pedestalStemPaint)
+
+            rectF.set(cx - rx * 1.24f, topCy + cakeH - ry * 0.52f + 7f * d, cx + rx * 1.24f, topCy + cakeH + ry * 1.16f + 7f * d)
+            canvas.drawOval(rectF, plateUnderPaint)
+            rectF.set(cx - rx * 1.24f, topCy + cakeH - ry * 0.58f, cx + rx * 1.24f, topCy + cakeH + ry * 1.10f)
             canvas.drawOval(rectF, plateTopPaint)
-            canvas.drawOval(rectF, plateRimPaint)
+            canvas.drawOval(rectF, plateSpecPaint)
+            canvas.drawOval(cx - rx * 1.07f, topCy + cakeH - ry * 0.85f, cx + rx * 1.07f, topCy + cakeH + ry * 1.05f, cakeContactAoPaint)
 
-            // 2. Render 3D Cake (Continuous Luxury Cylinder when uncut; Depth-Sorted Curved Wedges when sliced!)
+            val upperRx = rx * 0.65f
+            val upperRy = ry * 0.65f
+            val upperH = 42f * d
+            val upperTopCy = topCy - upperH + 4f * d
+
+            // 3. Render GRAND TWO-TIER PATISSERIE CAKE (Uncut) OR 8-SLICE SEPARATED WEDGES (When Cutting!)
             if (slicesCutCount == 0) {
-                drawCurvedOuterWallArc(canvas, cx, topCy, rx, ry, cakeH, 0f, 180f)
+                // Lower Grand Tier
+                drawCurvedOuterWallArc(canvas, cx, topCy, rx, ry, cakeH, 0f, 180f, frostingBodyPaint, withDrips = true)
                 rectTop.set(cx - rx, topCy - ry, cx + rx, topCy + ry)
-                canvas.drawOval(rectTop, topPaint)
-                canvas.drawOval(rectTop, topRimPaint)
+                canvas.drawOval(rectTop, ganacheTopPaint)
+                canvas.drawOval(rectTop, ganacheSpecPaint)
+                canvas.drawOval(rectTop, ganacheRimPaint)
 
-                // Piped cream rosettes & golden pearls around top rim
-                for (rIdx in 0 until 12) {
-                    val deg = rIdx * 30f + 15f
-                    val rad = Math.toRadians(deg.toDouble())
-                    drawRosette(canvas, cx + rx * 0.84f * cos(rad).toFloat(), topCy + ry * 0.84f * sin(rad).toFloat())
+                // Lower Tier front corner rosettes & berries
+                for (rIdx in 0 until 8) {
+                    val deg = rIdx * 45f + 22.5f
+                    if (deg <= 180f) drawCrownDecorationsOnAngle(canvas, cx, topCy, rx * 0.94f, ry * 0.94f, deg, rIdx, sc = 0.82f)
                 }
 
-                // Luxury Golden Chocolate Name Plaque on the front face
-                val cleanName = partnerName.trim().ifBlank { "Birthday Star" }.take(14)
-                val pw = (plaqueTxtPaint.measureText(cleanName) + 28f * d).coerceIn(82f * d, rx * 1.18f)
-                val ph = 23f * d
+                // Upper Tier Contact Shadow + Upper Rose-Velvet Tier with Chocolate Ganache Crown!
+                canvas.drawOval(cx - upperRx * 1.08f, topCy - upperRy * 0.90f, cx + upperRx * 1.08f, topCy + upperRy * 1.12f, candleShadowPaint)
+                drawCurvedOuterWallArc(canvas, cx, upperTopCy, upperRx, upperRy, upperH, 0f, 180f, upperTierBodyPaint, withDrips = true)
+                rectTop.set(cx - upperRx, upperTopCy - upperRy, cx + upperRx, upperTopCy + upperRy)
+                canvas.drawOval(rectTop, ganacheTopPaint)
+                canvas.drawOval(rectTop, ganacheSpecPaint)
+                canvas.drawOval(rectTop, ganacheRimPaint)
+
+                // Twin Golden Fountain Sparkler Tubes mounted on left & right shoulders of the lower tier!
+                for (side in intArrayOf(-1, 1)) {
+                    val sxBase = cx + side * (rx * 0.78f)
+                    val syBase = topCy - 4f * d
+                    val syTop = cy - 76f * d
+                    sparklerTubePaint.shader = LinearGradient(
+                        sxBase - 3.6f * d, 0f, sxBase + 3.6f * d, 0f,
+                        intArrayOf(Color.parseColor("#785516"), Color.parseColor("#FEF08A"), Color.parseColor("#926517")),
+                        null, Shader.TileMode.CLAMP
+                    )
+                    rectF.set(sxBase - 3.4f * d, syTop, sxBase + 3.4f * d, syBase)
+                    canvas.drawRoundRect(rectF, 2f * d, 2f * d, sparklerTubePaint)
+                    if (sparklersActive) {
+                        flamePaint.shader = RadialGradient(
+                            sxBase, syTop, 18f * d,
+                            intArrayOf(Color.WHITE, Color.argb(215, 253, 224, 71), Color.TRANSPARENT),
+                            floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP
+                        )
+                        canvas.drawCircle(sxBase, syTop, 18f * d, flamePaint)
+                        flamePaint.shader = null
+                    }
+                }
+
+                // Embossed Dark-Chocolate & 24K Gold Name Plaque on Front Face of Lower Tier
+                val cleanName = partnerName.trim().ifBlank { "Birthday Star" }.take(15)
+                val pw = (plaqueTxtPaint.measureText(cleanName) + 30f * d).coerceIn(88f * d, rx * 1.16f)
+                val ph = 24f * d
                 val py = topCy + ry + cakeH * 0.44f
+                rectF.set(cx - pw * 0.5f + 1.5f * d, py - ph * 0.5f + 2.5f * d, cx + pw * 0.5f + 1.5f * d, py + ph * 0.5f + 2.5f * d)
+                canvas.drawRoundRect(rectF, 11f * d, 11f * d, candleShadowPaint)
                 rectF.set(cx - pw * 0.5f, py - ph * 0.5f, cx + pw * 0.5f, py + ph * 0.5f)
-                canvas.drawRoundRect(rectF, 10f * d, 10f * d, plaqueBgPaint)
-                canvas.drawRoundRect(rectF, 10f * d, 10f * d, plaqueRimPaint)
+                canvas.drawRoundRect(rectF, 11f * d, 11f * d, plaqueBgPaint)
+                canvas.drawRoundRect(rectF, 11f * d, 11f * d, plaqueRimPaint)
                 val pfm = plaqueTxtPaint.fontMetrics
                 canvas.drawText(cleanName, cx, py - (pfm.ascent + pfm.descent) * 0.5f, plaqueTxtPaint)
             } else {
-                // True Back-to-Front Painter's Algorithm Depth Sorting -> ZERO overlapping/bleeding polygons!
+                // 8-SLICE DEPTH-SORTED CEREMONIAL SEPARATION (45° each slice!)
                 for (s in sliceDrawOrder) {
-                    val startDeg = s * 60f
-                    val endDeg = startDeg + 60f
-                    val midRad = Math.toRadians((startDeg + 30f).toDouble())
+                    val startDeg = s * 45f
+                    val endDeg = startDeg + 45f
+                    val midRad = Math.toRadians((startDeg + 22.5f).toDouble())
                     val off = sliceOffsets[s]
                     val ox = (cos(midRad) * off).toFloat()
                     val oy = (sin(midRad) * off * 0.46f).toFloat()
@@ -1859,129 +3695,323 @@ internal object NovaBirthdaySurpriseEngine {
                     val x2 = cx + rx * cos(Math.toRadians(endDeg.toDouble())).toFloat()
                     val y2 = topCy + ry * sin(Math.toRadians(endDeg.toDouble())).toFloat()
 
-                    // Interior sponge + buttercream + berry jam cut faces ONLY when this slice or its neighbor is separated
                     val isCut = s < slicesCutCount
                     if (isCut) {
                         drawCutFace(canvas, cx, topCy, x1, y1, cakeH, darker = false)
                         drawCutFace(canvas, cx, topCy, x2, y2, cakeH, darker = true)
                     }
 
-                    // Curved cylindrical outer wall ONLY for front-facing arc portion [0..180]
-                    drawCurvedOuterWallArc(canvas, cx, topCy, rx, ry, cakeH, startDeg, 60f)
-
-                    // Top ganache wedge
+                    drawCurvedOuterWallArc(canvas, cx, topCy, rx, ry, cakeH, startDeg, 45f, frostingBodyPaint, withDrips = true)
                     rectTop.set(cx - rx, topCy - ry, cx + rx, topCy + ry)
-                    canvas.drawArc(rectTop, startDeg, 60f, true, topPaint)
+                    canvas.drawArc(rectTop, startDeg, 45f, true, ganacheTopPaint)
+                    canvas.drawArc(rectTop, startDeg, 45f, true, ganacheSpecPaint)
 
-                    // Subtle golden selection highlight on cut slice
                     if (isCut) {
-                        cutLinePaint.strokeWidth = if (s == selectedSliceIdx) 2.4f * d else 1.1f * d
-                        cutLinePaint.color = if (s == selectedSliceIdx) Color.parseColor("#FDE047") else Color.argb(115, 245, 214, 123)
-                        canvas.drawArc(rectTop, startDeg, 60f, true, cutLinePaint)
+                        cutEdgeLinePaint.strokeWidth = if (s == selectedSliceIdx) 2.4f * d else 1.1f * d
+                        cutEdgeLinePaint.color = if (s == selectedSliceIdx) Color.parseColor("#FEF08A") else Color.argb(120, 245, 214, 123)
+                        canvas.drawArc(rectTop, startDeg, 45f, true, cutEdgeLinePaint)
                     }
 
-                    // Two cream rosettes per wedge
-                    for (subR in 0..1) {
-                        val rDeg = startDeg + if (subR == 0) 18f else 42f
-                        val rRad = Math.toRadians(rDeg.toDouble())
-                        drawRosette(canvas, cx + rx * 0.82f * cos(rRad).toFloat(), topCy + ry * 0.82f * sin(rRad).toFloat())
-                    }
+                    drawCrownDecorationsOnAngle(canvas, cx, topCy, rx, ry, startDeg + 22.5f, s, sc = 0.92f)
                     canvas.restore()
                 }
             }
 
-            // 3. Five Realistic 3D Striped Wax Candles + Gold Holders + Flickering Flames / Smoke Wisps
-            val spread = rx * 0.66f
-            val candleColors = intArrayOf(
-                Color.parseColor("#FDE68A"), Color.parseColor("#F9A8D4"),
-                Color.parseColor("#7DD3FC"), Color.parseColor("#F9A8D4"), Color.parseColor("#FDE68A")
+            // 4. Seven Realistic Subsurface-Lit Wax Taper Candles (Mounted on Upper Tier Crown when uncut!)
+            val candleAnchorY = if (slicesCutCount == 0) upperTopCy else topCy
+            val candleSpread = if (slicesCutCount == 0) upperRx * 0.72f else rx * 0.64f
+            val waxPalettes = arrayOf(
+                intArrayOf(Color.parseColor("#FEF3C7"), Color.parseColor("#F5D67B"), Color.parseColor("#B8892D")),
+                intArrayOf(Color.parseColor("#FCE7F3"), Color.parseColor("#F472B6"), Color.parseColor("#AD3A74")),
+                intArrayOf(Color.parseColor("#E0F2FE"), Color.parseColor("#38BDF8"), Color.parseColor("#0284C7")),
+                intArrayOf(Color.parseColor("#FFFDF7"), Color.parseColor("#F1E4CF"), Color.parseColor("#B59E7D")),
+                intArrayOf(Color.parseColor("#E0F2FE"), Color.parseColor("#38BDF8"), Color.parseColor("#0284C7")),
+                intArrayOf(Color.parseColor("#FCE7F3"), Color.parseColor("#F472B6"), Color.parseColor("#AD3A74")),
+                intArrayOf(Color.parseColor("#FEF3C7"), Color.parseColor("#F5D67B"), Color.parseColor("#B8892D"))
             )
-            for (i in 0 until 5) {
-                val frac = (i - 2) / 2f
-                val kx = cx + frac * spread
-                val baseKy = topCy + abs(frac) * 7f * d - 4f * d
-                val ch = 44f * d
-                val cw = 8.4f * d
+            for (i in 0 until candleCount) {
+                val frac = (i - 3) / 3f
+                val kx = cx + frac * candleSpread
+                val baseKy = candleAnchorY + abs(frac) * 7f * d - 2f * d
+                val ch = (42f - abs(frac) * 5f) * d
+                val cw = 7.4f * d
 
-                // Metallic gold candle holder cup
-                rectF.set(kx - cw * 0.72f, baseKy - 3.5f * d, kx + cw * 0.72f, baseKy + 2.5f * d)
-                canvas.drawOval(rectF, holderPaint)
+                canvas.drawOval(kx - cw * 0.9f, baseKy - 2f * d, kx + cw * 1.15f, baseKy + 5f * d, candleShadowPaint)
+                brassHolderPaint.shader = LinearGradient(
+                    kx - cw * 0.8f, baseKy, kx + cw * 0.8f, baseKy,
+                    intArrayOf(Color.parseColor("#785516"), Color.parseColor("#FEF08A"), Color.parseColor("#B8892D")),
+                    null, Shader.TileMode.CLAMP
+                )
+                rectF.set(kx - cw * 0.78f, baseKy - 3.5f * d, kx + cw * 0.78f, baseKy + 2.8f * d)
+                canvas.drawOval(rectF, brassHolderPaint)
 
-                // Striped 3D wax body
-                candlePaint.color = candleColors[i]
+                val pal = waxPalettes[i]
+                candleBodyPaint.shader = LinearGradient(
+                    kx - cw * 0.5f, 0f, kx + cw * 0.5f, 0f,
+                    intArrayOf(pal[2], pal[0], pal[1], pal[2]),
+                    floatArrayOf(0f, 0.34f, 0.72f, 1f), Shader.TileMode.CLAMP
+                )
                 rectF.set(kx - cw * 0.5f, baseKy - ch, kx + cw * 0.5f, baseKy)
-                canvas.drawRoundRect(rectF, 3.5f * d, 3.5f * d, candlePaint)
+                canvas.drawRoundRect(rectF, 3.4f * d, 3.4f * d, candleBodyPaint)
+
                 for (st in 0..2) {
-                    val syStripe = baseKy - ch * (0.25f + st * 0.25f)
-                    canvas.drawLine(kx - cw * 0.44f, syStripe + 2f * d, kx + cw * 0.44f, syStripe - 3f * d, candleStripePaint)
+                    val syStripe = baseKy - ch * (0.24f + st * 0.24f)
+                    canvas.drawLine(kx - cw * 0.42f, syStripe + 2f * d, kx + cw * 0.42f, syStripe - 2.8f * d, candleStripePaint)
                 }
 
-                // Wick
-                cutLinePaint.color = Color.parseColor("#CBD5E1"); cutLinePaint.strokeWidth = 1.5f * d
-                canvas.drawLine(kx, baseKy - ch, kx, baseKy - ch - 5.5f * d, cutLinePaint)
+                if (candleLit[i]) {
+                    candleSubsurfacePaint.shader = LinearGradient(
+                        kx, baseKy - ch, kx, baseKy - ch * 0.55f,
+                        intArrayOf(Color.argb(170, 255, 185, 60), Color.TRANSPARENT),
+                        null, Shader.TileMode.CLAMP
+                    )
+                    rectF.set(kx - cw * 0.48f, baseKy - ch, kx + cw * 0.48f, baseKy - ch * 0.55f)
+                    canvas.drawRoundRect(rectF, 3.2f * d, 3.2f * d, candleSubsurfacePaint)
+                }
+
+                canvas.drawLine(kx, baseKy - ch, kx + 0.5f * d, baseKy - ch - 5f * d, wickPaint)
 
                 if (candleLit[i]) {
-                    val flick = sin((animTime * 13f + i * 1.7f).toDouble()).toFloat() * 2.2f * d
-                    val fy = baseKy - ch - 14f * d
-                    flamePaint.color = Color.argb(72, 253, 224, 71)
-                    canvas.drawCircle(kx + flick * 0.3f, fy, 19f * d, flamePaint)
-                    flamePaint.color = Color.parseColor("#F59E0B")
-                    rectF.set(kx - 5.4f * d + flick * 0.3f, fy - 10f * d, kx + 5.4f * d + flick * 0.3f, fy + 8.5f * d)
-                    canvas.drawOval(rectF, flamePaint)
-                    flamePaint.color = Color.parseColor("#FEF9C3")
-                    rectF.set(kx - 2.7f * d + flick * 0.2f, fy - 4.5f * d, kx + 2.7f * d + flick * 0.2f, fy + 5.5f * d)
+                    val sway1 = sin((animTime * 11.5f + i * 1.9f).toDouble()).toFloat()
+                    val sway2 = cos((animTime * 19.0f + i * 2.7f).toDouble()).toFloat()
+                    val tipDx = (sway1 * 1.9f + sway2 * 0.7f) * d
+                    val stretch = (1f + 0.08f * sway2)
+                    val flameBaseY = baseKy - ch - 4f * d
+                    val flameH = 19.5f * d * stretch
+                    val flameW = 5.5f * d
+
+                    flamePaint.shader = RadialGradient(
+                        kx + tipDx * 0.35f, flameBaseY - flameH * 0.48f, 23f * d,
+                        intArrayOf(Color.argb(100, 255, 196, 68), Color.argb(35, 251, 146, 60), Color.TRANSPARENT),
+                        floatArrayOf(0f, 0.48f, 1f), Shader.TileMode.CLAMP
+                    )
+                    canvas.drawCircle(kx + tipDx * 0.35f, flameBaseY - flameH * 0.48f, 23f * d, flamePaint)
+                    flamePaint.shader = null
+
+                    flamePath.reset()
+                    flamePath.moveTo(kx, flameBaseY)
+                    flamePath.cubicTo(kx - flameW, flameBaseY - flameH * 0.25f, kx - flameW * 0.65f + tipDx * 0.4f, flameBaseY - flameH * 0.72f, kx + tipDx, flameBaseY - flameH)
+                    flamePath.cubicTo(kx + flameW * 0.65f + tipDx * 0.4f, flameBaseY - flameH * 0.72f, kx + flameW, flameBaseY - flameH * 0.25f, kx, flameBaseY)
+                    flamePath.close()
+                    flamePaint.shader = LinearGradient(
+                        kx, flameBaseY, kx + tipDx, flameBaseY - flameH,
+                        intArrayOf(Color.parseColor("#3B82F6"), Color.parseColor("#F59E0B"), Color.parseColor("#FDE047"), Color.parseColor("#FFFBEB")),
+                        floatArrayOf(0f, 0.22f, 0.62f, 1f), Shader.TileMode.CLAMP
+                    )
+                    canvas.drawPath(flamePath, flamePaint)
+                    flamePaint.shader = null
+
+                    flamePaint.color = Color.argb(235, 255, 253, 232)
+                    rectF.set(kx - 2.1f * d + tipDx * 0.22f, flameBaseY - flameH * 0.62f, kx + 2.1f * d + tipDx * 0.22f, flameBaseY - 2.4f * d)
                     canvas.drawOval(rectF, flamePaint)
                 } else if (candleSmoke[i] in 0.01f..0.99f) {
                     val sm = candleSmoke[i]
-                    val a = ((1f - sm) * 150f).toInt().coerceIn(0, 150)
-                    smokePaint.color = Color.argb(a, 226, 232, 240)
-                    val sy = baseKy - ch - 8f * d - sm * 36f * d
-                    val sx = kx + sin((sm * 8f + i).toDouble()).toFloat() * 7.5f * d
-                    canvas.drawCircle(sx, sy, (3.2f + sm * 5.8f) * d, smokePaint)
+                    if (sm < 0.28f) {
+                        flamePaint.color = Color.argb(((1f - sm / 0.28f) * 235f).toInt(), 251, 146, 60)
+                        canvas.drawCircle(kx + 0.5f * d, baseKy - ch - 5f * d, 2.0f * d, flamePaint)
+                    }
+                    for (puff in 0 until 4) {
+                        val pSm = (sm - puff * 0.11f).coerceIn(0f, 1f)
+                        if (pSm <= 0f) continue
+                        val a = ((1f - pSm) * 115f).toInt().coerceIn(0, 120)
+                        smokePaint.color = Color.argb(a, 226, 232, 240)
+                        val syP = baseKy - ch - 8f * d - pSm * 44f * d
+                        val sxP = kx + sin((pSm * 7.5f + i + puff * 0.9f).toDouble()).toFloat() * (6f + pSm * 9f) * d
+                        canvas.drawCircle(sxP, syP, (2.4f + pSm * 6.4f) * d, smokePaint)
+                    }
                 }
             }
 
-            // 4. Shimmering Silver-Gold Cake Knife (Appears once candles are blown out!)
-            if (allCandlesOut() && slicesCutCount < 6) {
-                val kx = if (knifeDragging) knifeX else (cx + rx * 0.84f + sin(animTime * 2.8f).toFloat() * 5.5f * d)
-                val ky = if (knifeDragging) knifeY else (topCy - 52f * d + cos(animTime * 2.8f).toFloat() * 4.5f * d)
+            // Front berries on Upper Tier Crown (drawn after candles for 3D foreground overlap)
+            if (slicesCutCount == 0) {
+                for (rIdx in 0 until 8) {
+                    val deg = rIdx * 45f + 22.5f
+                    if (deg <= 180f) drawCrownDecorationsOnAngle(canvas, cx, upperTopCy, upperRx, upperRy, deg, rIdx, sc = 0.78f)
+                }
+            }
+
+            // Glowing Golden Slice Cut-Beam flash right through the cake!
+            if (cutBeamAlpha > 0.02f) {
+                cutBeamPaint.color = Color.argb((cutBeamAlpha * 230f).toInt().coerceIn(0, 230), 254, 240, 138)
+                canvas.drawLine(cutBeamX, topCy - 45f * d, cutBeamX, topCy + cakeH + 14f * d, cutBeamPaint)
+            }
+
+            // 5. Mirror-Chrome & Walnut-Handle Patisserie Cake Server Knife
+            if (allCandlesOut() && slicesCutCount < sliceTotal) {
+                val kx = if (knifeDragging) knifeX else (cx + rx * 0.85f + sin(animTime * 2.6f).toFloat() * 5.5f * d)
+                val ky = if (knifeDragging) knifeY else (topCy - 56f * d + cos(animTime * 2.6f).toFloat() * 4.5f * d)
                 canvas.save()
                 canvas.translate(kx, ky)
-                canvas.rotate(if (knifeDragging) -16f else -28f)
+                canvas.rotate(if (knifeDragging) -15f else -27f)
                 knifePath.reset()
-                knifePath.moveTo(-60f * d, 0f)
-                knifePath.quadTo(-20f * d, -10.5f * d, 16f * d, -6f * d)
-                knifePath.lineTo(16f * d, 6f * d)
-                knifePath.lineTo(-60f * d, 4f * d)
+                knifePath.moveTo(-66f * d, 0f)
+                knifePath.quadTo(-22f * d, -11.5f * d, 16f * d, -6.5f * d)
+                knifePath.lineTo(16f * d, 6.2f * d)
+                knifePath.lineTo(-66f * d, 3.8f * d)
                 knifePath.close()
                 canvas.drawPath(knifePath, knifeBladePaint)
-                rectF.set(16f * d, -5.8f * d, 56f * d, 5.8f * d)
-                canvas.drawRoundRect(rectF, 5f * d, 5f * d, knifeHandlePaint)
-                canvas.drawRoundRect(rectF, 5f * d, 5f * d, knifeGoldPaint)
+                canvas.drawLine(-58f * d, -1.5f * d, 14f * d, -4.5f * d, knifeEdgePaint)
+                rectF.set(16f * d, -6.0f * d, 58f * d, 6.0f * d)
+                canvas.drawRoundRect(rectF, 5.5f * d, 5.5f * d, knifeHandlePaint)
+                canvas.drawRoundRect(rectF, 5.5f * d, 5.5f * d, knifeGoldPaint)
                 canvas.restore()
             }
 
-            // 5. Celebratory Sparkles
+            // 6. Fountain Sparkler Micro-Sparks + Party Popper Confetti
             for (i in 0 until spMax) {
                 val lf = spLife[i]
                 if (lf <= 0f) continue
-                val a = (255f * (lf / 1.1f).coerceIn(0f, 1f)).toInt()
+                val ratio = (lf / spMaxLife[i]).coerceIn(0f, 1f)
+                val a = (255f * ratio).toInt().coerceIn(0, 255)
                 val col = spCol[i]
                 sparkPaint.color = Color.argb(a, Color.red(col), Color.green(col), Color.blue(col))
-                canvas.drawCircle(spX[i], spY[i], 2.6f * d, sparkPaint)
+                if (spIsConf[i]) {
+                    rectF.set(spX[i] - 3.6f * d, spY[i] - 1.8f * d, spX[i] + 3.6f * d, spY[i] + 1.8f * d)
+                    canvas.drawRect(rectF, sparkPaint)
+                } else {
+                    canvas.drawCircle(spX[i], spY[i], spRad[i] * (0.4f + 0.6f * ratio), sparkPaint)
+                }
+            }
+
+            // 7. Playful Flying Sweet-Bite Toast Floating Upward
+            if (biteAnimProg < 1f && biteBannerText.isNotBlank()) {
+                val a = ((1f - biteAnimProg) * 255f).toInt().coerceIn(0, 255)
+                biteToastPaint.alpha = a
+                canvas.drawText(biteBannerText, biteStartX, biteStartY - 62f * d - biteAnimProg * 68f * d, biteToastPaint)
             }
 
             val hintTxt = when {
-                !allCandlesOut() -> "Swipe across the candles to blow them out"
-                slicesCutCount == 0 -> "Drag knife down across the cake to cut together"
-                slicesCutCount < 6 -> "Keep slicing (${slicesCutCount}/6) • Tap any cut slice to share"
-                else -> "All 6/6 slices cut! Tap any slice to share in chat"
+                !sparklersActive && !allCandlesOut() -> "Ignite Sparklers or swipe across the 7 candles to blow them out"
+                !allCandlesOut() -> "Swipe across the 7 glowing candles to blow them out together"
+                slicesCutCount == 0 -> "Drag the cake knife down to slice our 8-piece cake!"
+                slicesCutCount < sliceTotal -> "Keep slicing ($slicesCutCount/$sliceTotal) • Tap any cut slice to Feed a Bite!"
+                else -> "All 8/8 slices cut! Feed a bite or fire the Party Popper 🎉"
             }
-            canvas.drawText(hintTxt, cx, topCy + cakeH + ry * 1.72f, hintPaint)
+            canvas.drawText(hintTxt, cx, footY + 38f * d, hintPaint)
         }
     }
 
-    // ================= MAIN 4-ACT LIVE SHOW DIALOG (CLEAN STORIES-STYLE SIDE-SCREEN TAP NAV!) =================
+    // ================= ACT 7: GRAND 5-MINUTE PARTY FINALE CONFETTI & CELEBRATION BACKDROP =================
+
+    private class BirthdayFinaleConfettiView(ctx: Context) : View(ctx) {
+        private val d = resources.displayMetrics.density
+        private val rng = java.util.Random(999L)
+        private val maxP = 180
+        private val px = FloatArray(maxP)
+        private val py = FloatArray(maxP)
+        private val vx = FloatArray(maxP)
+        private val vy = FloatArray(maxP)
+        private val rot = FloatArray(maxP)
+        private val vRot = FloatArray(maxP)
+        private val col = IntArray(maxP)
+        private val bgPaint = Paint()
+        private val cPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val rectF = RectF()
+        private var lastMs = System.currentTimeMillis()
+        private var active = true
+
+        private val palette = intArrayOf(
+            Color.parseColor("#FEF08A"), Color.parseColor("#F59E0B"),
+            Color.parseColor("#F472B6"), Color.parseColor("#38BDF8"),
+            Color.parseColor("#C084FC"), Color.WHITE
+        )
+
+        private val ticker = object : Runnable {
+            override fun run() {
+                if (!active) return
+                val now = System.currentTimeMillis()
+                val dt = ((now - lastMs).coerceIn(8L, 35L)) / 1000f
+                lastMs = now
+                val w = width.toFloat().coerceAtLeast(1f)
+                val h = height.toFloat().coerceAtLeast(1f)
+                for (i in 0 until maxP) {
+                    px[i] += vx[i] * dt
+                    py[i] += vy[i] * dt
+                    vx[i] *= 0.992f
+                    vy[i] = (vy[i] + 38f * d * dt).coerceAtMost(125f * d)
+                    rot[i] += vRot[i] * dt
+                    if (py[i] > h + 20f * d) {
+                        px[i] = rng.nextFloat() * w
+                        py[i] = -18f * d - rng.nextFloat() * 40f * d
+                        vx[i] = (rng.nextFloat() - 0.5f) * 32f * d
+                        vy[i] = (34f + rng.nextFloat() * 54f) * d
+                    }
+                }
+                postInvalidateOnAnimation()
+                postOnAnimation(this)
+            }
+        }
+
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            super.onSizeChanged(w, h, oldw, oldh)
+            if (w <= 0 || h <= 0) return
+            bgPaint.shader = RadialGradient(
+                w * 0.5f, h * 0.36f, h * 0.78f,
+                intArrayOf(Color.parseColor("#211635"), Color.parseColor("#0D0F22"), Color.parseColor("#04060E")),
+                floatArrayOf(0f, 0.54f, 1f), Shader.TileMode.CLAMP
+            )
+            for (i in 0 until maxP) {
+                px[i] = rng.nextFloat() * w
+                py[i] = rng.nextFloat() * h
+                vx[i] = (rng.nextFloat() - 0.5f) * 28f * d
+                vy[i] = (28f + rng.nextFloat() * 55f) * d
+                rot[i] = rng.nextFloat() * 360f
+                vRot[i] = (rng.nextFloat() - 0.5f) * 260f
+                col[i] = palette[i % palette.size]
+            }
+        }
+
+        fun fireCannonBlast() {
+            val w = width.toFloat().coerceAtLeast(300f)
+            val h = height.toFloat().coerceAtLeast(500f)
+            for (i in 0 until maxP) {
+                val fromLeft = i % 2 == 0
+                px[i] = if (fromLeft) w * 0.08f else w * 0.92f
+                py[i] = h * 0.82f
+                val ang = if (fromLeft) (-1.15f + rng.nextFloat() * 0.65f) else (-2.65f + rng.nextFloat() * 0.65f)
+                val spd = (190f + rng.nextFloat() * 260f) * d
+                vx[i] = cos(ang) * spd
+                vy[i] = sin(ang) * spd
+            }
+        }
+
+        override fun onAttachedToWindow() {
+            super.onAttachedToWindow()
+            active = true
+            lastMs = System.currentTimeMillis()
+            postOnAnimation(ticker)
+        }
+
+        override fun onDetachedFromWindow() {
+            super.onDetachedFromWindow()
+            active = false
+            removeCallbacks(ticker)
+        }
+
+        override fun onVisibilityChanged(changedView: View, visibility: Int) {
+            super.onVisibilityChanged(changedView, visibility)
+            if (visibility != VISIBLE) removeCallbacks(ticker)
+            else if (active) postOnAnimation(ticker)
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val w = width.toFloat(); val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+            canvas.drawRect(0f, 0f, w, h, bgPaint)
+            for (i in 0 until maxP) {
+                cPaint.color = col[i]
+                cPaint.alpha = 205
+                canvas.save()
+                canvas.translate(px[i], py[i])
+                canvas.rotate(rot[i])
+                rectF.set(-4.0f * d, -1.9f * d, 4.0f * d, 1.9f * d)
+                canvas.drawRect(rectF, cPaint)
+                canvas.restore()
+            }
+        }
+    }
+
+    // ================= MAIN 7-ACT 5-MINUTE GRAND BIRTHDAY PARTY DIALOG =================
 
     @SuppressLint("SetTextI18n", "ClickableViewAccessibility")
     internal fun launchBirthdayCelebrationShow(
@@ -1994,13 +4024,14 @@ internal object NovaBirthdaySurpriseEngine {
         val d = activity.resources.displayMetrics.density
         fun dp(v: Int) = (v * d).toInt()
         val cfg = payload.config
+        val totalStages = 7 // 0=Countdown, 1=Fireworks(4 Chapters), 2=WishCard, 3=SkyLanterns, 4=BalloonPop, 5=MegaCake, 6=Finale
 
         val showDlg = Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
         showDlg.setCancelable(false)
 
         val root = FrameLayout(activity).apply {
             layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-            setBackgroundColor(Color.parseColor("#040712"))
+            setBackgroundColor(Color.parseColor("#04060E"))
         }
 
         val stageHost = FrameLayout(activity).apply {
@@ -2009,17 +4040,29 @@ internal object NovaBirthdaySurpriseEngine {
         root.addView(stageHost)
 
         val audioCtrl = BirthdaySoftAudioController(activity.applicationContext, cfg.songStreamUrl, cfg.beatDropSec)
+        val partyStartUptimeMs = System.currentTimeMillis()
         var showActive = true
         var memoryCommitted = false
+        var fireworksTappedCount = 0
+        var lanternsReleasedCount = 0
+        var balloonsPoppedCount = 0
         var slicesCutFinal = 0
-        var sharedSlicesFinal = 0
-        var currentCakeView: BirthdayCoopCakeView? = null
-        var coopStatusPill: TextView? = null
-        var coopBannerTv: TextView? = null
-        var activeStageIdx = 0 // 0=Countdown, 1=Fireworks, 2=GiftCard, 3=Cake
+        var bitesSharedFinal = 0
+
+        var activeStageIdx = 0
         var activeCountdownAnim: ValueAnimator? = null
         var activeFireworksNextTask: Runnable? = null
         var activeFireworksView: BirthdayFireworksCanvasView? = null
+        var activeLanternView: BirthdaySkyLanternsView? = null
+        var activeBalloonView: BirthdayBalloonPopPartyView? = null
+        var activeCakeView: BirthdayCoopCakeView? = null
+        var activeFinaleView: BirthdayFinaleConfettiView? = null
+
+        var coopStatusPill: TextView? = null
+        var coopBannerTv: TextView? = null
+        var lanternCoopTv: TextView? = null
+        var balloonCountTv: TextView? = null
+        var balloonCoopTv: TextView? = null
 
         fun applyChatBlur(radiusPx: Float) {
             if (blurTargetView == null) return
@@ -2035,7 +4078,17 @@ internal object NovaBirthdaySurpriseEngine {
             }
         }
 
-        // Ultra-Clean Instagram/WhatsApp Stories Top Bar: 4 Hairline Progress Bars + Discreet Mute & Close (ZERO clunky pills!)
+        val stageTitles = arrayOf(
+            "Act 1 • Countdown",
+            "Act 2 • Sky Fireworks",
+            "Act 3 • Wish Card",
+            "Act 4 • Wish Lanterns",
+            "Act 5 • Balloon Pop",
+            "Act 6 • Mega Cake Cut",
+            "Act 7 • Party Finale"
+        )
+
+        // Ultra-Clean 7-Segment Stories Top Bar + Live 05:00 Party Clock + Mute/Close
         val topContainer = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), dp(36), dp(12), dp(6))
@@ -2043,32 +4096,21 @@ internal object NovaBirthdaySurpriseEngine {
         }
         val progressRow = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(3)).apply { bottomMargin = dp(10) }
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(3)).apply { bottomMargin = dp(8) }
         }
-        val progressSegViews = Array(4) { idx ->
+        val progressSegViews = Array(totalStages) { idx ->
             View(activity).apply {
                 layoutParams = LinearLayout.LayoutParams(0, dp(3), 1f).apply {
-                    if (idx < 3) marginEnd = dp(5)
+                    if (idx < totalStages - 1) marginEnd = dp(4)
                 }
                 background = GradientDrawable().apply {
                     cornerRadius = dp(2).toFloat()
-                    setColor(Color.argb(72, 255, 255, 255))
+                    setColor(Color.argb(68, 255, 255, 255))
                 }
             }
         }
         for (sv in progressSegViews) progressRow.addView(sv)
         topContainer.addView(progressRow)
-
-        fun syncStoryProgressBars(stageIdx: Int) {
-            for (i in 0..3) {
-                val col = when {
-                    i < stageIdx -> Color.argb(235, 253, 224, 71)
-                    i == stageIdx -> Color.WHITE
-                    else -> Color.argb(64, 255, 255, 255)
-                }
-                (progressSegViews[i].background as? GradientDrawable)?.setColor(col)
-            }
-        }
 
         val miniControlsRow = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -2076,8 +4118,8 @@ internal object NovaBirthdaySurpriseEngine {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
         val tvSubtleTag = TextView(activity).apply {
-            text = if (payload.isPreview) "Preview  •  Tap sides" else "Live Together  •  Tap sides"
-            setTextColor(Color.argb(175, 226, 232, 240))
+            text = "Act 1 • Countdown  •  00:00 / 05:00"
+            setTextColor(Color.argb(215, 241, 245, 249))
             textSize = 10.6f; setTypeface(null, Typeface.BOLD)
             setPadding(dp(4), 0, 0, 0)
         }
@@ -2086,7 +4128,7 @@ internal object NovaBirthdaySurpriseEngine {
             setPadding(dp(7), dp(7), dp(7), dp(7))
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(Color.argb(95, 10, 14, 24))
+                setColor(Color.argb(115, 10, 14, 24))
             }
             setImageDrawable(FzGlyph("volume", Color.WHITE))
             setOnClickListener {
@@ -2100,7 +4142,7 @@ internal object NovaBirthdaySurpriseEngine {
             setPadding(dp(7), dp(7), dp(7), dp(7))
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(Color.argb(95, 10, 14, 24))
+                setColor(Color.argb(115, 10, 14, 24))
             }
             setImageDrawable(FzGlyph("close", Color.WHITE))
         }
@@ -2110,29 +4152,104 @@ internal object NovaBirthdaySurpriseEngine {
         miniControlsRow.addView(btnCloseX)
         topContainer.addView(miniControlsRow)
 
+        fun formatElapsedClock(): String {
+            val sec = ((System.currentTimeMillis() - partyStartUptimeMs) / 1000L).coerceAtLeast(0L)
+            return String.format(Locale.ENGLISH, "%02d:%02d", sec / 60L, sec % 60L)
+        }
+
+        fun syncStoryProgressBars(stageIdx: Int) {
+            for (i in 0 until totalStages) {
+                val col = when {
+                    i < stageIdx -> Color.argb(235, 253, 224, 71)
+                    i == stageIdx -> Color.WHITE
+                    else -> Color.argb(60, 255, 255, 255)
+                }
+                (progressSegViews[i].background as? GradientDrawable)?.setColor(col)
+            }
+            val title = stageTitles[stageIdx.coerceIn(0, totalStages - 1)]
+            val prefix = if (payload.isPreview) "Preview • " else ""
+            tvSubtleTag.text = "$prefix$title  •  ${formatElapsedClock()} / 05:00"
+        }
+
+        val partyClockTicker = object : Runnable {
+            override fun run() {
+                if (!showActive) return
+                syncStoryProgressBars(activeStageIdx)
+                mainHandler.postDelayed(this, 1000L)
+            }
+        }
+        mainHandler.postDelayed(partyClockTicker, 1000L)
+
+        // Live Co-op Sync Listener for ALL 7 Party Acts!
         val coopListener: (CoopSyncEvent) -> Unit = { ev ->
             if (showActive && ev.sessionId == payload.sessionId) {
                 when (ev.action) {
-                    "CANDLE" -> {
-                        currentCakeView?.extinguishCandleExternal(ev.index)
+                    "SKY_BURST" -> {
+                        val xn = (ev.index / 1000) / 100f
+                        val yn = (ev.index % 1000) / 100f
+                        fireworksTappedCount++
+                        activeFireworksView?.launchInteractiveBurstAt(xn, yn)
+                    }
+                    "LANTERN" -> {
+                        lanternsReleasedCount++
+                        activeLanternView?.spawnWishLantern(ev.extraText.ifBlank { "Birthday Wish ✨" })
+                        lanternCoopTv?.let { tv ->
+                            tv.text = "${ev.actorName} released a wish lantern: \"${ev.extraText.take(22)}\" 🏮"
+                            tv.visibility = View.VISIBLE
+                        }
+                    }
+                    "BALLOON" -> {
+                        activeBalloonView?.popBalloonAt(ev.index, fromRemote = true)
+                        balloonsPoppedCount = activeBalloonView?.popCount() ?: (balloonsPoppedCount + 1)
+                        balloonCountTv?.text = "$balloonsPoppedCount / 12 Surprise Balloons Popped!"
+                        balloonCoopTv?.let { tv ->
+                            tv.text = "${ev.actorName} popped a surprise balloon! 🎈✨"
+                            tv.visibility = View.VISIBLE
+                        }
+                    }
+                    "SPARKLER" -> {
+                        activeCakeView?.igniteSparklers(fromRemote = true)
                         coopBannerTv?.let { tv ->
-                            tv.text = "${ev.actorName} blew out a candle ✨"
+                            tv.text = "${ev.actorName} lit the Golden Cake Sparklers! ✨"
+                            tv.visibility = View.VISIBLE
+                        }
+                    }
+                    "CANDLE" -> {
+                        activeCakeView?.extinguishCandleExternal(ev.index)
+                        coopBannerTv?.let { tv ->
+                            tv.text = "${ev.actorName} blew out candle #${ev.index + 1} 🕯️"
                             tv.visibility = View.VISIBLE
                         }
                     }
                     "SLICE" -> {
-                        currentCakeView?.applyRemoteSlice(ev.index)
-                        slicesCutFinal = currentCakeView?.slicesCutCount ?: slicesCutFinal
-                        coopStatusPill?.text = "Cut Together • $slicesCutFinal/6 Slices"
+                        activeCakeView?.applyRemoteSlice(ev.index)
+                        slicesCutFinal = activeCakeView?.slicesCutCount ?: slicesCutFinal
+                        coopStatusPill?.text = "Cut Together • $slicesCutFinal/8 Slices"
                         coopBannerTv?.let { tv ->
                             tv.text = "${ev.actorName} sliced piece #${ev.index + 1} 🎂"
                             tv.visibility = View.VISIBLE
                         }
                     }
-                    "SHARE_SLICE" -> {
-                        sharedSlicesFinal++
+                    "FEED_BITE" -> {
+                        bitesSharedFinal++
+                        activeCakeView?.triggerFeedBiteAnim("${ev.actorName} fed you a sweet bite! 🍰💖")
                         coopBannerTv?.let { tv ->
-                            tv.text = "${ev.actorName} shared slice #${ev.index + 1} with you!"
+                            tv.text = "${ev.actorName} fed you a bite of Slice #${ev.index + 1}! 🍰💖"
+                            tv.visibility = View.VISIBLE
+                        }
+                    }
+                    "TOAST_POP" -> {
+                        activeCakeView?.firePartyPopperToast()
+                        activeFinaleView?.fireCannonBlast()
+                        coopBannerTv?.let { tv ->
+                            tv.text = "${ev.actorName} popped the Golden Party Cannon! 🎉"
+                            tv.visibility = View.VISIBLE
+                        }
+                    }
+                    "SHARE_SLICE" -> {
+                        bitesSharedFinal++
+                        coopBannerTv?.let { tv ->
+                            tv.text = "${ev.actorName} shared slice #${ev.index + 1} in chat! 🍰"
                             tv.visibility = View.VISIBLE
                         }
                     }
@@ -2148,172 +4265,547 @@ internal object NovaBirthdaySurpriseEngine {
             activeFireworksNextTask = null
             activeFireworksView?.stopShow()
             activeFireworksView = null
+            activeLanternView = null
+            activeBalloonView = null
+            activeCakeView = null
+            activeFinaleView = null
         }
 
         fun finishAndDismiss(commitMemory: Boolean) {
             if (!showActive) return
             showActive = false
+            mainHandler.removeCallbacks(partyClockTicker)
             stopStageTimers()
             activeCoopListeners.remove(coopListener)
             audioCtrl.release()
             applyChatBlur(0f)
             if (commitMemory && !memoryCommitted) {
                 memoryCommitted = true
-                commitAnnualMemoryCard(activity, friend, payload, slicesCutFinal, sharedSlicesFinal)
+                commitAnnualMemoryCard(activity, friend, payload, slicesCutFinal, bitesSharedFinal, lanternsReleasedCount, balloonsPoppedCount)
             }
             root.animate().alpha(0f).setDuration(240L).withEndAction {
                 try { showDlg.dismiss() } catch (_: Throwable) {}
             }.start()
         }
-        btnCloseX.setOnClickListener { finishAndDismiss(commitMemory = (activeStageIdx >= 3)) }
+        btnCloseX.setOnClickListener { finishAndDismiss(commitMemory = (activeStageIdx >= 5)) }
 
         lateinit var goToStage: (Int) -> Unit
 
-        // ---- ACT 4: LIVE CO-OP 6-SLICE CAKE STAGE ----
+        // ---- ACT 7: GRAND 5-MINUTE PARTY FINALE & KEEPSAKE CERTIFICATE ----
+        fun enterFinaleStage() {
+            if (!showActive) return
+            stopStageTimers()
+            activeStageIdx = 6
+            syncStoryProgressBars(6)
+            stageHost.removeAllViews()
+
+            val wrap = FrameLayout(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                alpha = 0f
+            }
+            val confettiBg = BirthdayFinaleConfettiView(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+            }
+            activeFinaleView = confettiBg
+            wrap.addView(confettiBg)
+
+            val content = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(dp(22), dp(92), dp(22), dp(28))
+                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+            }
+
+            val certCard = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(Color.parseColor("#E81D182C"), Color.parseColor("#EE0E101D"))
+                ).apply {
+                    cornerRadius = dp(24).toFloat()
+                    setStroke((1.6f * d).toInt(), Color.parseColor("#F5D67B"))
+                }
+                setPadding(dp(20), dp(22), dp(20), dp(20))
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(18)
+                }
+            }
+
+            certCard.addView(TextView(activity).apply {
+                text = "✦  OFFICIAL PARTY KEEPSAKE  •  ${payload.year}  ✦"
+                setTextColor(Color.parseColor("#F5D67B")); textSize = 10.4f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.18f
+                gravity = Gravity.CENTER
+            })
+            certCard.addView(TextView(activity).apply {
+                text = "Happy Birthday,\n${cfg.partnerName}!"
+                setTextColor(Color.WHITE); textSize = 26f; typeface = Typeface.create("serif", Typeface.BOLD_ITALIC)
+                gravity = Gravity.CENTER; setPadding(0, dp(10), 0, dp(6))
+            })
+            certCard.addView(TextView(activity).apply {
+                text = "Celebrated together on ${formatBirthdayDate(cfg.day, cfg.month)}, ${payload.year}"
+                setTextColor(Color.parseColor("#CBD5E1")); textSize = 12f; gravity = Gravity.CENTER
+                setPadding(0, 0, 0, dp(14))
+            })
+
+            fun addStatRow(label: String, value: String) {
+                val r = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(Color.argb(46, 255, 255, 255)) }
+                    setPadding(dp(12), dp(8), dp(12), dp(8))
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(7) }
+                }
+                r.addView(TextView(activity).apply {
+                    text = label; setTextColor(Color.parseColor("#E2E8F0")); textSize = 12.2f
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                r.addView(TextView(activity).apply {
+                    text = value; setTextColor(Color.parseColor("#FEF08A")); textSize = 12.6f; setTypeface(null, Typeface.BOLD)
+                })
+                certCard.addView(r)
+            }
+            addStatRow("Party Duration", formatElapsedClock())
+            addStatRow("Sky Fireworks Fired", "${14 + fireworksTappedCount} Shells")
+            addStatRow("Wish Lanterns Released", "${lanternsReleasedCount.coerceAtLeast(1)} Glowing")
+            addStatRow("Surprise Balloons Popped", "$balloonsPoppedCount / 12")
+            addStatRow("Mega Cake Cut & Bites", "$slicesCutFinal/8 Slices • $bitesSharedFinal Bites")
+
+            content.addView(certCard)
+
+            val btnRow = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            }
+            val btnCannon = TextView(activity).apply {
+                text = "🎉 Confetti"
+                setTextColor(Color.parseColor("#FEF08A")); textSize = 12.8f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(16).toFloat()
+                    setColor(Color.parseColor("#26F5D67B"))
+                    setStroke(dp(1), Color.parseColor("#88F5D67B"))
+                }
+                setPadding(dp(16), dp(13), dp(16), dp(13))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(10) }
+                setOnClickListener {
+                    it.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                    confettiBg.fireCannonBlast()
+                    broadcastCoopAction(activity, friend.uid, payload.sessionId, "TOAST_POP", 1, payload.isPreview)
+                }
+            }
+            val btnFinish = TextView(activity).apply {
+                text = if (payload.isPreview) "End Party Preview ✨" else "Save Birthday Memory ✨"
+                setTextColor(Color.parseColor("#0B0F1A")); textSize = 13.4f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.LEFT_RIGHT,
+                    intArrayOf(Color.parseColor("#FEF08A"), Color.parseColor("#F59E0B"))
+                ).apply { cornerRadius = dp(16).toFloat() }
+                setPadding(dp(18), dp(13), dp(18), dp(13))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                setOnClickListener { finishAndDismiss(commitMemory = true) }
+            }
+            btnRow.addView(btnCannon); btnRow.addView(btnFinish)
+            content.addView(btnRow)
+
+            wrap.addView(content)
+            stageHost.addView(wrap)
+            confettiBg.post { confettiBg.fireCannonBlast() }
+            wrap.animate().alpha(1f).setDuration(380L).start()
+        }
+
+        // ---- ACT 6: MEGA TWO-TIER 3D CAKE CUTTING CEREMONY ----
         fun enterCakeStage() {
             if (!showActive) return
             stopStageTimers()
-            activeStageIdx = 3
-            syncStoryProgressBars(3)
+            activeStageIdx = 5
+            syncStoryProgressBars(5)
             stageHost.removeAllViews()
 
             val cakeWrap = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
-                background = GradientDrawable(
-                    GradientDrawable.Orientation.TOP_BOTTOM,
-                    intArrayOf(Color.parseColor("#FF0B1022"), Color.parseColor("#FF060814"), Color.parseColor("#FF04060E"))
-                )
-                setPadding(dp(16), dp(88), dp(16), dp(26))
+                setBackgroundColor(Color.parseColor("#04050B"))
+                setPadding(dp(14), dp(82), dp(14), dp(20))
                 layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
                 alpha = 0f
             }
 
             cakeWrap.addView(TextView(activity).apply {
-                text = "CUT TOGETHER • ${cfg.partnerName.uppercase(Locale.ENGLISH)}"
-                setTextColor(Color.parseColor("#F5D67B")); textSize = 11.4f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.16f
+                text = "GRAND CAKE CEREMONY  •  ${cfg.partnerName.uppercase(Locale.ENGLISH)}"
+                setTextColor(Color.parseColor("#F5D67B")); textSize = 11.2f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.16f
                 gravity = Gravity.CENTER
             })
 
             val pill = TextView(activity).apply {
-                text = "Step 1: Blow Out Candles Together"
-                setTextColor(Color.WHITE); textSize = 15.2f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
-                setPadding(0, dp(4), 0, dp(4))
+                text = "Step 1: Light Sparklers & Blow 7 Candles"
+                setTextColor(Color.WHITE); textSize = 15.2f; typeface = Typeface.create("serif", Typeface.BOLD); gravity = Gravity.CENTER
+                setPadding(0, dp(3), 0, dp(3))
             }
             coopStatusPill = pill
             cakeWrap.addView(pill)
 
             val banner = TextView(activity).apply {
                 text = ""
-                setTextColor(Color.parseColor("#7DD3FC")); textSize = 11.6f; setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#7DD3FC")); textSize = 11.4f; setTypeface(null, Typeface.BOLD)
                 gravity = Gravity.CENTER
                 visibility = View.INVISIBLE
-                setPadding(dp(12), dp(3), dp(12), dp(3))
+                setPadding(dp(12), dp(2), dp(12), dp(2))
             }
             coopBannerTv = banner
             cakeWrap.addView(banner)
 
             lateinit var btnPrimaryCake: TextView
-            lateinit var btnShareSlice: TextView
+            lateinit var btnSecondaryCake: TextView
+            lateinit var btnPopperCake: TextView
             var lastTappedSlice = 0
 
             val cakeView = BirthdayCoopCakeView(
                 ctx = activity,
                 partnerName = cfg.partnerName,
+                onSparklersLit = {
+                    broadcastCoopAction(activity, friend.uid, payload.sessionId, "SPARKLER", 1, payload.isPreview)
+                    banner.text = "Twin Golden Fountain Sparklers Ignited! ✨"
+                    banner.visibility = View.VISIBLE
+                    btnSecondaryCake.text = "Blow 7 Candles"
+                },
                 onCandleBlown = { idx ->
                     broadcastCoopAction(activity, friend.uid, payload.sessionId, "CANDLE", idx, payload.isPreview)
-                    if (currentCakeView?.allCandlesOut() == true) {
-                        pill.text = "Step 2: Slice Cake Together (0/6)"
-                        btnPrimaryCake.text = "Slice Piece #1"
+                    if (activeCakeView?.allCandlesOut() == true) {
+                        pill.text = "Step 2: Slice Our 8-Piece Cake (0/8)"
+                        btnPrimaryCake.text = "Slice Piece #1 🔪"
+                        btnSecondaryCake.text = "🎉 Popper"
                     }
                 },
                 onSliceCut = { sliceIdx ->
-                    slicesCutFinal = currentCakeView?.slicesCutCount ?: (sliceIdx + 1)
+                    slicesCutFinal = activeCakeView?.slicesCutCount ?: (sliceIdx + 1)
                     lastTappedSlice = sliceIdx
                     broadcastCoopAction(activity, friend.uid, payload.sessionId, "SLICE", sliceIdx, payload.isPreview)
-                    pill.text = "Cut Together • $slicesCutFinal/6 Slices"
-                    btnShareSlice.visibility = View.VISIBLE
-                    btnShareSlice.text = "Share Slice #${sliceIdx + 1}"
-                    if (slicesCutFinal >= 6) {
-                        btnPrimaryCake.text = if (payload.isPreview) "End Preview" else "Save Birthday Memory ✨"
+                    pill.text = "Cut Together • $slicesCutFinal/8 Slices"
+                    btnSecondaryCake.text = "🍰 Feed Bite #${sliceIdx + 1}"
+                    btnPopperCake.visibility = View.VISIBLE
+                    if (slicesCutFinal >= 8) {
+                        btnPrimaryCake.text = "Grand Finale →"
                     } else {
-                        btnPrimaryCake.text = "Slice Piece #${slicesCutFinal + 1}"
+                        btnPrimaryCake.text = "Slice Piece #${slicesCutFinal + 1} 🔪"
                     }
                 },
                 onSliceTapped = { sliceIdx ->
                     lastTappedSlice = sliceIdx
-                    btnShareSlice.visibility = View.VISIBLE
-                    btnShareSlice.text = "Share Slice #${sliceIdx + 1}"
-                    banner.text = "Selected Slice #${sliceIdx + 1} — tap Share Slice!"
+                    btnSecondaryCake.text = "🍰 Feed Bite #${sliceIdx + 1}"
+                    banner.text = "Lifted Slice #${sliceIdx + 1} onto Gold Plate — Feed a Bite!"
                     banner.visibility = View.VISIBLE
                 }
             ).apply {
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
             }
-            currentCakeView = cakeView
+            activeCakeView = cakeView
             cakeWrap.addView(cakeView)
 
             val btnRow = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    topMargin = dp(8)
+                    topMargin = dp(6)
                 }
             }
 
-            btnShareSlice = TextView(activity).apply {
-                text = "Share Slice #1"
-                setTextColor(Color.parseColor("#FDE68A")); textSize = 12.8f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+            btnSecondaryCake = TextView(activity).apply {
+                text = "✨ Sparklers"
+                setTextColor(Color.parseColor("#FDE68A")); textSize = 12.2f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
                 background = GradientDrawable().apply {
-                    cornerRadius = dp(18).toFloat()
-                    setColor(Color.parseColor("#22F5D67B"))
+                    cornerRadius = dp(16).toFloat()
+                    setColor(Color.parseColor("#24F5D67B"))
                     setStroke(dp(1), Color.parseColor("#88F5D67B"))
                 }
-                setPadding(dp(16), dp(12), dp(16), dp(12))
-                visibility = View.GONE
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(10) }
+                setPadding(dp(13), dp(11), dp(13), dp(11))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(7) }
                 setOnClickListener {
-                    sharedSlicesFinal++
-                    broadcastCoopAction(activity, friend.uid, payload.sessionId, "SHARE_SLICE", lastTappedSlice, payload.isPreview)
-                    if (!payload.isPreview) {
-                        NovaChatEngine.sendDirectMessageToFriend(
-                            ctx = activity,
-                            friend = friend,
-                            text = "Shared Birthday Cake Slice #${lastTappedSlice + 1} with you! 🎂✨"
-                        )
+                    val cv = activeCakeView ?: return@setOnClickListener
+                    when {
+                        !cv.sparklersActive -> cv.igniteSparklers(fromRemote = false)
+                        !cv.allCandlesOut() -> cv.extinguishAllCandlesLocal()
+                        cv.slicesCutCount > 0 -> {
+                            bitesSharedFinal++
+                            cv.triggerFeedBiteAnim("Fed Slice #${lastTappedSlice + 1} to ${cfg.partnerName}! 🍰💖")
+                            broadcastCoopAction(activity, friend.uid, payload.sessionId, "FEED_BITE", lastTappedSlice, payload.isPreview)
+                            if (!payload.isPreview) {
+                                NovaChatEngine.sendDirectMessageToFriend(
+                                    ctx = activity,
+                                    friend = friend,
+                                    text = "Fed you a sweet bite of Birthday Cake Slice #${lastTappedSlice + 1}! 🍰✨"
+                                )
+                            }
+                            banner.text = "Fed a sweet bite of Slice #${lastTappedSlice + 1} to ${cfg.partnerName}! 🍰💖"
+                            banner.visibility = View.VISIBLE
+                        }
+                        else -> {
+                            cv.firePartyPopperToast()
+                            broadcastCoopAction(activity, friend.uid, payload.sessionId, "TOAST_POP", 1, payload.isPreview)
+                        }
                     }
-                    banner.text = "Shared Slice #${lastTappedSlice + 1} in chat! ✨"
+                }
+            }
+
+            btnPopperCake = TextView(activity).apply {
+                text = "🎉"
+                setTextColor(Color.WHITE); textSize = 14f; gravity = Gravity.CENTER
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(16).toFloat()
+                    setColor(Color.parseColor("#28EC4899"))
+                    setStroke(dp(1), Color.parseColor("#88F472B6"))
+                }
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                visibility = View.GONE
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(7) }
+                setOnClickListener {
+                    activeCakeView?.firePartyPopperToast()
+                    broadcastCoopAction(activity, friend.uid, payload.sessionId, "TOAST_POP", 1, payload.isPreview)
+                    banner.text = "Golden Party Popper Fired! 🎉✨"
                     banner.visibility = View.VISIBLE
                 }
             }
 
             btnPrimaryCake = TextView(activity).apply {
-                text = "Blow All Candles"
-                setTextColor(Color.parseColor("#0B0F1A")); textSize = 13.4f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                text = "Blow 7 Candles 🕯️"
+                setTextColor(Color.parseColor("#0B0F1A")); textSize = 13.0f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
                 background = GradientDrawable(
                     GradientDrawable.Orientation.LEFT_RIGHT,
-                    intArrayOf(Color.parseColor("#FDE047"), Color.parseColor("#F59E0B"))
-                ).apply { cornerRadius = dp(18).toFloat() }
-                setPadding(dp(20), dp(12), dp(20), dp(12))
+                    intArrayOf(Color.parseColor("#FEF08A"), Color.parseColor("#D4AF37"))
+                ).apply { cornerRadius = dp(16).toFloat() }
+                setPadding(dp(16), dp(11), dp(16), dp(11))
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 setOnClickListener {
-                    val cv = currentCakeView ?: return@setOnClickListener
+                    val cv = activeCakeView ?: return@setOnClickListener
                     when {
                         !cv.allCandlesOut() -> cv.extinguishAllCandlesLocal()
-                        cv.slicesCutCount < 6 -> cv.cutNextSliceLocal()
-                        else -> finishAndDismiss(commitMemory = true)
+                        cv.slicesCutCount < cv.sliceTotal -> cv.cutNextSliceLocal()
+                        else -> goToStage(6)
                     }
                 }
             }
-            btnRow.addView(btnShareSlice)
+            btnRow.addView(btnSecondaryCake)
+            btnRow.addView(btnPopperCake)
             btnRow.addView(btnPrimaryCake)
             cakeWrap.addView(btnRow)
 
             stageHost.addView(cakeWrap)
-            cakeWrap.animate().alpha(1f).setDuration(320L).start()
+            cakeWrap.animate().alpha(1f).setDuration(360L).start()
         }
 
-        // ---- ACT 3: PRO 3D TANGIBLE LUXURY GIFT CARD STAGE ----
+        // ---- ACT 5: BALLOON POP SURPRISE PARTY ----
+        fun enterBalloonStage() {
+            if (!showActive) return
+            stopStageTimers()
+            activeStageIdx = 4
+            syncStoryProgressBars(4)
+            stageHost.removeAllViews()
+
+            val wrap = FrameLayout(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                alpha = 0f
+            }
+
+            lateinit var tvCount: TextView
+            lateinit var tvCoop: TextView
+            val balloonView = BirthdayBalloonPopPartyView(activity) { idx, blessing ->
+                balloonsPoppedCount = activeBalloonView?.popCount() ?: (balloonsPoppedCount + 1)
+                tvCount.text = "$balloonsPoppedCount / 12 Surprise Balloons Popped!"
+                tvCoop.text = "Unlocked: $blessing"
+                tvCoop.visibility = View.VISIBLE
+                broadcastCoopAction(activity, friend.uid, payload.sessionId, "BALLOON", idx, payload.isPreview, blessing)
+            }.apply {
+                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+            }
+            activeBalloonView = balloonView
+            wrap.addView(balloonView)
+
+            val topInfo = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+                setPadding(dp(20), dp(84), dp(20), 0)
+                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP)
+            }
+            topInfo.addView(TextView(activity).apply {
+                text = "POP THE SURPRISE BALLOONS 🎈"
+                setTextColor(Color.parseColor("#F5D67B")); textSize = 11.2f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.16f
+            })
+            tvCount = TextView(activity).apply {
+                text = "Tap any balloon to unlock hidden blessings! (0/12)"
+                setTextColor(Color.WHITE); textSize = 13.4f; typeface = Typeface.create("serif", Typeface.BOLD)
+                gravity = Gravity.CENTER; setPadding(0, dp(3), 0, dp(2))
+            }
+            tvCoop = TextView(activity).apply {
+                text = ""
+                setTextColor(Color.parseColor("#F9A8D4")); textSize = 11.6f; setTypeface(null, Typeface.BOLD)
+                gravity = Gravity.CENTER; visibility = View.INVISIBLE
+            }
+            balloonCountTv = tvCount; balloonCoopTv = tvCoop
+            topInfo.addView(tvCount); topInfo.addView(tvCoop)
+            wrap.addView(topInfo)
+
+            val bottomBar = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+                setPadding(dp(16), dp(8), dp(16), dp(22))
+                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM)
+            }
+            val btnPopOne = TextView(activity).apply {
+                text = "Pop Random 🎈"
+                setTextColor(Color.parseColor("#F9A8D4")); textSize = 12.6f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(16).toFloat()
+                    setColor(Color.parseColor("#2A18122E"))
+                    setStroke(dp(1), Color.parseColor("#88F472B6"))
+                }
+                setPadding(dp(16), dp(12), dp(16), dp(12))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(10) }
+                setOnClickListener { balloonView.popRandomRemainingLocal() }
+            }
+            val btnNextCake = TextView(activity).apply {
+                text = "Bring Out Mega Cake →"
+                setTextColor(Color.parseColor("#0B0F1A")); textSize = 13.2f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.LEFT_RIGHT,
+                    intArrayOf(Color.parseColor("#FEF08A"), Color.parseColor("#F59E0B"))
+                ).apply { cornerRadius = dp(16).toFloat() }
+                setPadding(dp(18), dp(12), dp(18), dp(12))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                setOnClickListener { goToStage(5) }
+            }
+            bottomBar.addView(btnPopOne); bottomBar.addView(btnNextCake)
+            wrap.addView(bottomBar)
+
+            stageHost.addView(wrap)
+            wrap.animate().alpha(1f).setDuration(360L).start()
+        }
+
+        // ---- ACT 4: FLOATING GLOWING SKY WISH LANTERNS ----
+        fun enterLanternStage() {
+            if (!showActive) return
+            stopStageTimers()
+            activeStageIdx = 3
+            syncStoryProgressBars(3)
+            stageHost.removeAllViews()
+
+            val wrap = FrameLayout(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                alpha = 0f
+            }
+
+            val quickWishes = arrayOf("Always Smile ✨", "Big Dreams 🌟", "Pure Happiness 💛", "Forever Best 💖")
+            var selectedWish = quickWishes[0]
+
+            lateinit var tvLiveLantern: TextView
+            lateinit var lanternView: BirthdaySkyLanternsView
+
+            fun releaseWishNow(wishTxt: String) {
+                val clean = wishTxt.trim().ifBlank { "Happy Birthday ✨" }
+                lanternsReleasedCount++
+                lanternView.spawnWishLantern(clean)
+                tvLiveLantern.text = "Released Wish #$lanternsReleasedCount: \"$clean\" 🏮"
+                tvLiveLantern.visibility = View.VISIBLE
+                broadcastCoopAction(activity, friend.uid, payload.sessionId, "LANTERN", lanternsReleasedCount, payload.isPreview, clean)
+            }
+
+            lanternView = BirthdaySkyLanternsView(activity) {
+                releaseWishNow(selectedWish)
+            }.apply {
+                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+            }
+            activeLanternView = lanternView
+            wrap.addView(lanternView)
+
+            val topInfo = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+                setPadding(dp(20), dp(84), dp(20), 0)
+                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP)
+            }
+            topInfo.addView(TextView(activity).apply {
+                text = "FLOATING WISH LANTERNS 🏮"
+                setTextColor(Color.parseColor("#F5D67B")); textSize = 11.2f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.16f
+            })
+            topInfo.addView(TextView(activity).apply {
+                text = "Pick a wish & swipe up (or tap Release) to float lanterns together"
+                setTextColor(Color.WHITE); textSize = 12.6f; gravity = Gravity.CENTER; setPadding(0, dp(3), 0, dp(3))
+            })
+            tvLiveLantern = TextView(activity).apply {
+                text = ""
+                setTextColor(Color.parseColor("#FDE68A")); textSize = 11.6f; setTypeface(null, Typeface.BOLD)
+                gravity = Gravity.CENTER; visibility = View.INVISIBLE
+            }
+            lanternCoopTv = tvLiveLantern
+            topInfo.addView(tvLiveLantern)
+            wrap.addView(topInfo)
+
+            val bottomPanel = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(14), dp(10), dp(14), dp(20))
+                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM)
+            }
+            val chipsRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+            val chipViews = ArrayList<TextView>()
+            fun styleChips() {
+                for (i in quickWishes.indices) {
+                    val active = quickWishes[i] == selectedWish
+                    chipViews[i].setTextColor(if (active) Color.parseColor("#0B0F1A") else Color.parseColor("#FDE68A"))
+                    chipViews[i].background = GradientDrawable().apply {
+                        cornerRadius = dp(14).toFloat()
+                        setColor(if (active) Color.parseColor("#F5D67B") else Color.argb(145, 16, 20, 36))
+                        setStroke(dp(1), Color.parseColor("#77F5D67B"))
+                    }
+                }
+            }
+            for (qw in quickWishes) {
+                val cv = TextView(activity).apply {
+                    text = qw; textSize = 11.4f; setTypeface(null, Typeface.BOLD)
+                    setPadding(dp(11), dp(7), dp(11), dp(7))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(7) }
+                    setOnClickListener {
+                        selectedWish = qw
+                        styleChips()
+                    }
+                }
+                chipViews.add(cv); chipsRow.addView(cv)
+            }
+            styleChips()
+            bottomPanel.addView(HorizontalScrollView(activity).apply {
+                isHorizontalScrollBarEnabled = false
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) }
+                addView(chipsRow)
+            })
+
+            val btnRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+            val btnRelease = TextView(activity).apply {
+                text = "Release Lantern 🏮"
+                setTextColor(Color.parseColor("#0B0F1A")); textSize = 13f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.LEFT_RIGHT,
+                    intArrayOf(Color.parseColor("#FEF08A"), Color.parseColor("#F97316"))
+                ).apply { cornerRadius = dp(16).toFloat() }
+                setPadding(dp(16), dp(12), dp(16), dp(12))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+                setOnClickListener {
+                    it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    releaseWishNow(selectedWish)
+                }
+            }
+            val btnNextBalloons = TextView(activity).apply {
+                text = "Balloon Party →"
+                setTextColor(Color.WHITE); textSize = 12.6f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(16).toFloat()
+                    setColor(Color.argb(165, 22, 28, 48))
+                    setStroke(dp(1), Color.parseColor("#66FFFFFF"))
+                }
+                setPadding(dp(15), dp(12), dp(15), dp(12))
+                setOnClickListener { goToStage(4) }
+            }
+            btnRow.addView(btnRelease); btnRow.addView(btnNextBalloons)
+            bottomPanel.addView(btnRow)
+            wrap.addView(bottomPanel)
+
+            stageHost.addView(wrap)
+            wrap.animate().alpha(1f).setDuration(380L).start()
+        }
+
+        // ---- ACT 3: REAL PHYSICAL 3D FOLDED PAPER WISH CARD STAGE ----
         fun enterGiftCardStage() {
             if (!showActive) return
             stopStageTimers()
@@ -2325,15 +4817,14 @@ internal object NovaBirthdaySurpriseEngine {
                 activity = activity,
                 cfg = cfg,
                 year = payload.year,
-                primaryCtaLabel = "Bring Out the Cake →",
-                onPrimaryCta = { goToStage(3) }
+                primaryCtaLabel = "Release Wish Lanterns →",
+                onPrimaryCta = { goToStage(3) },
+                startUnsealed = false
             )
-            // Make backdrop fully opaque so screen behind NEVER bleeds through!
-            wrap.setBackgroundColor(Color.parseColor("#FF060914"))
             stageHost.addView(wrap)
         }
 
-        // ---- ACT 2: BEAT-DROP 10-SECOND PRO FIREWORKS & GLOWING NAME STAGE ----
+        // ---- ACT 2: GRAND 4-CHAPTER 45-SECOND INTERACTIVE FIREWORKS + MULTI-MESSAGE SKY WRITING ----
         fun enterFireworksStage() {
             if (!showActive) return
             stopStageTimers()
@@ -2342,26 +4833,75 @@ internal object NovaBirthdaySurpriseEngine {
             stageHost.removeAllViews()
             applyChatBlur(0f)
 
+            val wrap = FrameLayout(activity).apply {
+                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+                alpha = 0f
+            }
+
+            lateinit var tvChapterBadge: TextView
             val fwView = BirthdayFireworksCanvasView(
                 ctx = activity,
                 line1 = cfg.skyLine1.ifBlank { "HAPPY BIRTHDAY" },
-                line2 = cfg.skyLine2.ifBlank { cfg.partnerName }
+                line2 = cfg.skyLine2.ifBlank { cfg.partnerName },
+                extraWish = cfg.skyLine3.ifBlank { "STAY BLESSED" },
+                partyYear = payload.year,
+                onChapterChanged = { _, lbl ->
+                    mainHandler.post { if (showActive && activeStageIdx == 1) tvChapterBadge.text = "$lbl  •  Tap sky for extra rockets!" }
+                },
+                onUserSkyTap = { xn, yn ->
+                    fireworksTappedCount++
+                    val packed = ((xn * 100f).toInt().coerceIn(8, 92) * 1000) + (yn * 100f).toInt().coerceIn(10, 76)
+                    broadcastCoopAction(activity, friend.uid, payload.sessionId, "SKY_BURST", packed, payload.isPreview)
+                }
             ).apply {
                 layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
             }
             activeFireworksView = fwView
-            stageHost.addView(fwView)
-            fwView.startShow()
+            wrap.addView(fwView)
 
+            val bottomHud = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(16), dp(8), dp(16), dp(22))
+                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM)
+            }
+            tvChapterBadge = TextView(activity).apply {
+                text = "1/4  •  Tap sky to fire extra rockets!"
+                setTextColor(Color.parseColor("#FEF08A")); textSize = 11.2f; setTypeface(null, Typeface.BOLD)
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(14).toFloat()
+                    setColor(Color.argb(128, 8, 12, 26))
+                    setStroke(dp(1), Color.argb(72, 253, 224, 71))
+                }
+                setPadding(dp(12), dp(8), dp(12), dp(8))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+            }
+            val btnOpenCard = TextView(activity).apply {
+                text = "Open Wish Card →"
+                setTextColor(Color.parseColor("#0B0F1A")); textSize = 12.2f; setTypeface(null, Typeface.BOLD)
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.LEFT_RIGHT,
+                    intArrayOf(Color.parseColor("#FEF08A"), Color.parseColor("#F59E0B"))
+                ).apply { cornerRadius = dp(14).toFloat() }
+                setPadding(dp(14), dp(9), dp(14), dp(9))
+                setOnClickListener { goToStage(2) }
+            }
+            bottomHud.addView(tvChapterBadge); bottomHud.addView(btnOpenCard)
+            wrap.addView(bottomHud)
+
+            stageHost.addView(wrap)
+            fwView.startShow()
+            wrap.animate().alpha(1f).setDuration(260L).start()
+
+            // Auto-advance after full 45-second 4-Chapter Fireworks Sky Show!
             val nextRunnable = Runnable {
                 if (!showActive || activeStageIdx != 1) return@Runnable
                 goToStage(2)
             }
             activeFireworksNextTask = nextRunnable
-            mainHandler.postDelayed(nextRunnable, 10_200L)
+            mainHandler.postDelayed(nextRunnable, 45_500L)
         }
 
-        // ---- ACT 1: PRO ORBITAL 10s COUNTDOWN ----
+        // ---- ACT 1: COSMIC HOROLOGY 10s COUNTDOWN ----
         fun enterCountdownStage() {
             if (!showActive) return
             stopStageTimers()
@@ -2370,7 +4910,6 @@ internal object NovaBirthdaySurpriseEngine {
             stageHost.removeAllViews()
 
             val countdownView = BirthdayOrbitalCountdownView(activity, cfg.partnerName, cfg.songTitle).apply {
-                setBackgroundColor(Color.parseColor("#FF050814"))
                 layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
             }
             stageHost.addView(countdownView)
@@ -2412,44 +4951,34 @@ internal object NovaBirthdaySurpriseEngine {
                 targetIdx <= 0 -> enterCountdownStage()
                 targetIdx == 1 -> enterFireworksStage()
                 targetIdx == 2 -> enterGiftCardStage()
-                targetIdx == 3 -> enterCakeStage()
+                targetIdx == 3 -> enterLanternStage()
+                targetIdx == 4 -> enterBalloonStage()
+                targetIdx == 5 -> enterCakeStage()
+                targetIdx == 6 -> enterFinaleStage()
                 else -> finishAndDismiss(commitMemory = true)
             }
         }
 
-        // SIDE-SCREEN CLICK NAVIGATION ZONES (Instagram / WhatsApp Stories Style: Left = Previous, Right = Next!)
+        // Clean narrow side-screen tap zones (36dp edges so all interactive sky/lanterns/balloons/card/cake stay unobstructed!)
         val leftTapZone = View(activity).apply {
             isClickable = true
-            layoutParams = FrameLayout.LayoutParams(dp(58), FrameLayout.LayoutParams.MATCH_PARENT, Gravity.START).apply {
-                topMargin = dp(84); bottomMargin = dp(96)
+            layoutParams = FrameLayout.LayoutParams(dp(36), FrameLayout.LayoutParams.MATCH_PARENT, Gravity.START).apply {
+                topMargin = dp(86); bottomMargin = dp(104)
             }
             setOnClickListener {
                 it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                if (activeStageIdx > 0) goToStage(activeStageIdx - 1)
-                else goToStage(0)
+                if (activeStageIdx > 0) goToStage(activeStageIdx - 1) else goToStage(0)
             }
         }
         val rightTapZone = View(activity).apply {
             isClickable = true
-            layoutParams = FrameLayout.LayoutParams(dp(58), FrameLayout.LayoutParams.MATCH_PARENT, Gravity.END).apply {
-                topMargin = dp(84); bottomMargin = dp(96)
+            layoutParams = FrameLayout.LayoutParams(dp(36), FrameLayout.LayoutParams.MATCH_PARENT, Gravity.END).apply {
+                topMargin = dp(86); bottomMargin = dp(104)
             }
             setOnClickListener {
                 it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                 goToStage(activeStageIdx + 1)
             }
-        }
-        // On Countdown & Fireworks (no interactive center widget), tap anywhere left/right half to switch smoothly!
-        stageHost.setOnTouchListener { v, ev ->
-            if (activeStageIdx <= 1 && ev.actionMasked == MotionEvent.ACTION_UP) {
-                v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                if (ev.x < v.width * 0.34f) {
-                    if (activeStageIdx > 0) goToStage(activeStageIdx - 1) else goToStage(0)
-                } else {
-                    goToStage(activeStageIdx + 1)
-                }
-                true
-            } else false
         }
 
         root.addView(leftTapZone)
@@ -2458,13 +4987,14 @@ internal object NovaBirthdaySurpriseEngine {
 
         showDlg.setContentView(root)
         showDlg.window?.apply {
-            setBackgroundDrawable(ColorDrawable(Color.parseColor("#040712")))
+            setBackgroundDrawable(ColorDrawable(Color.parseColor("#04060E")))
             setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
-            statusBarColor = Color.parseColor("#040712")
-            navigationBarColor = Color.parseColor("#040712")
+            statusBarColor = Color.parseColor("#04060E")
+            navigationBarColor = Color.parseColor("#04060E")
         }
         showDlg.setOnDismissListener {
             showActive = false
+            mainHandler.removeCallbacks(partyClockTicker)
             stopStageTimers()
             activeCoopListeners.remove(coopListener)
             audioCtrl.release()
@@ -2475,9 +5005,9 @@ internal object NovaBirthdaySurpriseEngine {
         goToStage(0)
     }
 
-    // ================= TANGIBLE 3D LUXURY GIFT CARD BUILDER (REUSED FOR SHOW + MEMORY VIEWER) =================
+    // ================= REAL PHYSICAL 3D FOLDING PAPER WISH CARD BUILDER (SHOW + MEMORY VIEWER) =================
 
-    @SuppressLint("SetTextI18n")
+    @SuppressLint("SetTextI18n", "ClickableViewAccessibility")
     private fun buildLuxuryGiftCardStage(
         activity: Activity,
         cfg: BirthdaySurpriseConfig,
@@ -2487,262 +5017,254 @@ internal object NovaBirthdaySurpriseEngine {
         startUnsealed: Boolean = false
     ): FrameLayout {
         val d = activity.resources.displayMetrics.density
+        val screenW = activity.resources.displayMetrics.widthPixels
         fun dp(v: Int) = (v * d).toInt()
 
-        val (bgCols, accentCol, rimCol) = when (cfg.cardTheme) {
-            "ROSE_VELVET" -> Triple(
-                intArrayOf(Color.parseColor("#2B101C"), Color.parseColor("#180A12"), Color.parseColor("#0D060B")),
-                Color.parseColor("#F9A8D4"), Color.parseColor("#F472B6")
+        val themeColors = when (cfg.cardTheme) {
+            "ROSE_VELVET" -> intArrayOf(
+                Color.parseColor("#F9A8D4"), Color.parseColor("#DB2777"),
+                Color.parseColor("#3B1022"), Color.parseColor("#7D425A"), Color.parseColor("#B84A76")
             )
-            "MIDNIGHT_SAPPHIRE" -> Triple(
-                intArrayOf(Color.parseColor("#0D1E3D"), Color.parseColor("#081226"), Color.parseColor("#050A17")),
-                Color.parseColor("#7DD3FC"), Color.parseColor("#38BDF8")
+            "MIDNIGHT_SAPPHIRE" -> intArrayOf(
+                Color.parseColor("#93C5FD"), Color.parseColor("#2563EB"),
+                Color.parseColor("#0F1D3A"), Color.parseColor("#475569"), Color.parseColor("#3B6EB0")
             )
-            else -> Triple(
-                intArrayOf(Color.parseColor("#1F1A11"), Color.parseColor("#12100C"), Color.parseColor("#09090B")),
-                Color.parseColor("#FDE68A"), Color.parseColor("#D4AF37")
+            else -> intArrayOf(
+                Color.parseColor("#FDE68A"), Color.parseColor("#D4AF37"),
+                Color.parseColor("#2B1E12"), Color.parseColor("#6B5540"), Color.parseColor("#A67C23")
             )
         }
+        val accentCol = themeColors[0]
+        val rimCol = themeColors[1]
+        val inkPri = themeColors[2]
+        val inkSub = themeColors[3]
+        val foilInk = themeColors[4]
 
         val outer = FrameLayout(activity).apply {
             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
-            setBackgroundColor(Color.parseColor("#EC050812"))
+            setBackgroundColor(Color.parseColor("#05060D"))
             alpha = 0f
+            clipChildren = false
+            clipToPadding = false
         }
+
+        outer.addView(StudioBokehBackdropView(activity, accentCol).apply {
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        })
 
         val col = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(dp(22), dp(82), dp(22), dp(28))
+            clipChildren = false
+            clipToPadding = false
+            setPadding(dp(12), dp(80), dp(12), dp(24))
             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
         }
 
         val topCaption = TextView(activity).apply {
-            text = if (startUnsealed) "ANNUAL BIRTHDAY KEEPSAKE • $year" else "A PERSONAL GIFT CARD FOR YOU"
-            setTextColor(accentCol); textSize = 10.8f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.20f
+            text = if (startUnsealed) "ARCHIVAL BIRTHDAY KEEPSAKE  •  $year" else "A HANDCRAFTED WISH CARD FOR YOU"
+            setTextColor(accentCol); textSize = 10.6f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.22f
             gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(18) }
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(14) }
         }
         col.addView(topCaption)
 
-        // 3D Flippable Tangible Gift Card Container
-        val cardFrame = FrameLayout(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(338)).apply { bottomMargin = dp(18) }
-            cameraDistance = 9000f * d
-        }
+        val maxSpreadW = (screenW - dp(24)).coerceIn(dp(290), dp(420))
+        val pageW = (maxSpreadW * 0.495f).toInt()
+        val pageH = (pageW * 1.66f).toInt().coerceIn(dp(292), dp(378))
 
-        // FRONT FACE (Gold-Foil Luxury Gift Card)
-        val frontCard = FrameLayout(activity).apply {
-            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
-            background = GradientDrawable(GradientDrawable.Orientation.TL_BR, bgCols).apply {
-                cornerRadius = dp(24).toFloat()
-                setStroke((1.8f * d).toInt(), rimCol)
+        val bookStage = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(pageW * 2, pageH + dp(24)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                bottomMargin = dp(12)
             }
-            elevation = dp(12).toFloat()
+            clipChildren = false
+            clipToPadding = false
         }
 
-        // Inner Gold Filigree Frame
-        val innerBorder = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
+        val tableShadow = View(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(pageW + dp(18), pageH + dp(14), Gravity.TOP or Gravity.START).apply {
+                leftMargin = pageW - dp(6); topMargin = dp(10)
+            }
             background = GradientDrawable().apply {
                 cornerRadius = dp(18).toFloat()
-                setColor(Color.TRANSPARENT)
-                setStroke(dp(1), Color.argb(90, Color.red(accentCol), Color.green(accentCol), Color.blue(accentCol)))
-            }
-            setPadding(dp(20), dp(20), dp(20), dp(18))
-            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT).apply {
-                setMargins(dp(10), dp(10), dp(10), dp(10))
+                setColor(Color.argb(135, 0, 0, 0))
             }
         }
-
-        val headRow = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        }
-        headRow.addView(TextView(activity).apply {
-            text = "✦  GIFT CARD  •  $year"
-            setTextColor(accentCol); textSize = 10f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.16f
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        })
-        headRow.addView(TextView(activity).apply {
-            text = formatBirthdayDate(cfg.day, cfg.month).uppercase(Locale.ENGLISH)
-            setTextColor(Color.argb(200, 255, 255, 255)); textSize = 10f; setTypeface(null, Typeface.BOLD)
+        val leftShadow = View(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(pageW + dp(12), pageH + dp(14), Gravity.TOP or Gravity.START).apply {
+                leftMargin = -dp(4); topMargin = dp(10)
+            }
             background = GradientDrawable().apply {
-                cornerRadius = dp(10).toFloat()
-                setColor(Color.argb(35, Color.red(accentCol), Color.green(accentCol), Color.blue(accentCol)))
+                cornerRadius = dp(18).toFloat()
+                setColor(Color.argb(115, 0, 0, 0))
             }
-            setPadding(dp(8), dp(3), dp(8), dp(3))
-        })
-        innerBorder.addView(headRow)
+            alpha = 0f
+        }
+        bookStage.addView(leftShadow)
+        bookStage.addView(tableShadow)
 
-        innerBorder.addView(TextView(activity).apply {
+        val rightPageHolder = FrameLayout(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(pageW, pageH, Gravity.TOP or Gravity.START).apply {
+                leftMargin = pageW; topMargin = dp(4)
+            }
+            elevation = dp(4).toFloat()
+        }
+        val rightPaperBg = PhysicalPaperStationeryBgView(activity, cfg.cardTheme, isLeftPage = false).apply {
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        }
+        rightPageHolder.addView(rightPaperBg)
+
+        val rightContent = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(18), dp(20), dp(16), dp(18))
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        }
+        rightContent.addView(TextView(activity).apply {
+            text = "✦"
+            setTextColor(foilInk); textSize = 14f; gravity = Gravity.CENTER
+        })
+        rightContent.addView(TextView(activity).apply {
             text = cfg.cardTitle.ifBlank { "Happy Birthday" }
-            setTextColor(accentCol); textSize = 26f
+            setTextColor(inkPri); textSize = 18.2f
             typeface = Typeface.create("serif", Typeface.BOLD_ITALIC)
             gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(18); bottomMargin = dp(6)
-            }
+            setPadding(0, dp(4), 0, dp(2))
         })
-
-        innerBorder.addView(TextView(activity).apply {
-            text = "FOR ${cfg.partnerName.uppercase(Locale.ENGLISH)}"
-            setTextColor(Color.argb(215, 226, 232, 240)); textSize = 11f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.22f
+        rightContent.addView(TextView(activity).apply {
+            text = "Dearest ${cfg.partnerName},"
+            setTextColor(foilInk); textSize = 11.4f
+            typeface = Typeface.create("serif", Typeface.BOLD)
             gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dp(14)
-            }
+            setPadding(0, dp(2), 0, dp(8))
         })
-
-        // Delicate gold divider
-        innerBorder.addView(View(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(72), dp(1)).apply { bottomMargin = dp(14) }
-            setBackgroundColor(Color.argb(135, Color.red(accentCol), Color.green(accentCol), Color.blue(accentCol)))
+        rightContent.addView(View(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(1)).apply { bottomMargin = dp(10) }
+            setBackgroundColor(Color.argb(135, Color.red(foilInk), Color.green(foilInk), Color.blue(foilInk)))
         })
-
         val msgScroll = ScrollView(activity).apply {
             isVerticalScrollBarEnabled = false
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
         }
         msgScroll.addView(TextView(activity).apply {
             text = cfg.cardMessage
-            setTextColor(Color.parseColor("#F1F5F9")); textSize = 14.5f; gravity = Gravity.CENTER
-            setLineSpacing(dp(4).toFloat(), 1.18f)
+            setTextColor(inkPri); textSize = 12.6f; gravity = Gravity.CENTER
             typeface = Typeface.create("serif", Typeface.NORMAL)
+            setLineSpacing(dp(3).toFloat(), 1.16f)
         })
-        innerBorder.addView(msgScroll)
-
-        innerBorder.addView(TextView(activity).apply {
+        rightContent.addView(msgScroll)
+        rightContent.addView(TextView(activity).apply {
             text = "— ${cfg.cardFrom.ifBlank { "With Love" }}"
-            setTextColor(accentCol); textSize = 13.4f; typeface = Typeface.create("serif", Typeface.BOLD_ITALIC)
+            setTextColor(foilInk); textSize = 12.4f
+            typeface = Typeface.create("serif", Typeface.BOLD_ITALIC)
             gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(12)
-            }
+            setPadding(0, dp(10), 0, 0)
         })
-        frontCard.addView(innerBorder)
+        rightPageHolder.addView(rightContent)
+        bookStage.addView(rightPageHolder)
 
-        // BACK FACE (Keepsake Seal Plaque)
-        val backCard = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
-            background = GradientDrawable(GradientDrawable.Orientation.BL_TR, bgCols).apply {
-                cornerRadius = dp(24).toFloat()
-                setStroke((1.8f * d).toInt(), rimCol)
+        val swingingLeaf = FrameLayout(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(pageW, pageH, Gravity.TOP or Gravity.START).apply {
+                leftMargin = pageW; topMargin = dp(4)
             }
-            setPadding(dp(26), dp(26), dp(26), dp(26))
-            visibility = View.GONE
-            rotationY = -180f
+            cameraDistance = 14000f * d
+            pivotX = 0f
+            pivotY = pageH * 0.5f
+            elevation = dp(8).toFloat()
         }
-        backCard.addView(ImageView(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(42), dp(42)).apply { bottomMargin = dp(12) }
-            setImageDrawable(FzGlyph("gift", accentCol))
+
+        val frontCoverView = PhysicalPaperCoverView(
+            ctx = activity,
+            cardTheme = cfg.cardTheme,
+            titleText = cfg.cardTitle.ifBlank { "Happy Birthday" },
+            partnerName = cfg.partnerName,
+            year = year,
+            dateLabel = formatBirthdayDate(cfg.day, cfg.month)
+        ).apply {
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        }
+
+        val insideLeftHolder = FrameLayout(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+            scaleX = -1f
+            visibility = View.GONE
+        }
+        insideLeftHolder.addView(PhysicalPaperStationeryBgView(activity, cfg.cardTheme, isLeftPage = true).apply {
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
         })
-        backCard.addView(TextView(activity).apply {
-            text = "NOVAPULSE KEEPSAKE"
-            setTextColor(accentCol); textSize = 12f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.22f
+        val leftInnerCol = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(14), dp(22), dp(18), dp(20))
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        }
+        leftInnerCol.addView(ImageView(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply { bottomMargin = dp(10) }
+            setImageDrawable(FzGlyph("gift", foilInk))
+        })
+        leftInnerCol.addView(TextView(activity).apply {
+            text = "KEEPSAKE\nEDITION"
+            setTextColor(foilInk); textSize = 9.5f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.22f
             gravity = Gravity.CENTER
         })
-        backCard.addView(TextView(activity).apply {
-            text = "${cfg.partnerName}'s Birthday\n${formatBirthdayDate(cfg.day, cfg.month)}, $year"
-            setTextColor(Color.WHITE); textSize = 17f; typeface = Typeface.create("serif", Typeface.BOLD)
-            gravity = Gravity.CENTER; setPadding(0, dp(10), 0, dp(10))
+        leftInnerCol.addView(View(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(32), dp(1)).apply { topMargin = dp(10); bottomMargin = dp(10) }
+            setBackgroundColor(Color.argb(120, Color.red(foilInk), Color.green(foilInk), Color.blue(foilInk)))
+        })
+        leftInnerCol.addView(TextView(activity).apply {
+            text = formatBirthdayDate(cfg.day, cfg.month)
+            setTextColor(inkPri); textSize = 17.5f; typeface = Typeface.create("serif", Typeface.BOLD)
+            gravity = Gravity.CENTER
+        })
+        leftInnerCol.addView(TextView(activity).apply {
+            text = year.toString()
+            setTextColor(inkSub); textSize = 11.8f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.16f
+            gravity = Gravity.CENTER; setPadding(0, dp(2), 0, dp(12))
         })
         if (cfg.songTitle.isNotBlank()) {
-            backCard.addView(TextView(activity).apply {
-                text = "♪ Soundtrack: ${cfg.songTitle}"
-                setTextColor(Color.parseColor("#CBD5E1")); textSize = 12.2f; gravity = Gravity.CENTER
+            leftInnerCol.addView(TextView(activity).apply {
+                text = "♪ ${cfg.songTitle.take(22)}"
+                setTextColor(inkSub); textSize = 10.2f; typeface = Typeface.create("serif", Typeface.ITALIC)
+                gravity = Gravity.CENTER; maxLines = 2; ellipsize = TextUtils.TruncateAt.END
             })
         }
-        backCard.addView(TextView(activity).apply {
-            text = "Saved permanently in chat • Repeats every year"
-            setTextColor(Color.parseColor("#94A3B8")); textSize = 11f; gravity = Gravity.CENTER
-            setPadding(0, dp(14), 0, 0)
+        leftInnerCol.addView(TextView(activity).apply {
+            text = "Saved forever in\nNovaPulse Chat"
+            setTextColor(Color.argb(165, Color.red(inkSub), Color.green(inkSub), Color.blue(inkSub)))
+            textSize = 9.4f; gravity = Gravity.CENTER; setPadding(0, dp(14), 0, 0)
         })
+        insideLeftHolder.addView(leftInnerCol)
 
-        // SATIN RIBBON + 3D WAX SEAL OVERLAY (Unties smoothly on tap!)
-        val ribbonOverlay = FrameLayout(activity).apply {
-            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
-            background = GradientDrawable(GradientDrawable.Orientation.TL_BR, bgCols).apply {
-                cornerRadius = dp(24).toFloat()
-                setStroke((2f * d).toInt(), rimCol)
-            }
-            visibility = if (startUnsealed) View.GONE else View.VISIBLE
-        }
-        val ribH = View(activity).apply {
-            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, dp(26), Gravity.CENTER_VERTICAL)
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.argb(230, Color.red(rimCol), Color.green(rimCol), Color.blue(rimCol)), accentCol, rimCol)
-            )
-        }
-        val ribV = View(activity).apply {
-            layoutParams = FrameLayout.LayoutParams(dp(26), FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER_HORIZONTAL)
-            background = GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(Color.argb(230, Color.red(rimCol), Color.green(rimCol), Color.blue(rimCol)), accentCol, rimCol)
-            )
-        }
-        val waxSeal = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-            layoutParams = FrameLayout.LayoutParams(dp(112), dp(112), Gravity.CENTER)
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.parseColor("#FDE68A"), Color.parseColor("#D4AF37"), Color.parseColor("#926517"))
-            ).apply {
-                shape = GradientDrawable.OVAL
-                setStroke(dp(3), Color.parseColor("#FFFBEB"))
-            }
-            elevation = dp(10).toFloat()
-            addView(ImageView(activity).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
-                setImageDrawable(FzGlyph("gift", Color.parseColor("#1C1408")))
-            })
-            addView(TextView(activity).apply {
-                text = "TAP TO\nUNSEAL"
-                setTextColor(Color.parseColor("#1C1408")); textSize = 9.5f; setTypeface(null, Typeface.BOLD)
-                gravity = Gravity.CENTER; letterSpacing = 0.08f
-                setPadding(0, dp(3), 0, 0)
-            })
-        }
-        ribbonOverlay.addView(ribH)
-        ribbonOverlay.addView(ribV)
-        ribbonOverlay.addView(waxSeal)
+        swingingLeaf.addView(frontCoverView)
+        swingingLeaf.addView(insideLeftHolder)
+        bookStage.addView(swingingLeaf)
+        col.addView(bookStage)
 
-        cardFrame.addView(frontCard)
-        cardFrame.addView(backCard)
-        cardFrame.addView(ribbonOverlay)
-        col.addView(cardFrame)
+        val tvPrompt = TextView(activity).apply {
+            text = if (startUnsealed) "Tap card or button to fold closed" else "Tap or swipe the card to unfold it"
+            setTextColor(Color.argb(205, 226, 232, 240)); textSize = 11.6f; setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) }
+        }
+        col.addView(tvPrompt)
 
-        // Action Buttons Row (Flip + Primary CTA)
         val actRow = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            visibility = if (startUnsealed) View.VISIBLE else View.INVISIBLE
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                leftMargin = dp(10); rightMargin = dp(10)
+            }
         }
-        var showingBack = false
-        val btnFlip = TextView(activity).apply {
-            text = "↻ Flip Card"
+        val btnToggleFold = TextView(activity).apply {
+            text = if (startUnsealed) "Close Card" else "Open Card"
             setTextColor(accentCol); textSize = 12.6f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
             background = GradientDrawable().apply {
                 cornerRadius = dp(16).toFloat()
-                setColor(Color.argb(32, Color.red(accentCol), Color.green(accentCol), Color.blue(accentCol)))
-                setStroke(dp(1), Color.argb(110, Color.red(accentCol), Color.green(accentCol), Color.blue(accentCol)))
+                setColor(Color.argb(34, Color.red(accentCol), Color.green(accentCol), Color.blue(accentCol)))
+                setStroke(dp(1), Color.argb(120, Color.red(accentCol), Color.green(accentCol), Color.blue(accentCol)))
             }
             setPadding(dp(16), dp(12), dp(16), dp(12))
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(10) }
-            setOnClickListener {
-                val outV = if (showingBack) backCard else frontCard
-                val inV = if (showingBack) frontCard else backCard
-                showingBack = !showingBack
-                outV.animate().rotationY(90f).setDuration(180L).withEndAction {
-                    outV.visibility = View.GONE
-                    inV.rotationY = -90f
-                    inV.visibility = View.VISIBLE
-                    inV.animate().rotationY(0f).setDuration(200L).setInterpolator(DecelerateInterpolator()).start()
-                }.start()
-            }
         }
         val btnCta = TextView(activity).apply {
             text = primaryCtaLabel
@@ -2753,24 +5275,85 @@ internal object NovaBirthdaySurpriseEngine {
             ).apply { cornerRadius = dp(16).toFloat() }
             setPadding(dp(18), dp(12), dp(18), dp(12))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            alpha = if (startUnsealed) 1f else 0.78f
             setOnClickListener { onPrimaryCta() }
         }
-        actRow.addView(btnFlip)
+        actRow.addView(btnToggleFold)
         actRow.addView(btnCta)
         col.addView(actRow)
 
-        ribbonOverlay.setOnClickListener {
-            ribbonOverlay.isClickable = false
-            try { ribbonOverlay.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS) } catch (_: Throwable) {}
-            waxSeal.animate().scaleX(1.35f).scaleY(1.35f).alpha(0f).setDuration(260L).start()
-            ribH.animate().translationX(dp(360).toFloat()).alpha(0f).setDuration(360L).start()
-            ribV.animate().translationY(-dp(360).toFloat()).alpha(0f).setDuration(360L).start()
-            ribbonOverlay.animate().alpha(0f).setDuration(380L).withEndAction {
-                ribbonOverlay.visibility = View.GONE
-                actRow.visibility = View.VISIBLE
-                actRow.alpha = 0f
-                actRow.animate().alpha(1f).setDuration(300L).start()
-            }.start()
+        var openProgress = if (startUnsealed) 1f else 0f
+        var isCardOpen = startUnsealed
+        var foldAnimator: ValueAnimator? = null
+
+        fun applyFoldState(pRaw: Float) {
+            val p = pRaw.coerceIn(0f, 1f)
+            openProgress = p
+            bookStage.translationX = -(1f - p) * (pageW * 0.5f)
+            swingingLeaf.rotationY = -180f * p
+
+            val showInsideLeft = p >= 0.5f
+            if (showInsideLeft) {
+                if (frontCoverView.visibility != View.GONE) frontCoverView.visibility = View.GONE
+                if (insideLeftHolder.visibility != View.VISIBLE) insideLeftHolder.visibility = View.VISIBLE
+            } else {
+                if (frontCoverView.visibility != View.VISIBLE) frontCoverView.visibility = View.VISIBLE
+                if (insideLeftHolder.visibility != View.GONE) insideLeftHolder.visibility = View.GONE
+            }
+
+            frontCoverView.setFoldLightFactor(sin((p * PI).coerceIn(0.0, PI)).toFloat())
+            rightPaperBg.setCoverShadowStrength((1f - p * 1.12f).coerceIn(0f, 1f))
+            val msgReveal = ((p - 0.18f) / 0.55f).coerceIn(0f, 1f)
+            rightContent.alpha = 0.25f + 0.75f * msgReveal
+            leftShadow.alpha = ((p - 0.45f) / 0.55f).coerceIn(0f, 1f)
+            swingingLeaf.elevation = dp(4) + sin(p * PI).toFloat() * dp(14)
+        }
+
+        fun animateFoldTo(targetOpen: Boolean) {
+            isCardOpen = targetOpen
+            foldAnimator?.cancel()
+            val targetP = if (targetOpen) 1f else 0f
+            try { bookStage.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY) } catch (_: Throwable) {}
+            foldAnimator = ValueAnimator.ofFloat(openProgress, targetP).apply {
+                duration = 980L
+                interpolator = PathInterpolator(0.22f, 0.90f, 0.24f, 1.0f)
+                addUpdateListener { a -> applyFoldState(a.animatedValue as Float) }
+                addListener(object : AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: Animator) {
+                        btnToggleFold.text = if (isCardOpen) "Close Card" else "Open Card"
+                        tvPrompt.text = if (isCardOpen) "Swipe or tap Close Card to fold it shut" else "Tap or swipe the card to unfold it"
+                        if (isCardOpen) btnCta.animate().alpha(1f).setDuration(260L).start()
+                    }
+                })
+                start()
+            }
+        }
+
+        applyFoldState(openProgress)
+        if (!startUnsealed) {
+            bookStage.scaleX = 0.94f; bookStage.scaleY = 0.94f
+            bookStage.animate().scaleX(1f).scaleY(1f).setDuration(480L).setInterpolator(DecelerateInterpolator()).start()
+        }
+
+        btnToggleFold.setOnClickListener { animateFoldTo(!isCardOpen) }
+
+        var downX = 0f
+        var downY = 0f
+        swingingLeaf.setOnTouchListener { _, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { downX = ev.rawX; downY = ev.rawY; true }
+                MotionEvent.ACTION_UP -> {
+                    val dx = ev.rawX - downX
+                    val dy = ev.rawY - downY
+                    when {
+                        abs(dx) < dp(16) && abs(dy) < dp(16) -> animateFoldTo(!isCardOpen)
+                        dx < -dp(24) && !isCardOpen -> animateFoldTo(true)
+                        dx > dp(24) && isCardOpen -> animateFoldTo(false)
+                    }
+                    true
+                }
+                else -> true
+            }
         }
 
         outer.addView(col)
@@ -2778,7 +5361,7 @@ internal object NovaBirthdaySurpriseEngine {
         return outer
     }
 
-    // ================= IN-CHAT ANNUAL BIRTHDAY MEMORY CARD RENDERER =================
+    // ================= IN-CHAT ANNUAL BIRTHDAY MEMORY CARD RENDERER (EMBOSSED LUXURY STATIONERY) =================
 
     @SuppressLint("SetTextI18n")
     internal fun buildBirthdayMemoryCardView(
@@ -2802,26 +5385,44 @@ internal object NovaBirthdaySurpriseEngine {
         val cardTheme = meta.optString("cardTheme", "ROYAL_GOLD")
         val sky1 = meta.optString("skyLine1", "HAPPY BIRTHDAY")
         val sky2 = meta.optString("skyLine2", partnerName)
+        val sky3 = meta.optString("skyLine3", "STAY BLESSED")
+        val slicesCut = meta.optInt("slicesCut", 0)
+        val lanterns = meta.optInt("lanternsReleased", 0)
+        val balloons = meta.optInt("balloonsPopped", 0)
 
-        val accent = when (cardTheme) {
-            "ROSE_VELVET" -> Color.parseColor("#F472B6")
-            "MIDNIGHT_SAPPHIRE" -> Color.parseColor("#38BDF8")
-            else -> Color.parseColor("#F5D67B")
+        val accCol: Int
+        val deepCol: Int
+        val gradCols: IntArray
+        when (cardTheme) {
+            "ROSE_VELVET" -> {
+                accCol = Color.parseColor("#F9A8D4")
+                deepCol = Color.parseColor("#BE185D")
+                gradCols = if (isLight) intArrayOf(Color.parseColor("#FFF8FA"), Color.parseColor("#FCE7F3"))
+                else intArrayOf(Color.parseColor("#2B101C"), Color.parseColor("#140910"))
+            }
+            "MIDNIGHT_SAPPHIRE" -> {
+                accCol = Color.parseColor("#7DD3FC")
+                deepCol = Color.parseColor("#1D4ED8")
+                gradCols = if (isLight) intArrayOf(Color.parseColor("#F6FAFF"), Color.parseColor("#E0F2FE"))
+                else intArrayOf(Color.parseColor("#0F1D3A"), Color.parseColor("#081022"))
+            }
+            else -> {
+                accCol = Color.parseColor("#F5D67B")
+                deepCol = Color.parseColor("#B4882D")
+                gradCols = if (isLight) intArrayOf(Color.parseColor("#FCF8EE"), Color.parseColor("#F7EBD2"))
+                else intArrayOf(Color.parseColor("#231B10"), Color.parseColor("#110E09"))
+            }
         }
 
         val card = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                if (isLight) intArrayOf(Color.parseColor("#FFFDF7"), Color.parseColor("#FEF3C7"))
-                else intArrayOf(Color.parseColor("#211A10"), Color.parseColor("#11131C"))
-            ).apply {
+            background = GradientDrawable(GradientDrawable.Orientation.TL_BR, gradCols).apply {
                 cornerRadius = dp(18).toFloat()
-                setStroke((1.4f * d).toInt(), accent)
+                setStroke((1.5f * d).toInt(), accCol)
             }
             setPadding(dp(14), dp(12), dp(14), dp(12))
             layoutParams = LinearLayout.LayoutParams(
-                (activity.resources.displayMetrics.widthPixels * 0.74f).toInt().coerceIn(dp(230), dp(305)),
+                (activity.resources.displayMetrics.widthPixels * 0.74f).toInt().coerceIn(dp(236), dp(312)),
                 ViewGroup.LayoutParams.WRAP_CONTENT
             )
         }
@@ -2829,52 +5430,58 @@ internal object NovaBirthdaySurpriseEngine {
         val topRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         topRow.addView(ImageView(activity).apply {
             layoutParams = LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(7) }
-            setImageDrawable(FzGlyph("gift", accent))
+            setImageDrawable(FzGlyph("gift", if (isLight) deepCol else accCol))
         })
         topRow.addView(TextView(activity).apply {
-            text = "BIRTHDAY MEMORY • $year"
-            setTextColor(accent); textSize = 10f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.12f
+            text = "KEEPSAKE CARD  •  $year"
+            setTextColor(if (isLight) deepCol else accCol); textSize = 9.8f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.14f
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
         topRow.addView(TextView(activity).apply {
             text = formatBirthdayDate(day, month)
-            setTextColor(if (isLight) Color.parseColor("#78350F") else Color.parseColor("#CBD5E1"))
+            setTextColor(if (isLight) Color.parseColor("#574635") else Color.parseColor("#CBD5E1"))
             textSize = 10f; setTypeface(null, Typeface.BOLD)
         })
         card.addView(topRow)
 
         card.addView(TextView(activity).apply {
             text = "$cardTitle, $partnerName"
-            typeface = chatTypeface
-            setTextColor(if (isLight) Color.parseColor("#1C1917") else Color.WHITE)
-            textSize = 15.8f; setTypeface(typeface, Typeface.BOLD)
-            setPadding(0, dp(7), 0, dp(3))
+            typeface = Typeface.create("serif", Typeface.BOLD_ITALIC)
+            setTextColor(if (isLight) Color.parseColor("#1C140C") else Color.WHITE)
+            textSize = 16.4f
+            setPadding(0, dp(7), 0, dp(4))
         })
 
         card.addView(TextView(activity).apply {
             text = cardMsg
             typeface = chatTypeface
-            setTextColor(if (isLight) Color.parseColor("#44403C") else Color.parseColor("#CBD5E1"))
+            setTextColor(if (isLight) Color.parseColor("#44372B") else Color.parseColor("#CBD5E1"))
             textSize = 12.6f; maxLines = 3; ellipsize = TextUtils.TruncateAt.END
-            setLineSpacing(dp(2).toFloat(), 1.12f)
+            setLineSpacing(dp(2).toFloat(), 1.14f)
         })
 
-        if (songTitle.isNotBlank()) {
+        if (slicesCut > 0 || lanterns > 0 || balloons > 0) {
+            card.addView(TextView(activity).apply {
+                text = "🎂 $slicesCut slices  •  🏮 $lanterns wishes  •  🎈 $balloons popped"
+                setTextColor(if (isLight) deepCol else Color.parseColor("#FDE68A"))
+                textSize = 10.4f; setTypeface(null, Typeface.BOLD)
+                setPadding(0, dp(5), 0, 0)
+            })
+        } else if (songTitle.isNotBlank()) {
             card.addView(TextView(activity).apply {
                 text = "♪ $songTitle"
-                setTextColor(if (isLight) Color.parseColor("#92400E") else Color.parseColor("#93C5FD"))
+                setTextColor(if (isLight) deepCol else Color.parseColor("#93C5FD"))
                 textSize = 10.8f; maxLines = 1; ellipsize = TextUtils.TruncateAt.END
                 setPadding(0, dp(5), 0, 0)
             })
         }
 
-        // Dedicated interactive CTA button (never overwritten by outer wireBubbleTapAndLongPress!)
         val btnOpenCard = TextView(activity).apply {
-            text = "Open Gift Card ›"
+            text = "Unfold Wish Card ›"
             setTextColor(Color.parseColor("#0B0F1A")); textSize = 12.2f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
             background = GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(accent, Color.parseColor("#D4AF37"))
+                intArrayOf(accCol, deepCol)
             ).apply { cornerRadius = dp(12).toFloat() }
             setPadding(dp(12), dp(8), dp(12), dp(8))
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -2892,7 +5499,8 @@ internal object NovaBirthdaySurpriseEngine {
                     cardTitle = cardTitle,
                     cardMessage = cardMsg,
                     cardFrom = cardFrom,
-                    songTitle = songTitle
+                    songTitle = songTitle,
+                    skyLine3 = sky3
                 )
                 openMemoryKeepsakeViewer(activity, cfg, year)
             }
@@ -2902,19 +5510,21 @@ internal object NovaBirthdaySurpriseEngine {
     }
 
     private fun openMemoryKeepsakeViewer(activity: Activity, cfg: BirthdaySurpriseConfig, year: Int) {
-        val dlg = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar_Fullscreen)
+        val dlg = Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
         val stage = buildLuxuryGiftCardStage(
             activity = activity,
             cfg = cfg,
             year = year,
             primaryCtaLabel = "Close Keepsake",
             onPrimaryCta = { try { dlg.dismiss() } catch (_: Throwable) {} },
-            startUnsealed = true
+            startUnsealed = false
         )
         dlg.setContentView(stage)
         dlg.window?.apply {
-            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setBackgroundDrawable(ColorDrawable(Color.parseColor("#05060D")))
             setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+            statusBarColor = Color.parseColor("#05060D")
+            navigationBarColor = Color.parseColor("#05060D")
         }
         dlg.show()
     }
@@ -3105,8 +5715,9 @@ internal object NovaBirthdaySurpriseEngine {
         addSectionLbl("2. Custom Sky Fireworks & Luxury Gift Card")
         val etPartnerName = makeInput("Partner Name (on Card & Cake)", existing?.partnerName ?: friend.name)
         val etSky1 = makeInput("Fireworks Sky Line 1 (e.g. HAPPY BIRTHDAY)", existing?.skyLine1 ?: "HAPPY BIRTHDAY")
-        val etSky2 = makeInput("Fireworks Sky Line 2 (e.g. Partner Name / Wish)", existing?.skyLine2 ?: friend.name.uppercase(Locale.ENGLISH))
-        body.addView(etPartnerName); body.addView(etSky1); body.addView(etSky2)
+        val etSky2 = makeInput("Fireworks Sky Line 2 (e.g. Partner Name / DARK_EIO)", existing?.skyLine2 ?: friend.name.uppercase(Locale.ENGLISH))
+        val etSky3 = makeInput("Fireworks Extra Sky Wish (e.g. STAY BLESSED)", existing?.skyLine3 ?: "STAY BLESSED")
+        body.addView(etPartnerName); body.addView(etSky1); body.addView(etSky2); body.addView(etSky3)
 
         // Gift Card Theme Selector
         val themeRow = LinearLayout(activity).apply {
@@ -3245,7 +5856,8 @@ internal object NovaBirthdaySurpriseEngine {
             songStreamUrl = selSongStream,
             songArtUrl = selSongArt,
             beatDropSec = selBeatDrop,
-            lastCelebratedYear = existing?.lastCelebratedYear ?: 0
+            lastCelebratedYear = existing?.lastCelebratedYear ?: 0,
+            skyLine3 = etSky3.text?.toString()?.trim().orEmpty().ifBlank { "STAY BLESSED" }
         )
 
         // Bottom CTA Row: [Preview Show]  [Save Surprise]

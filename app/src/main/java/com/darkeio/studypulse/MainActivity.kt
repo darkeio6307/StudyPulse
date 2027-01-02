@@ -1293,15 +1293,16 @@ class MainActivity : AppCompatActivity() {
 
     private fun showFatalCrashScreen(stage: String, t: Throwable) {
         uiInitialized = false
-        val report = buildString {
-            append("NovaPulse Startup Error [$stage]\n\n")
-            append("${t.javaClass.name}: ${t.message}\n\n")
-            val cause = t.cause
-            if (cause != null) {
-                append("Cause: ${cause.javaClass.name}: ${cause.message}\n\n")
-            }
-            append(t.stackTrace.take(12).joinToString("\n") { "at $it" })
-        }
+        val extra = if (startupErrors.isNotEmpty()) "Startup notes:\n" + startupErrors.joinToString("\n") else ""
+        val report = NovaCloudHub.buildRealErrorReport(
+            context = this,
+            title = "STARTUP FATAL CRASH",
+            stage = stage,
+            threadName = Thread.currentThread().name,
+            throwable = t,
+            extraDetails = extra
+        )
+        NovaCloudHub.savePendingCrashReportSync(this, report)
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1487,8 +1488,26 @@ class MainActivity : AppCompatActivity() {
         setContentView(View(this).apply { setBackgroundColor(Color.parseColor("#020814")) })
         window.setBackgroundDrawable(ColorDrawable(Color.parseColor("#020814")))
 
+        val pendingCrashReport = NovaCloudHub.peekPendingCrashReport(this)
+        val hasPendingCrash = !pendingCrashReport.isNullOrBlank()
         val isDirectChatLaunch = extractDirectChatLaunchParams(intent) != null
-        if (!isDirectChatLaunch) {
+        if (hasPendingCrash && pendingCrashReport != null) {
+            val firstErrLine = pendingCrashReport.lines().firstOrNull {
+                it.contains("Exception") || it.contains("Error") || it.trim().startsWith("-> ")
+            }?.trim().orEmpty().ifBlank { "Last session crashed — inspect exact log below" }
+            window.decorView.post {
+                if (!isFinishing && !isDestroyed) {
+                    NovaCloudHub.showRealErrorInspectorDialog(
+                        activity = this,
+                        title = "App Crash Detected — Real Error",
+                        summaryLine = firstErrLine,
+                        fullReport = pendingCrashReport,
+                        isCrash = true
+                    )
+                }
+            }
+        }
+        if (!isDirectChatLaunch && !hasPendingCrash) {
             safeRun("launchSplash") {
                 isLaunchSplashShowing = true
                 NovaChatEngine.showNovaPulseLaunchSplash(
@@ -1508,7 +1527,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         // STAGE 2: Let the 144Hz animated splash render its first frames smoothly before inflating XML!
-        val bootDelayMs = if (isDirectChatLaunch) 0L else 120L
+        val bootDelayMs = if (isDirectChatLaunch || hasPendingCrash) 0L else 180L
         window.decorView.postDelayed({
             if (!isFinishing && !isDestroyed) {
                 runDeferredMainBoot(isDirectChatLaunch)

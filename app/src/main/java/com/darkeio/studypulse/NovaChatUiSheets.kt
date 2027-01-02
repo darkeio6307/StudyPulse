@@ -2593,7 +2593,7 @@ internal class NovaChatUiContext(
         setTextColor(colTextPrimary()); textSize = 16.2f; setTypeface(null, Typeface.BOLD)
     })
     sheet.addView(TextView(activity).apply {
-        text = "Pick English & Hindi fonts together — both stay active at once & sync for ${friend.name}."
+        text = "Pick English & Hindi fonts together — apply only for yourself or sync for both sides."
         setTextColor(colTextSub()); textSize = 11.2f; setPadding(0, dp(3), 0, dp(10))
     })
 
@@ -2825,35 +2825,54 @@ internal class NovaChatUiContext(
     updateDualPreview()
     renderFontRows()
 
-    val btnApplyFonts = TextView(activity).apply {
-        text = "Apply & Sync Font (Both Sides)"
-        gravity = Gravity.CENTER; setTextColor(Color.WHITE); textSize = 13.6f; setTypeface(null, Typeface.BOLD)
+    fun commitChosenFont(forBothSides: Boolean) {
+        fDlg.dismiss()
+        val finalKey = combineDualChatFontKey(selLatKey, selHiKey)
+        val finalLabel = formatChatFontDisplayLabel(activity, finalKey)
+        val finalTf = resolveChatTypeface(activity, finalKey)
+        activeChatFontKey = finalKey
+        activeChatTypeface = finalTf
+        activeChatFontSizeSp = selFontSizeSp
+        setChatFontSizeSpLocal(activity, myUid, friend.uid, selFontSizeSp)
+        etMsg.typeface = finalTf
+        roomLyricsKineticView.setTypeface(finalTf)
+        changeAndSyncChatFont(activity, friend.uid, finalKey, finalLabel, forBothSides = forBothSides)
+        rowViewCache.evictAll()
+        hasCompletedInitialRender = false
+        renderChatMessages(false)
+        val szStr = if (selFontSizeSp % 1f == 0f) "${selFontSizeSp.toInt()}" else String.format(Locale.ENGLISH, "%.1f", selFontSizeSp)
+        val scopeTxt = if (forBothSides) "both sides" else "only for you"
+        Toast.makeText(activity, "Font: $finalLabel ($scopeTxt) • Size: ${szStr}sp", Toast.LENGTH_SHORT).show()
+    }
+
+    // Dual 1-Tap Apply Buttons: Only for Me | For Both Sides
+    val fontActRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+    val btnFontOnlyMe = TextView(activity).apply {
+        text = "Only for Me"
+        gravity = Gravity.CENTER; setTextColor(colTextPrimary()); textSize = 13.4f; setTypeface(null, Typeface.BOLD)
+        background = GradientDrawable().apply {
+            cornerRadius = dp(16).toFloat()
+            setColor(colIconPillBg())
+            setStroke(dp(1), colHeaderStroke())
+        }
+        setPadding(dp(12), dp(12), dp(12), dp(12))
+        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(9) }
+        setOnClickListener { commitChosenFont(forBothSides = false) }
+    }
+    val btnFontBothSides = TextView(activity).apply {
+        text = "For Both Sides"
+        gravity = Gravity.CENTER; setTextColor(Color.WHITE); textSize = 13.4f; setTypeface(null, Typeface.BOLD)
         background = GradientDrawable(
             GradientDrawable.Orientation.LEFT_RIGHT,
             intArrayOf(Color.parseColor("#8B5CF6"), ACCENT_BLUE)
         ).apply { cornerRadius = dp(16).toFloat() }
-        setPadding(dp(14), dp(12), dp(14), dp(12))
-        setOnClickListener {
-            fDlg.dismiss()
-            val finalKey = combineDualChatFontKey(selLatKey, selHiKey)
-            val finalLabel = formatChatFontDisplayLabel(activity, finalKey)
-            val finalTf = resolveChatTypeface(activity, finalKey)
-            activeChatFontKey = finalKey
-            activeChatTypeface = finalTf
-            activeChatFontSizeSp = selFontSizeSp
-            setChatFontSizeSpLocal(activity, myUid, friend.uid, selFontSizeSp)
-            etMsg.typeface = finalTf
-            roomLyricsKineticView.setTypeface(finalTf)
-            changeAndSyncChatFont(activity, friend.uid, finalKey, finalLabel)
-            rowViewCache.evictAll()
-            hasCompletedInitialRender = false
-            renderChatMessages(false)
-            val szStr = if (selFontSizeSp % 1f == 0f) "${selFontSizeSp.toInt()}" else String.format(Locale.ENGLISH, "%.1f", selFontSizeSp)
-            Toast.makeText(activity, "Font: $finalLabel (synced) • My Size: ${szStr}sp", Toast.LENGTH_SHORT).show()
-        }
+        setPadding(dp(12), dp(12), dp(12), dp(12))
+        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.18f)
+        setOnClickListener { commitChosenFont(forBothSides = true) }
     }
-    springTap(btnApplyFonts, 0.96f)
-    sheet.addView(btnApplyFonts)
+    springTap(btnFontOnlyMe, 0.95f); springTap(btnFontBothSides, 0.95f)
+    fontActRow.addView(btnFontOnlyMe); fontActRow.addView(btnFontBothSides)
+    sheet.addView(fontActRow)
 
     fDlg.setContentView(sheet)
     fDlg.window?.apply {

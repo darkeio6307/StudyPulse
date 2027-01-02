@@ -2048,42 +2048,213 @@ internal object NovaChatEngine {
         )
     }
 
+    private fun inspectLiveNetworkState(ctx: Context?): String {
+        val c = ctx ?: appCtx ?: return "ctx=null"
+        return try {
+            val cm = c.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+                ?: return "ConnectivityManager=null"
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val net = cm.activeNetwork ?: return "OFFLINE (activeNetwork=null)"
+                val caps = cm.getNetworkCapabilities(net) ?: return "OFFLINE (caps=null)"
+                val trans = when {
+                    caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) -> "WIFI"
+                    caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) -> "CELLULAR/5G"
+                    caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) -> "VPN"
+                    else -> "OTHER"
+                }
+                val hasNet = caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                val valid = caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                "$trans (INTERNET=$hasNet, VALIDATED=$valid)"
+            } else {
+                @Suppress("DEPRECATION")
+                val info = cm.activeNetworkInfo
+                if (info?.isConnected == true) "${info.typeName} (CONNECTED)" else "OFFLINE"
+            }
+        } catch (t: Throwable) {
+            "NetCheckErr(${t.javaClass.simpleName}: ${t.message})"
+        }
+    }
+
+    private fun putBridgePacketViaFirebaseRestSync(
+        exactNodeUrl: String,
+        wireMap: Map<String, Any>
+    ): Pair<Boolean, String> {
+        val t0 = android.os.SystemClock.uptimeMillis()
+        var conn: HttpURLConnection? = null
+        return try {
+            val pathUrl = "${exactNodeUrl.trimEnd('/')}.json"
+            var authToken = ""
+            var authNote = "signedOut"
+            try {
+                val curUser = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser
+                if (curUser != null) {
+                    val tokLatch = CountDownLatch(1)
+                    curUser.getIdToken(false).addOnCompleteListener { t ->
+                        if (t.isSuccessful) {
+                            authToken = t.result?.token.orEmpty()
+                            authNote = if (authToken.isNotBlank()) "tokenOK(uid=${curUser.uid.take(6)})" else "emptyToken"
+                        } else {
+                            authNote = "tokenFail(${t.exception?.javaClass?.simpleName}: ${t.exception?.message})"
+                        }
+                        tokLatch.countDown()
+                    }
+                    if (!tokLatch.await(2400L, TimeUnit.MILLISECONDS)) {
+                        authNote = "tokenTimeout(>2400ms)"
+                    }
+                }
+            } catch (te: Throwable) {
+                authNote = "authErr(${te.javaClass.simpleName}: ${te.message})"
+            }
+            val finalUrl = if (authToken.isNotBlank()) "$pathUrl?auth=${java.net.URLEncoder.encode(authToken, "UTF-8")}" else pathUrl
+            val bodyJson = mapToJsonStrict(wireMap)
+            conn = (URL(finalUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "PUT"
+                connectTimeout = 6_500
+                readTimeout = 7_500
+                doOutput = true
+                useCaches = false
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            }
+            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { w ->
+                w.write(bodyJson)
+                w.flush()
+            }
+            val code = conn.responseCode
+            val ms = android.os.SystemClock.uptimeMillis() - t0
+            val respBody = try {
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                stream?.bufferedReader()?.use { it.readText() }.orEmpty().take(260)
+            } catch (_: Throwable) { "" }
+            if (code in 200..299) {
+                true to "HTTP $code OK (${ms}ms, $authNote, ${bodyJson.length}B)"
+            } else {
+                false to "HTTP $code (${ms}ms, $authNote): ${respBody.ifBlank { conn.responseMessage ?: "empty body" }}"
+            }
+        } catch (t: Throwable) {
+            val ms = android.os.SystemClock.uptimeMillis() - t0
+            false to "${t.javaClass.simpleName} (${ms}ms): ${t.message ?: "(no message)"}"
+        } finally {
+            try { conn?.disconnect() } catch (_: Throwable) {}
+        }
+    }
+
     internal fun pushEphemeralBridgePacket(
         targetUid: String,
         pktId: String,
         payload: Map<String, Any>,
         onResult: ((Boolean, String?) -> Unit)? = null
     ) {
-        val node = getChatInboxRefForUid(targetUid)?.child(safeKey(pktId))
+        val tStart = android.os.SystemClock.uptimeMillis()
+        fun dt() = "${android.os.SystemClock.uptimeMillis() - tStart}ms"
+        val trace = StringBuffer()
+        val pktType = payload["type"]?.toString()?.uppercase(Locale.ENGLISH).orEmpty()
+        val fromUid = payload["fromUid"]?.toString().orEmpty()
+        val netSnap = inspectLiveNetworkState(appCtx)
+        val authUidNow = try { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: "NULL" } catch (_: Throwable) { "ERR" }
+        trace.append("[0ms] type=$pktType pktId=$pktId\n")
+        trace.append("  from=$fromUid -> target=$targetUid\n")
+        trace.append("  net=$netSnap | firebaseAuthUid=$authUidNow\n")
+
+        val node = try {
+            getChatInboxRefForUid(targetUid)?.child(safeKey(pktId))
+        } catch (t: Throwable) {
+            trace.append("[${dt()}] getChatInboxRefForUid CRASH: ${t.javaClass.name}: ${t.message}\n")
+            null
+        }
         if (node == null) {
-            onResult?.invoke(false, "Cloud database unavailable")
+            trace.append("[${dt()}] FAIL: DatabaseReference node is NULL (Firebase init / getRootRef() failed)\n")
+            onResult?.invoke(false, "Firebase DB node=NULL\n$trace")
             return
         }
-        val pktType = payload["type"]?.toString()?.uppercase(Locale.ENGLISH).orEmpty()
+        val exactNodeUrl = try { node.toString() } catch (_: Throwable) { "" }
+        trace.append("  nodeUrl=$exactNodeUrl\n")
+
         val needsE2ee = pktType in E2EE_ENCRYPTED_TYPES && ((payload["e2ee"] as? Number)?.toInt() != 1)
 
-        fun writeFinal(wireMap: Map<String, Any>) {
-            try { FirebaseDatabase.getInstance().goOnline() } catch (_: Throwable) {}
-            val done = AtomicBoolean(false)
-            val timeoutGuard = Runnable {
-                if (done.compareAndSet(false, true)) {
-                    onResult?.invoke(false, "Network timeout")
+        fun writeFinal(wireMap: Map<String, Any>, e2eeStatus: String) {
+            val wireSizeB = try { mapToJsonStrict(wireMap).length } catch (_: Throwable) { -1 }
+            trace.append("[${dt()}] writeFinal e2ee=$e2eeStatus bytes=$wireSizeB\n")
+            try { FirebaseDatabase.getInstance().goOnline() } catch (t: Throwable) {
+                trace.append("[${dt()}] goOnline err: ${t.javaClass.simpleName}: ${t.message}\n")
+            }
+            val succeeded = AtomicBoolean(false)
+            val failedNotified = AtomicBoolean(false)
+            @Volatile var lastRtdbErr = "RTDB pending (no callback yet)"
+            @Volatile var lastRestErr = "REST not run yet"
+
+            fun buildFailSummaryAndReport(): String {
+                val summary = "RTDB: $lastRtdbErr | REST: $lastRestErr"
+                trace.append("[${dt()}] FINAL FAILURE -> $summary\n")
+                return "$summary\n\n$trace"
+            }
+
+            val restFallbackTask = Runnable {
+                if (succeeded.get()) return@Runnable
+                trace.append("[${dt()}] RTDB slow (>3.2s) -> triggering direct HTTPS REST PUT fallback\n")
+                chatPushExec.execute {
+                    if (succeeded.get()) return@execute
+                    val (restOk, restDiag) = putBridgePacketViaFirebaseRestSync(exactNodeUrl, wireMap)
+                    lastRestErr = restDiag
+                    trace.append("[${dt()}] REST fallback: ok=$restOk -> $restDiag\n")
+                    if (restOk) {
+                        if (succeeded.compareAndSet(false, true)) {
+                            onResult?.invoke(true, null)
+                        }
+                        try {
+                            val db = FirebaseDatabase.getInstance()
+                            db.goOffline()
+                            Thread.sleep(160L)
+                            db.goOnline()
+                        } catch (_: Throwable) {}
+                    } else {
+                        try {
+                            val db = FirebaseDatabase.getInstance()
+                            db.goOffline()
+                            Thread.sleep(160L)
+                            db.goOnline()
+                        } catch (_: Throwable) {}
+                    }
                 }
             }
-            if (onResult != null) mainHandler.postDelayed(timeoutGuard, 10_000L)
+            val timeoutGuard = Runnable {
+                if (!succeeded.get() && failedNotified.compareAndSet(false, true)) {
+                    if (lastRtdbErr == "RTDB pending (no callback yet)") {
+                        lastRtdbErr = "RTDB WebSocket stalled (${dt()}, net=${inspectLiveNetworkState(appCtx)})"
+                    }
+                    onResult?.invoke(false, buildFailSummaryAndReport())
+                }
+            }
+            mainHandler.postDelayed(restFallbackTask, 3_200L)
+            if (onResult != null) mainHandler.postDelayed(timeoutGuard, 13_500L)
             node.setValue(wireMap)
                 .addOnSuccessListener {
+                    mainHandler.removeCallbacks(restFallbackTask)
                     mainHandler.removeCallbacks(timeoutGuard)
-                    if (done.compareAndSet(false, true)) onResult?.invoke(true, null)
+                    if (succeeded.compareAndSet(false, true)) {
+                        onResult?.invoke(true, null)
+                    }
                 }
                 .addOnFailureListener { err ->
-                    mainHandler.removeCallbacks(timeoutGuard)
-                    if (done.compareAndSet(false, true)) onResult?.invoke(false, err.message ?: "Network error")
+                    lastRtdbErr = "${err.javaClass.simpleName}: ${err.message ?: "unknown"}"
+                    trace.append("[${dt()}] RTDB setValue FAILED: $lastRtdbErr\n")
+                    chatPushExec.execute {
+                        if (succeeded.get()) return@execute
+                        val (restOk, restDiag) = putBridgePacketViaFirebaseRestSync(exactNodeUrl, wireMap)
+                        lastRestErr = restDiag
+                        trace.append("[${dt()}] REST after RTDB fail: ok=$restOk -> $restDiag\n")
+                        mainHandler.removeCallbacks(restFallbackTask)
+                        mainHandler.removeCallbacks(timeoutGuard)
+                        if (restOk) {
+                            if (succeeded.compareAndSet(false, true)) onResult?.invoke(true, null)
+                        } else if (!succeeded.get() && failedNotified.compareAndSet(false, true)) {
+                            onResult?.invoke(false, buildFailSummaryAndReport())
+                        }
+                    }
                 }
         }
 
         if (!needsE2ee) {
-            writeFinal(payload)
+            writeFinal(payload, "off")
             return
         }
 
@@ -2091,21 +2262,21 @@ internal object NovaChatEngine {
         if (cachedPeer != null) {
             ioExec.execute {
                 val enc = encryptBridgePayloadForPeer(payload, targetUid, cachedPeer.first, cachedPeer.second)
-                writeFinal(enc ?: payload)
+                writeFinal(enc ?: payload, if (enc != null) "cachedKey+AES256" else "cachedKey_encFailed->plain")
             }
             return
         }
 
-        // First-contact / uncached peer key: quick 1-shot fetch with 2.5s timeout guard so slow 5G never hangs Sending...
         val profRef = getRootRef()?.child("users")?.child(safeKey(targetUid))?.child("profile")
         if (profRef == null) {
-            writeFinal(payload)
+            writeFinal(payload, "profRefNull->plain")
             return
         }
         val keyFetchDone = AtomicBoolean(false)
         val keyTimeoutGuard = Runnable {
             if (keyFetchDone.compareAndSet(false, true)) {
-                ioExec.execute { writeFinal(payload) }
+                trace.append("[${dt()}] Peer E2EE key fetch timeout (>2.5s) -> fallback plaintext\n")
+                ioExec.execute { writeFinal(payload, "keyTimeout->plain") }
             }
         }
         mainHandler.postDelayed(keyTimeoutGuard, 2500L)
@@ -2114,16 +2285,63 @@ internal object NovaChatEngine {
             if (!keyFetchDone.compareAndSet(false, true)) return@addOnCompleteListener
             ioExec.execute {
                 var wire: Map<String, Any> = payload
+                var st = "noPeerKey->plain"
                 if (task.isSuccessful) {
                     val snap = task.result
                     val pub = snap?.child("e2eePubKey")?.value?.toString()?.trim().orEmpty()
                     val kid = snap?.child("e2eeKeyId")?.value?.toString()?.trim().orEmpty()
                     if (pub.isNotBlank() && parseEcPublicKey(pub) != null) {
                         cachePeerE2eeKeyFromProfile(targetUid, pub, kid)
-                        encryptBridgePayloadForPeer(payload, targetUid, pub, kid)?.let { wire = it }
+                        val enc = encryptBridgePayloadForPeer(payload, targetUid, pub, kid)
+                        if (enc != null) { wire = enc; st = "fetchedKey+AES256" }
+                        else st = "fetchedKey_encFailed->plain"
                     }
+                } else {
+                    val e = task.exception
+                    trace.append("[${dt()}] Peer E2EE key fetch failed: ${e?.javaClass?.simpleName}: ${e?.message}\n")
+                    st = "keyFetchErr(${e?.javaClass?.simpleName})->plain"
                 }
-                writeFinal(wire)
+                writeFinal(wire, st)
+            }
+        }
+    }
+
+    internal fun showSendErrorOnScreen(
+        ctx: Context,
+        friend: FriendProfile,
+        msgId: String,
+        rawDiag: String,
+        throwable: Throwable? = null
+    ) {
+        val app = ctx.applicationContext
+        val summaryLine = rawDiag.lineSequence().firstOrNull { it.isNotBlank() }?.trim()
+            ?: throwable?.let { "${it.javaClass.simpleName}: ${it.message}" }
+            ?: "Message send failed (unknown error)"
+        val fullReport = NovaCloudHub.buildRealErrorReport(
+            context = app,
+            title = "MESSAGE SEND REAL ERROR",
+            stage = "sendDirectMessageToFriend(msgId=$msgId, to=${friend.name})",
+            threadName = Thread.currentThread().name,
+            throwable = throwable,
+            extraDetails = rawDiag
+        )
+        mainHandler.post {
+            val liveAct = activeOpenChatActivityRef?.get()?.takeIf { !it.isFinishing && !it.isDestroyed }
+                ?: NovaCloudHub.getActiveForegroundActivity()
+            if (liveAct != null) {
+                NovaCloudHub.showRealErrorInspectorDialog(
+                    activity = liveAct,
+                    title = "Message Send Failed — Real Error",
+                    summaryLine = summaryLine,
+                    fullReport = fullReport,
+                    isCrash = false,
+                    onRetry = {
+                        Toast.makeText(liveAct, "Retrying message...", Toast.LENGTH_SHORT).show()
+                        retryUnsentMessagesFor(app, friend.uid)
+                    }
+                )
+            } else {
+                Toast.makeText(app, "Send Error: $summaryLine", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -3160,43 +3378,48 @@ internal object NovaChatEngine {
         // Fire High-Priority Push ONLY AFTER Firebase chatInbox commit succeeds so background push wake
         // is guaranteed to find the E2EE packet waiting on the server (ZERO push-vs-RTDB race)!
         ioExec.execute {
-            try { touchMyPresenceNow(app) } catch (_: Throwable) {}
-            pushEphemeralBridgePacket(friend.uid, msgId, payload) { ok, err ->
-                if (ok) {
-                    triggerVercelChatPushAsync(
-                        app = app,
-                        friend = friend,
-                        msgId = msgId,
-                        text = pushPreviewText,
-                        song = song,
-                        tsMs = now,
-                        isAiReply = false,
-                        roomInviteCode = msg.roomInviteCode,
-                        roomInviteName = msg.roomInviteName
-                    )
-                    val key = scopedChatKey(app, fKey)
-                    var updatedPatched: DirectChatMessage? = null
-                    synchronized(chatFileIoLock) {
-                        val mem = localChatsMem[key]
-                        if (mem != null) {
-                            val idx = mem.indexOfLast { it.id == msgId }
-                            if (idx >= 0 && !mem[idx].sentToCloud) {
-                                val patched = mem[idx].copy(sentToCloud = true)
-                                mem[idx] = patched
-                                updatedPatched = patched
+            try {
+                try { touchMyPresenceNow(app) } catch (_: Throwable) {}
+                pushEphemeralBridgePacket(friend.uid, msgId, payload) { ok, err ->
+                    if (ok) {
+                        triggerVercelChatPushAsync(
+                            app = app,
+                            friend = friend,
+                            msgId = msgId,
+                            text = pushPreviewText,
+                            song = song,
+                            tsMs = now,
+                            isAiReply = false,
+                            roomInviteCode = msg.roomInviteCode,
+                            roomInviteName = msg.roomInviteName
+                        )
+                        val key = scopedChatKey(app, fKey)
+                        var updatedPatched: DirectChatMessage? = null
+                        synchronized(chatFileIoLock) {
+                            val mem = localChatsMem[key]
+                            if (mem != null) {
+                                val idx = mem.indexOfLast { it.id == msgId }
+                                if (idx >= 0 && !mem[idx].sentToCloud) {
+                                    val patched = mem[idx].copy(sentToCloud = true)
+                                    mem[idx] = patched
+                                    updatedPatched = patched
+                                }
                             }
                         }
-                    }
-                    updatedPatched?.let { patched ->
-                        scheduleChatFileWrite(app, key)
-                        // O(1) single-icon tick update (ZERO renderChatMessages rebuild/diff!)
-                        dispatchStatusTickO1(fKey, msgId, patched.deliveredAtMs, patched.readAtMs, true)
-                    }
-                } else {
-                    mainHandler.post {
-                        Toast.makeText(app, "Message send failed: ${err ?: "Check internet"}", Toast.LENGTH_SHORT).show()
+                        updatedPatched?.let { patched ->
+                            scheduleChatFileWrite(app, key)
+                            // O(1) single-icon tick update (ZERO renderChatMessages rebuild/diff!)
+                            dispatchStatusTickO1(fKey, msgId, patched.deliveredAtMs, patched.readAtMs, true)
+                        }
+                    } else {
+                        showSendErrorOnScreen(app, friend, msgId, err ?: "Unknown bridge send failure")
+                        mainHandler.postDelayed({
+                            try { retryUnsentMessagesFor(app, friend.uid) } catch (_: Throwable) {}
+                        }, 4_500L)
                     }
                 }
+            } catch (t: Throwable) {
+                showSendErrorOnScreen(app, friend, msgId, "Uncaught exception during message send", t)
             }
         }
         return msg
@@ -4212,44 +4435,52 @@ internal object NovaChatEngine {
         }
     }
 
-    internal fun changeAndSyncChatFont(ctx: Context, friendUid: String, fontKey: String, fontName: String) {
+    internal fun changeAndSyncChatFont(
+        ctx: Context,
+        friendUid: String,
+        fontKey: String,
+        fontName: String,
+        forBothSides: Boolean = true
+    ) {
         val app = ctx.applicationContext
         val myUid = resolveMyUid(app)
         val myName = resolveMyName(app)
         val clean = fontKey.ifBlank { "builtin:default" }
         setChatFontKeyLocal(app, myUid, friendUid, clean)
         val fKey = safeKey(friendUid)
-        val now = System.currentTimeMillis()
-        val cur = getLocalMessagesWith(app, fKey).toMutableList()
-        cur.add(
-            DirectChatMessage(
-                id = "sys_fnt_${now}_${(10..99).random()}",
-                senderUid = "__system__",
-                text = "You changed the chat font to $fontName",
-                tsMs = now,
-                sentToCloud = true,
-                isSystemMsg = true
+        if (forBothSides) {
+            val now = System.currentTimeMillis()
+            val cur = getLocalMessagesWith(app, fKey).toMutableList()
+            cur.add(
+                DirectChatMessage(
+                    id = "sys_fnt_${now}_${(10..99).random()}",
+                    senderUid = "__system__",
+                    text = "You changed the chat font to $fontName",
+                    tsMs = now,
+                    sentToCloud = true,
+                    isSystemMsg = true
+                )
             )
-        )
-        saveLocalMessagesWith(app, fKey, cur)
-        notifyChatUpdated(fKey)
+            saveLocalMessagesWith(app, fKey, cur)
+            notifyChatUpdated(fKey)
+            pushEphemeralBridgePacket(
+                targetUid = friendUid,
+                pktId = "fnt_${myUid}_$now",
+                payload = hashMapOf<String, Any>(
+                    "type" to "CHAT_FONT",
+                    "fromUid" to myUid,
+                    "fromName" to myName,
+                    "fontKey" to clean,
+                    "fontName" to fontName,
+                    "tsMs" to now
+                )
+            )
+        }
         mainHandler.post {
             for (fl in chatFontChangeListeners) {
                 try { fl.invoke(fKey, clean) } catch (_: Throwable) {}
             }
         }
-        pushEphemeralBridgePacket(
-            targetUid = friendUid,
-            pktId = "fnt_${myUid}_$now",
-            payload = hashMapOf<String, Any>(
-                "type" to "CHAT_FONT",
-                "fromUid" to myUid,
-                "fromName" to myName,
-                "fontKey" to clean,
-                "fontName" to fontName,
-                "tsMs" to now
-            )
-        )
     }
 
     internal fun isChatScreenshotBlocked(ctx: Context, myUid: String, friendUid: String): Boolean {
@@ -5568,8 +5799,8 @@ internal object NovaChatEngine {
         }
         launchSplashShownThisProcess = true
         val app = activity.applicationContext
-        val startAtMs = System.currentTimeMillis()
-        val targetDurMs = minDurationMs.coerceIn(2400L, 3600L)
+        val startUptimeMs = android.os.SystemClock.uptimeMillis()
+        val targetDurMs = minDurationMs.coerceIn(2200L, 3400L)
 
         ioExec.execute {
             try { prewarmTopVipEmojisAsync(app) } catch (_: Throwable) {}
@@ -5578,11 +5809,15 @@ internal object NovaChatEngine {
         val splashDlg = Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
         splashDlg.setCancelable(false)
 
-        val splashCanvas = object : View(activity) {
+        // TRUE 144Hz DEDICATED RENDER-THREAD SurfaceView!
+        // Draws directly to hardware compositor completely independent of MainActivity's heavy XML inflation -> ZERO 4% freeze!
+        val splashSurface = object : android.view.SurfaceView(activity), android.view.SurfaceHolder.Callback {
             private val d = resources.displayMetrics.density
-            private var animProgress = 0.04f
+            private val running = AtomicBoolean(false)
+            @Volatile private var renderThread: Thread? = null
+            @Volatile private var animStartMs = startUptimeMs
+            @Volatile private var forceFullComplete = false
 
-            // Pre-cached Paints & Shaders built ONCE in onSizeChanged() -> ZERO per-frame allocations at 144Hz!
             private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
             private val ribbonTopPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
             private val ribbonBotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
@@ -5649,7 +5884,8 @@ internal object NovaChatEngine {
             private var pulseMeasure: android.graphics.PathMeasure? = null
             private var pulseTotalLen = 0f
 
-            // Precomputed layout constants updated only in onSizeChanged
+            private var lastBuiltW = 0
+            private var lastBuiltH = 0
             private var cx = 0f
             private var logoCy = 0f
             private var cardW = 0f
@@ -5667,9 +5903,17 @@ internal object NovaChatEngine {
             private var capH = 0f
             private var pctBaseline = 0f
 
-            fun setAnimProgress(p: Float) {
-                animProgress = p.coerceIn(0f, 1f)
-                postInvalidateOnAnimation()
+            init {
+                holder.addCallback(this)
+                setZOrderMediaOverlay(true)
+            }
+
+            fun markComplete() { forceFullComplete = true }
+
+            fun stopRenderThread() {
+                running.set(false)
+                try { renderThread?.interrupt() } catch (_: Throwable) {}
+                renderThread = null
             }
 
             private fun easeOutCubic(t: Float): Float {
@@ -5687,9 +5931,9 @@ internal object NovaChatEngine {
                 cardPath.transform(cardMatrix)
             }
 
-            override fun onSizeChanged(wi: Int, hi: Int, oldw: Int, oldh: Int) {
-                super.onSizeChanged(wi, hi, oldw, oldh)
-                if (wi <= 0 || hi <= 0) return
+            private fun ensureGeometry(wi: Int, hi: Int) {
+                if (wi == lastBuiltW && hi == lastBuiltH) return
+                lastBuiltW = wi; lastBuiltH = hi
                 val w = wi.toFloat(); val h = hi.toFloat()
                 cx = w * 0.5f
                 logoCy = h * 0.365f
@@ -5755,7 +5999,6 @@ internal object NovaChatEngine {
                     floatArrayOf(0f, 0.52f, 1f), Shader.TileMode.CLAMP
                 )
 
-                // Prebuild ECG pulse path + PathMeasure once!
                 val pw = cardW * 0.68f
                 val x0 = frontCx - pw * 0.50f
                 val py = frontCyBase + 1f * d
@@ -5781,7 +6024,6 @@ internal object NovaChatEngine {
                     floatArrayOf(0f, 0.48f, 1f), Shader.TileMode.CLAMP
                 )
 
-                // Prebuild wordmark metrics & shaders
                 novaW = novaTitlePaint.measureText("Nova")
                 val pulseW = pulseTitlePaint.measureText("Pulse")
                 totalWordW = novaW + pulseW
@@ -5798,7 +6040,6 @@ internal object NovaChatEngine {
                     floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP
                 )
 
-                // Prebuild capsule progress bar metrics & gradient
                 capW = (w * 0.64f).coerceIn(210f * d, 290f * d)
                 capH = 22f * d
                 capL = cx - capW * 0.5f
@@ -5813,15 +6054,15 @@ internal object NovaChatEngine {
                 pctBaseline = capT + capH * 0.5f - (fm.ascent + fm.descent) * 0.5f
             }
 
-            override fun onDraw(canvas: Canvas) {
-                val w = width.toFloat(); val h = height.toFloat()
-                if (w <= 0f || h <= 0f) return
+            private fun drawSplashFrame(canvas: Canvas, animProgress: Float) {
+                val wi = canvas.width; val hi = canvas.height
+                if (wi <= 0 || hi <= 0) return
+                ensureGeometry(wi, hi)
+                val w = wi.toFloat(); val h = hi.toFloat()
                 val drift = kotlin.math.sin(animProgress * Math.PI * 2.0).toFloat()
 
-                // 1. Background
                 canvas.drawRect(0f, 0f, w, h, bgPaint)
 
-                // 2. Top-Left & Bottom-Right Glass Waves (visible immediately from Frame 1!)
                 val ribbonReveal = 0.45f + 0.55f * easeOutCubic((animProgress / 0.35f).coerceIn(0f, 1f))
                 val ribA = (255 * ribbonReveal).toInt().coerceIn(80, 255)
                 ribbonTopPaint.alpha = ribA; ribbonBotPaint.alpha = ribA; ribbonRimPaint.alpha = ribA
@@ -5842,7 +6083,6 @@ internal object NovaChatEngine {
                 canvas.drawPath(ribbonPathBot, ribbonBotPaint)
                 canvas.drawPath(ribbonPathBot, ribbonRimPaint)
 
-                // 3. Soft Floor Reflection
                 val stackFloatY = kotlin.math.sin(animProgress * Math.PI.toFloat() * 3f) * 3.0f * d
                 val frontCy = frontCyBase + stackFloatY
                 floorGlowPaint.alpha = (110 + (145 * easeOutCubic(animProgress / 0.4f))).toInt().coerceIn(110, 255)
@@ -5851,7 +6091,6 @@ internal object NovaChatEngine {
                 canvas.drawCircle(cx, frontCy + cardH * 0.68f, cardW * 0.78f, floorGlowPaint)
                 canvas.restore()
 
-                // 4. Three Cascading Glass Cards (ALL visible smoothly right from Frame 1 — ZERO blank freeze!)
                 for (li in 0..2) {
                     val ox = if (li == 0) -cardW * 0.34f else if (li == 1) -cardW * 0.17f else 0f
                     val oy = if (li == 0) -cardH * 0.25f else if (li == 1) -cardH * 0.125f else 0f
@@ -5881,8 +6120,7 @@ internal object NovaChatEngine {
                         canvas.drawPath(cardPath, frontCardFillPaint)
                         canvas.drawPath(cardPath, frontCardRimPaint)
 
-                        // Glowing ECG Pulse Wave (draws smoothly without allocating PathMeasure!)
-                        val pulseReveal = (0.15f + 0.85f * easeOutCubic(((animProgress - 0.04f) / 0.42f).coerceIn(0f, 1f))).coerceIn(0.15f, 1f)
+                        val pulseReveal = (0.14f + 0.86f * easeOutCubic(((animProgress - 0.03f) / 0.44f).coerceIn(0f, 1f))).coerceIn(0.14f, 1f)
                         val pm = pulseMeasure
                         if (pm != null && pulseTotalLen > 0f) {
                             segPath.reset()
@@ -5897,7 +6135,6 @@ internal object NovaChatEngine {
                     canvas.restore()
                 }
 
-                // 5. Italic "NovaPulse" Wordmark + Gold/Cyan Corner Brackets (Visible from Frame 1!)
                 val textP = 0.55f + 0.45f * easeOutCubic((animProgress / 0.30f).coerceIn(0f, 1f))
                 val slideY = (1f - textP) * 12f * d
                 val titleA = (255 * textP).toInt().coerceIn(130, 255)
@@ -5928,7 +6165,6 @@ internal object NovaChatEngine {
                 bracketPath.lineTo(brX, brY - bLen)
                 canvas.drawPath(bracketPath, bracketPaint)
 
-                // 6. Subtitle + 3 Bouncing Dots
                 val subP = 0.45f + 0.55f * easeOutCubic(((animProgress - 0.10f) / 0.28f).coerceIn(0f, 1f))
                 val subY = wordY + 34f * d
                 subPaint.alpha = (232 * subP).toInt().coerceIn(90, 255)
@@ -5944,7 +6180,6 @@ internal object NovaChatEngine {
                     canvas.drawCircle(cx + (di - 1) * dotGap, dotsY - bounce * 2.5f * d, 3.1f * d * scDot, dotPaint)
                 }
 
-                // 7. Smooth Frosted Capsule Progress Bar
                 val capRad = capH * 0.5f
                 rectF.set(capL, capT, capL + capW, capT + capH)
                 canvas.drawRoundRect(rectF, capRad, capRad, barTrackBgPaint)
@@ -5961,50 +6196,70 @@ internal object NovaChatEngine {
                 val pctNum = (animProgress * 100f).toInt().coerceIn(1, 100)
                 canvas.drawText("$pctNum%", capL + capW - 10f * d, pctBaseline, pctPaint)
             }
+
+            override fun surfaceCreated(h: android.view.SurfaceHolder) {
+                animStartMs = android.os.SystemClock.uptimeMillis()
+                if (!running.compareAndSet(false, true)) return
+                renderThread = Thread({
+                    try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY) } catch (_: Throwable) {}
+                    while (running.get() && h.surface.isValid) {
+                        val t0 = android.os.SystemClock.uptimeMillis()
+                        val rawP = ((t0 - animStartMs).toFloat() / targetDurMs.toFloat()).coerceIn(0f, 1f)
+                        val easedP = if (forceFullComplete) 1f else (0.02f + 0.98f * (1f - (1f - rawP) * (1f - rawP))).coerceIn(0.02f, 1f)
+                        var c: Canvas? = null
+                        try {
+                            c = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) h.lockHardwareCanvas() else h.lockCanvas()
+                            if (c != null) drawSplashFrame(c, easedP)
+                        } catch (_: Throwable) {
+                        } finally {
+                            if (c != null) {
+                                try { h.unlockCanvasAndPost(c) } catch (_: Throwable) {}
+                            }
+                        }
+                        val spent = android.os.SystemClock.uptimeMillis() - t0
+                        val sleepMs = (7L - spent).coerceAtLeast(1L) // ~144Hz paced
+                        try { Thread.sleep(sleepMs) } catch (_: InterruptedException) { break }
+                    }
+                }, "NovaSplash144Hz").apply { isDaemon = true; start() }
+            }
+
+            override fun surfaceChanged(h: android.view.SurfaceHolder, format: Int, width: Int, height: Int) {}
+
+            override fun surfaceDestroyed(h: android.view.SurfaceHolder) {
+                stopRenderThread()
+            }
         }
 
-        splashDlg.setContentView(splashCanvas)
+        val splashRoot = FrameLayout(activity).apply {
+            setBackgroundColor(Color.parseColor("#020814"))
+            addView(splashSurface, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        }
+        splashDlg.setContentView(splashRoot)
         splashDlg.window?.apply {
             setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
             statusBarColor = Color.parseColor("#020814")
             navigationBarColor = Color.parseColor("#020814")
         }
+        splashDlg.setOnDismissListener { splashSurface.stopRenderThread() }
         splashDlg.show()
-
-        // Wait for first layout frame before starting smooth 144Hz animator (prevents instant 1% freeze!)
-        var animator: ValueAnimator? = null
-        splashCanvas.post {
-            if (!splashDlg.isShowing) return@post
-            animator = ValueAnimator.ofFloat(0.04f, 1f).apply {
-                duration = targetDurMs
-                interpolator = DecelerateInterpolator(1.04f)
-                addUpdateListener { a -> splashCanvas.setAnimProgress(a.animatedValue as Float) }
-                start()
-            }
-        }
 
         val checkDismiss = object : Runnable {
             override fun run() {
                 if (!splashDlg.isShowing) { onFinished?.invoke(); return }
-                val elapsed = System.currentTimeMillis() - startAtMs
+                val elapsed = android.os.SystemClock.uptimeMillis() - startUptimeMs
                 if (elapsed >= targetDurMs && (isAppReady() || elapsed >= targetDurMs + 2500L)) {
-                    animator?.cancel()
-                    splashCanvas.setAnimProgress(1f)
-                    splashCanvas.animate()
-                        .alpha(0f).scaleX(1.03f).scaleY(1.03f)
-                        .setDuration(220L)
-                        .setInterpolator(DecelerateInterpolator())
-                        .withEndAction {
-                            try { splashDlg.dismiss() } catch (_: Throwable) {}
-                            onFinished?.invoke()
-                        }
-                        .start()
+                    splashSurface.markComplete()
+                    mainHandler.postDelayed({
+                        splashSurface.stopRenderThread()
+                        try { splashDlg.dismiss() } catch (_: Throwable) {}
+                        onFinished?.invoke()
+                    }, 95L)
                 } else {
                     mainHandler.postDelayed(this, 60L)
                 }
             }
         }
-        mainHandler.postDelayed(checkDismiss, targetDurMs + 60L)
+        mainHandler.postDelayed(checkDismiss, targetDurMs + 80L)
     }
 
     // ================= COMPATIBILITY DELEGATES (FOR EXTERNAL FILES CALLING NovaChatEngine.*) =================

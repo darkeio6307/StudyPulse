@@ -64,6 +64,8 @@ import java.util.Calendar
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -593,18 +595,591 @@ internal object NovaBirthdaySurpriseEngine {
         }
     }
 
-    // ================= SOFT AUDIO CONTROLLER (ULTRA-GENTLE FADE-IN -> BEAT DROP + MUSIC-BOX FALLBACK) =================
+    // ================= STUDIO 44.1kHz REALISTIC FOLEY & PYROTECHNIC SFX ENGINE =================
+
+    private class BirthdayProFoleySfxEngine {
+        private val sr = 44100
+        @Volatile private var muted = false
+        @Volatile private var released = false
+        private val activeVoices = AtomicInteger(0)
+        private val maxVoices = 6
+        private val lastPlayMs = ConcurrentHashMap<String, Long>()
+        private val sfxExec = Executors.newFixedThreadPool(4) { task ->
+            Thread({
+                try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO) } catch (_: Throwable) {}
+                task.run()
+            }, "NovaBdaySfx").apply { isDaemon = true }
+        }
+
+        // Pre-synthesized Studio 44.1kHz 16-bit PCM Foley Buffers (synthesized off-thread, 0 UI jank!)
+        @Volatile private var pcmTick: ShortArray? = null
+        @Volatile private var pcmTickFinal: ShortArray? = null
+        @Volatile private var pcmRocket: ShortArray? = null
+        @Volatile private var pcmBurstDeep: ShortArray? = null
+        @Volatile private var pcmBurstCrackle: ShortArray? = null
+        @Volatile private var pcmBurstShimmer: ShortArray? = null
+        @Volatile private var pcmPaperOpen: ShortArray? = null
+        @Volatile private var pcmPaperClose: ShortArray? = null
+        @Volatile private var pcmLantern: ShortArray? = null
+        @Volatile private var pcmBalloonPop: ShortArray? = null
+        @Volatile private var pcmCandleBlow: ShortArray? = null
+        @Volatile private var pcmSparkler: ShortArray? = null
+        @Volatile private var pcmCakeSlice: ShortArray? = null
+        @Volatile private var pcmSweetBite: ShortArray? = null
+        @Volatile private var pcmPartyPopper: ShortArray? = null
+
+        fun setMuted(m: Boolean) { muted = m }
+
+        fun prewarmAsync() {
+            ioExec.execute {
+                if (released) return@execute
+                try {
+                    pcmTick = synthHorologyTick(finalThree = false)
+                    pcmTickFinal = synthHorologyTick(finalThree = true)
+                    pcmRocket = synthRocketLaunch()
+                    pcmBurstDeep = synthFireworkBurst(heavy = true, crackle = false)
+                    pcmBurstCrackle = synthFireworkBurst(heavy = true, crackle = true)
+                    pcmBurstShimmer = synthFireworkBurst(heavy = false, crackle = true)
+                    pcmPaperOpen = synthPaperFold(opening = true)
+                    pcmPaperClose = synthPaperFold(opening = false)
+                    pcmLantern = synthLanternRelease()
+                    pcmBalloonPop = synthBalloonPop()
+                    pcmCandleBlow = synthCandleBlow()
+                    pcmSparkler = synthSparklerBurst()
+                    pcmCakeSlice = synthCakeSlice()
+                    pcmSweetBite = synthSweetBiteChime()
+                    pcmPartyPopper = synthPartyPopper()
+                } catch (_: Throwable) {}
+            }
+        }
+
+        fun release() {
+            released = true
+            try { sfxExec.shutdownNow() } catch (_: Throwable) {}
+            pcmTick = null; pcmTickFinal = null; pcmRocket = null
+            pcmBurstDeep = null; pcmBurstCrackle = null; pcmBurstShimmer = null
+            pcmPaperOpen = null; pcmPaperClose = null; pcmLantern = null
+            pcmBalloonPop = null; pcmCandleBlow = null; pcmSparkler = null
+            pcmCakeSlice = null; pcmSweetBite = null; pcmPartyPopper = null
+        }
+
+        // ---- Public Semantic Triggers ----
+        fun playHorologyTick(finalThree: Boolean) = playBuffer(if (finalThree) "tickF" else "tick", if (finalThree) pcmTickFinal else pcmTick, 0.72f, 180L)
+        fun playRocketLaunch() = playBuffer("rocket", pcmRocket, 0.42f, 190L)
+        fun playFireworkBurst(heavy: Boolean = true, crackle: Boolean = false) {
+            val buf = when {
+                heavy && crackle -> pcmBurstCrackle
+                heavy -> pcmBurstDeep
+                else -> pcmBurstShimmer
+            }
+            playBuffer(if (heavy) "fwH" else "fwS", buf, if (heavy) 0.86f else 0.72f, 175L)
+        }
+        fun playPaperFold(opening: Boolean) = playBuffer("paper", if (opening) pcmPaperOpen else pcmPaperClose, 0.78f, 200L)
+        fun playLanternRelease() = playBuffer("lantern", pcmLantern, 0.68f, 220L)
+        fun playBalloonPop() = playBuffer("balloon", pcmBalloonPop, 0.88f, 75L)
+        fun playCandleBlow() = playBuffer("candle", pcmCandleBlow, 0.78f, 120L)
+        fun playSparklerBurst() = playBuffer("sparkler", pcmSparkler, 0.74f, 450L)
+        fun playCakeSlice() = playBuffer("slice", pcmCakeSlice, 0.82f, 180L)
+        fun playSweetBiteChime() = playBuffer("bite", pcmSweetBite, 0.76f, 220L)
+        fun playPartyPopper() = playBuffer("popper", pcmPartyPopper, 0.90f, 260L)
+
+        private fun playBuffer(tag: String, pcm: ShortArray?, gain: Float, minGapMs: Long) {
+            if (released || muted || pcm == null || pcm.isEmpty()) return
+            val now = android.os.SystemClock.uptimeMillis()
+            val prev = lastPlayMs[tag] ?: 0L
+            if (now - prev < minGapMs) return
+            lastPlayMs[tag] = now
+            if (activeVoices.get() >= maxVoices) return
+
+            try {
+                sfxExec.execute {
+                    if (released || muted) return@execute
+                    if (activeVoices.incrementAndGet() > maxVoices) {
+                        activeVoices.decrementAndGet()
+                        return@execute
+                    }
+                    var at: AudioTrack? = null
+                    try {
+                        val byteLen = pcm.size * 2
+                        val attrs = AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                        val fmt = AudioFormat.Builder()
+                            .setSampleRate(sr)
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .build()
+                        at = AudioTrack.Builder()
+                            .setAudioAttributes(attrs)
+                            .setAudioFormat(fmt)
+                            .setTransferMode(AudioTrack.MODE_STATIC)
+                            .setBufferSizeInBytes(byteLen)
+                            .build()
+                        at.write(pcm, 0, pcm.size)
+                        val effGain = gain.coerceIn(0.05f, 1.0f)
+                        try { at.setVolume(effGain) } catch (_: Throwable) {}
+                        at.play()
+                        val holdMs = ((pcm.size.toLong() * 1000L) / sr.toLong()) + 45L
+                        Thread.sleep(holdMs.coerceIn(60L, 2600L))
+                    } catch (_: Throwable) {
+                    } finally {
+                        try { at?.stop() } catch (_: Throwable) {}
+                        try { at?.release() } catch (_: Throwable) {}
+                        activeVoices.decrementAndGet()
+                    }
+                }
+            } catch (_: Throwable) {}
+        }
+
+        // ---- Studio Acoustic DSP Primitives (44.1 kHz Floating-Point Mastering -> Soft-Clipped 16-bit PCM) ----
+
+        private fun toMasteredPcm16(buf: DoubleArray, drive: Double = 1.15, peakScale: Double = 0.92): ShortArray {
+            var peak = 0.0001
+            for (v in buf) {
+                val av = abs(v)
+                if (av > peak) peak = av
+            }
+            val norm = (peakScale / peak).coerceAtMost(2.8)
+            val out = ShortArray(buf.size)
+            for (i in buf.indices) {
+                val s = kotlin.math.tanh(buf[i] * norm * drive)
+                out[i] = (s * 32000.0).toInt().coerceIn(-32767, 32767).toShort()
+            }
+            return out
+        }
+
+        private fun addMultiTapReverb(buf: DoubleArray, wet: Double, tapMs: IntArray, tapGains: DoubleArray) {
+            val n = buf.size
+            val copy = buf.copyOf()
+            for (t in tapMs.indices) {
+                val dSamp = (tapMs[t] * sr) / 1000
+                val g = tapGains[t] * wet
+                if (dSamp <= 0 || dSamp >= n) continue
+                var lp = 0.0
+                for (i in dSamp until n) {
+                    lp += 0.22 * (copy[i - dSamp] - lp)
+                    buf[i] += lp * g
+                }
+            }
+        }
+
+        // 1. Swiss Mechanical Watch Horology Tick (+ Crystal Harmonic Bloom on final 3s)
+        private fun synthHorologyTick(finalThree: Boolean): ShortArray {
+            val durSec = if (finalThree) 0.58 else 0.14
+            val n = (sr * durSec).toInt()
+            val buf = DoubleArray(n)
+            val rng = java.util.Random(if (finalThree) 12L else 11L)
+            for (i in 0 until n) {
+                val t = i.toDouble() / sr
+                // Escapement metallic double-click (impulse 1 at 0ms, impulse 2 at 16ms)
+                var sig = 0.0
+                if (t < 0.015) {
+                    val env = kotlin.math.exp(-t * 380.0)
+                    sig += (sin(2.0 * PI * 3650.0 * t) * 0.65 + sin(2.0 * PI * 6180.0 * t) * 0.35 + (rng.nextDouble() * 2.0 - 1.0) * 0.28) * env * 0.85
+                }
+                if (t in 0.014..0.032) {
+                    val u = t - 0.014
+                    val env = kotlin.math.exp(-u * 420.0)
+                    sig += (sin(2.0 * PI * 4280.0 * u) * 0.55 + sin(2.0 * PI * 7400.0 * u) * 0.30) * env * 0.48
+                }
+                // Warm mahogany watch-case body thump
+                sig += sin(2.0 * PI * 240.0 * t) * kotlin.math.exp(-t * 140.0) * 0.38
+                if (finalThree) {
+                    val att = min(1.0, t / 0.012)
+                    val dec = kotlin.math.exp(-t * 5.2)
+                    sig += (sin(2.0 * PI * 523.25 * t) * 0.42 + sin(2.0 * PI * 659.25 * t) * 0.28 + sin(2.0 * PI * 1046.5 * t) * 0.18) * att * dec * 0.55
+                }
+                buf[i] = sig
+            }
+            addMultiTapReverb(buf, 0.28, intArrayOf(28, 63, 112), doubleArrayOf(0.55, 0.32, 0.18))
+            return toMasteredPcm16(buf, drive = 1.05, peakScale = 0.85)
+        }
+
+        // 2. Authentic Night-Sky Firework Rocket Whistle & Air Whoosh
+        private fun synthRocketLaunch(): ShortArray {
+            val durSec = 0.48
+            val n = (sr * durSec).toInt()
+            val buf = DoubleArray(n)
+            val rng = java.util.Random(21L)
+            var phase = 0.0
+            var bpLow = 0.0
+            var bpBand = 0.0
+            for (i in 0 until n) {
+                val t = i.toDouble() / sr
+                val u = t / durSec
+                val env = sin(PI * u) * (1.0 - 0.25 * u)
+                // Air rushing whoosh (State-Variable Bandpass sweeping 450 -> 2100 Hz)
+                val white = rng.nextDouble() * 2.0 - 1.0
+                val fc = 450.0 + 1650.0 * u * u
+                val f = (2.0 * sin(PI * fc / sr)).coerceIn(0.01, 0.85)
+                val q = 0.28
+                val hp = white - bpLow - q * bpBand
+                bpBand += f * hp
+                bpLow += f * bpBand
+                // Subtle authentic paper-tube mortar whistle sweeping 940 -> 2250 Hz with airy flutter
+                val freq = 940.0 + 1310.0 * (u * u) + sin(t * 42.0) * 32.0
+                phase += 2.0 * PI * freq / sr
+                val whistle = sin(phase) * 0.22 * (0.45 + 0.55 * abs(sin(t * 28.0)))
+                buf[i] = (bpBand * 0.72 + whistle) * env
+            }
+            addMultiTapReverb(buf, 0.24, intArrayOf(45, 96), doubleArrayOf(0.45, 0.24))
+            return toMasteredPcm16(buf, drive = 1.08, peakScale = 0.78)
+        }
+
+        // 3. Hollywood Realistic Outdoor Fireworks Explosion (Sub-Bass Mortar Boom + Crack + Rolling Sky Thunder + Crackle Stars!)
+        private fun synthFireworkBurst(heavy: Boolean, crackle: Boolean): ShortArray {
+            val durSec = if (heavy) 1.65 else 1.25
+            val n = (sr * durSec).toInt()
+            val buf = DoubleArray(n)
+            val rng = java.util.Random(if (heavy && crackle) 33L else if (heavy) 31L else 32L)
+
+            // Pre-plan randomized crackling star micro-pops (real chrysanthemum sizzle!)
+            val popTimes = if (crackle) {
+                val cnt = if (heavy) 36 else 28
+                IntArray(cnt) { ((0.22 + rng.nextDouble() * (durSec - 0.38)) * sr).toInt().coerceIn(0, n - 1) }
+            } else IntArray(0)
+            val crackleTrack = DoubleArray(n)
+            for (pt in popTimes) {
+                val len = 65 + rng.nextInt(115)
+                val amp = 0.28 + rng.nextDouble() * 0.52
+                var hpPrev = 0.0
+                for (k in 0 until len) {
+                    val idx = pt + k
+                    if (idx >= n) break
+                    val env = kotlin.math.exp(-k.toDouble() / (16.0 + (len * 0.14)))
+                    val w = rng.nextDouble() * 2.0 - 1.0
+                    val hp = w - hpPrev * 0.82
+                    hpPrev = w
+                    crackleTrack[idx] += hp * env * amp
+                }
+            }
+
+            var subPhase = 0.0
+            var lp1 = 0.0
+            var lp2 = 0.0
+            // Paul Kellet Pink Noise state for rich organic explosion roar
+            var b0 = 0.0; var b1 = 0.0; var b2 = 0.0
+            for (i in 0 until n) {
+                val t = i.toDouble() / sr
+                val white = rng.nextDouble() * 2.0 - 1.0
+                b0 = 0.99765 * b0 + white * 0.0990460
+                b1 = 0.96300 * b1 + white * 0.2965164
+                b2 = 0.57000 * b2 + white * 1.0526913
+                val pink = (b0 + b1 + b2 + white * 0.1848) * 0.22
+
+                // Layer A: Sub-bass mortar chest boom (128 Hz -> 32 Hz exponential drop)
+                val subFreq = (if (heavy) 128.0 else 152.0) * kotlin.math.exp(-t * 14.5) + 30.0
+                subPhase += 2.0 * PI * subFreq / sr
+                val subEnv = min(1.0, t / 0.004) * kotlin.math.exp(-t * (if (heavy) 4.8 else 7.2))
+                val subBoom = sin(subPhase) * subEnv * (if (heavy) 1.05 else 0.72)
+
+                // Layer B: Sharp initial shell break shockwave crack (0..32ms)
+                val crackEnv = min(1.0, t / 0.0015) * kotlin.math.exp(-t * 58.0)
+                val shockCrack = white * crackEnv * 0.92
+
+                // Layer C: 2-Pole Sweeping Low-Pass Rolling Night-Sky Thunder Rumble
+                val cutoff = (980.0 * kotlin.math.exp(-t * 2.6) + 115.0).coerceIn(90.0, 1200.0)
+                val alpha = (2.0 * PI * cutoff / sr).coerceIn(0.005, 0.55)
+                lp1 += alpha * (pink - lp1)
+                lp2 += alpha * (lp1 - lp2)
+                val rumbleEnv = min(1.0, t / 0.025) * kotlin.math.exp(-t * (if (heavy) 1.95 else 2.65))
+                val skyRumble = lp2 * rumbleEnv * 2.35
+
+                buf[i] = subBoom + shockCrack + skyRumble + crackleTrack[i] * 0.62
+            }
+            // Open-air distant sky reflection echoes (95ms, 195ms, 340ms)
+            addMultiTapReverb(buf, 0.36, intArrayOf(92, 188, 330), doubleArrayOf(0.55, 0.34, 0.18))
+            return toMasteredPcm16(buf, drive = 1.32, peakScale = 0.94)
+        }
+
+        // 4. Authentic Heavy Archival Cotton Paper Card Fold / Unfold Foley
+        private fun synthPaperFold(opening: Boolean): ShortArray {
+            val durSec = 0.56
+            val n = (sr * durSec).toInt()
+            val buf = DoubleArray(n)
+            val rng = java.util.Random(if (opening) 41L else 42L)
+            var low1 = 0.0; var band1 = 0.0
+            var low2 = 0.0; var band2 = 0.0
+            for (i in 0 until n) {
+                val t = i.toDouble() / sr
+                val u = t / durSec
+                val white = rng.nextDouble() * 2.0 - 1.0
+
+                // Sweeping cardstock air-brush resonance
+                val fc1 = if (opening) (780.0 + 1100.0 * u) else (1750.0 - 1050.0 * u)
+                val f1 = (2.0 * sin(PI * fc1 / sr)).coerceIn(0.02, 0.75)
+                val hp1 = white - low1 - 0.55 * band1
+                band1 += f1 * hp1; low1 += f1 * band1
+
+                // High-frequency crisp cotton paper fiber rustle
+                val fc2 = if (opening) (2800.0 + 1400.0 * sin(PI * u)) else (3600.0 - 1200.0 * u)
+                val f2 = (2.0 * sin(PI * fc2 / sr)).coerceIn(0.05, 0.85)
+                val hp2 = white - low2 - 0.45 * band2
+                band2 += f2 * hp2; low2 += f2 * band2
+
+                // Organic motion envelope (swells smoothly in middle of fold, soft cushioned thud at close)
+                val mainEnv = sin(PI * u) * (0.72 + 0.28 * sin(PI * u * 3.0))
+                var sig = (band1 * 0.65 + band2 * 0.52) * mainEnv
+                if (opening && t in 0.14..0.24) {
+                    // Subtle crisp paper spine flex tick
+                    val cu = t - 0.14
+                    sig += band2 * kotlin.math.exp(-cu * 48.0) * 0.55
+                } else if (!opening && t > 0.44) {
+                    // Soft cushioned paper-on-paper thump as card folds shut
+                    val cu = t - 0.44
+                    sig += sin(2.0 * PI * 135.0 * cu) * kotlin.math.exp(-cu * 42.0) * 0.48
+                }
+                buf[i] = sig
+            }
+            addMultiTapReverb(buf, 0.16, intArrayOf(18, 42), doubleArrayOf(0.45, 0.22))
+            return toMasteredPcm16(buf, drive = 1.05, peakScale = 0.82)
+        }
+
+        // 5. Realistic Latex Balloon Pop (Sharp Pressure Shockwave + Rubber Snap + Room Clap Tail)
+        private fun synthBalloonPop(): ShortArray {
+            val durSec = 0.28
+            val n = (sr * durSec).toInt()
+            val buf = DoubleArray(n)
+            val rng = java.util.Random(51L)
+            var snapPhase = 0.0
+            var lp = 0.0
+            for (i in 0 until n) {
+                val t = i.toDouble() / sr
+                val white = rng.nextDouble() * 2.0 - 1.0
+                // Sharp acoustic N-wave shock (0..4ms)
+                val shock = if (t < 0.004) (1.0 - t / 0.002) * 1.45 else 0.0
+                // High-tension latex membrane snap (1950 Hz -> 320 Hz in 14ms)
+                val freq = 1950.0 * kotlin.math.exp(-t * 145.0) + 280.0
+                snapPhase += 2.0 * PI * freq / sr
+                val snap = sin(snapPhase) * kotlin.math.exp(-t * 95.0) * 0.95
+                // Crisp slap transient burst
+                val burst = white * kotlin.math.exp(-t * 48.0) * 1.15
+                lp += 0.18 * (white - lp)
+                val tail = lp * kotlin.math.exp(-t * 18.0) * 0.35
+                buf[i] = shock + snap + burst + tail
+            }
+            addMultiTapReverb(buf, 0.32, intArrayOf(14, 31, 58, 94), doubleArrayOf(0.60, 0.42, 0.25, 0.14))
+            return toMasteredPcm16(buf, drive = 1.38, peakScale = 0.95)
+        }
+
+        // 6. Realistic Human Candle Blow-Out Breath Whoosh + Delicate Ember Sizzle
+        private fun synthCandleBlow(): ShortArray {
+            val durSec = 0.44
+            val n = (sr * durSec).toInt()
+            val buf = DoubleArray(n)
+            val rng = java.util.Random(61L)
+            var low1 = 0.0; var band1 = 0.0
+            var low2 = 0.0; var band2 = 0.0
+            for (i in 0 until n) {
+                val t = i.toDouble() / sr
+                val u = t / durSec
+                val white = rng.nextDouble() * 2.0 - 1.0
+                // Breath puff envelope (fast soft swell 0..75ms -> airy taper)
+                val env = min(1.0, t / 0.065) * kotlin.math.exp(-((t - 0.065).coerceAtLeast(0.0)) * 7.8)
+                // Formant 1 (warm air stream ~390 Hz)
+                val f1 = (2.0 * sin(PI * (390.0 - 110.0 * u) / sr)).coerceIn(0.01, 0.5)
+                val hp1 = white - low1 - 0.48 * band1
+                band1 += f1 * hp1; low1 += f1 * band1
+                // Formant 2 (lip-air rush ~1480 Hz)
+                val f2 = (2.0 * sin(PI * (1480.0 - 380.0 * u) / sr)).coerceIn(0.02, 0.7)
+                val hp2 = white - low2 - 0.42 * band2
+                band2 += f2 * hp2; low2 += f2 * band2
+                // Tiny delicate extinguished wick sizzle at 0.18..0.34s
+                val sizzle = if (t in 0.16..0.34) (white - band1) * kotlin.math.exp(-(t - 0.16) * 24.0) * 0.14 else 0.0
+                buf[i] = (band1 * 0.85 + band2 * 0.55) * env + sizzle
+            }
+            return toMasteredPcm16(buf, drive = 1.08, peakScale = 0.84)
+        }
+
+        // 7. Authentic Magnesium Cake Fountain Sparkler Ignition & Sizzle
+        private fun synthSparklerBurst(): ShortArray {
+            val durSec = 1.35
+            val n = (sr * durSec).toInt()
+            val buf = DoubleArray(n)
+            val rng = java.util.Random(71L)
+            var hpPrev = 0.0
+            for (i in 0 until n) {
+                val t = i.toDouble() / sr
+                val env = min(1.0, t / 0.045) * kotlin.math.exp(-((t - 0.25).coerceAtLeast(0.0)) * 2.1)
+                val w = rng.nextDouble() * 2.0 - 1.0
+                val hp = w - 0.88 * hpPrev
+                hpPrev = w
+                // Initial match ignition puff + continuous bright metallic hiss
+                val puff = if (t < 0.14) w * kotlin.math.exp(-t * 24.0) * 0.75 else 0.0
+                buf[i] = hp * env * 0.42 + puff
+            }
+            // 68 crisp randomized magnesium micro-crackles!
+            for (k in 0 until 68) {
+                val pos = ((0.03 + rng.nextDouble() * (durSec - 0.09)) * sr).toInt().coerceIn(0, n - 1)
+                val len = 35 + rng.nextInt(70)
+                val amp = 0.35 + rng.nextDouble() * 0.55
+                for (j in 0 until len) {
+                    val idx = pos + j
+                    if (idx >= n) break
+                    val e = kotlin.math.exp(-j.toDouble() / 12.0)
+                    buf[idx] += (rng.nextDouble() * 2.0 - 1.0) * e * amp
+                }
+            }
+            addMultiTapReverb(buf, 0.20, intArrayOf(22, 54), doubleArrayOf(0.45, 0.22))
+            return toMasteredPcm16(buf, drive = 1.15, peakScale = 0.86)
+        }
+
+        // 8. Patisserie Cake Knife Slice (Chocolate Ganache Snap + Velvet Cream Glide + Porcelain Plate Ping!)
+        private fun synthCakeSlice(): ShortArray {
+            val durSec = 0.46
+            val n = (sr * durSec).toInt()
+            val buf = DoubleArray(n)
+            val rng = java.util.Random(81L)
+            var low = 0.0; var band = 0.0
+            for (i in 0 until n) {
+                val t = i.toDouble() / sr
+                val white = rng.nextDouble() * 2.0 - 1.0
+                // Soft smooth frosting/sponge knife glide (0..220ms)
+                var sig = 0.0
+                if (t < 0.25) {
+                    val u = t / 0.25
+                    val fc = 640.0 + 480.0 * u
+                    val f = (2.0 * sin(PI * fc / sr)).coerceIn(0.01, 0.6)
+                    val hp = white - low - 0.52 * band
+                    band += f * hp; low += f * band
+                    val env = sin(PI * u)
+                    sig += band * env * 0.68
+                    // Crisp dark chocolate glaze micro-crack at 12..35ms
+                    if (t in 0.012..0.042) {
+                        val cu = t - 0.012
+                        sig += white * kotlin.math.exp(-cu * 140.0) * 0.42
+                    }
+                }
+                // Delicate porcelain plate touch ping at 210ms (2.88 kHz + 4.38 kHz crystal resonance)
+                if (t >= 0.20) {
+                    val pu = t - 0.20
+                    val pEnv = min(1.0, pu / 0.003) * kotlin.math.exp(-pu * 18.0)
+                    sig += (sin(2.0 * PI * 2880.0 * pu) * 0.52 + sin(2.0 * PI * 4380.0 * pu) * 0.30 + sin(2.0 * PI * 1440.0 * pu) * 0.18) * pEnv * 0.48
+                }
+                buf[i] = sig
+            }
+            addMultiTapReverb(buf, 0.24, intArrayOf(24, 58), doubleArrayOf(0.50, 0.25))
+            return toMasteredPcm16(buf, drive = 1.06, peakScale = 0.84)
+        }
+
+        // 9. Floating Sky Wish Lantern Release (Warm Flame Air Bloom + Uplifting Celesta Triad)
+        private fun synthLanternRelease(): ShortArray {
+            val durSec = 0.92
+            val n = (sr * durSec).toInt()
+            val buf = DoubleArray(n)
+            val rng = java.util.Random(91L)
+            var low = 0.0; var band = 0.0
+            val notes = doubleArrayOf(392.00, 493.88, 587.33, 783.99) // G4, B4, D5, G5
+            val starts = doubleArrayOf(0.06, 0.17, 0.28, 0.40)
+            for (i in 0 until n) {
+                val t = i.toDouble() / sr
+                val u = t / durSec
+                val white = rng.nextDouble() * 2.0 - 1.0
+                // Warm rising flame air whoosh
+                val fc = 180.0 + 340.0 * u
+                val f = (2.0 * sin(PI * fc / sr)).coerceIn(0.01, 0.45)
+                val hp = white - low - 0.55 * band
+                band += f * hp; low += f * band
+                var sig = band * sin(PI * min(1.0, u * 1.4)) * 0.48
+                // Ethereal celesta arpeggio
+                for (k in notes.indices) {
+                    val dtN = t - starts[k]
+                    if (dtN >= 0.0) {
+                        val att = min(1.0, dtN / 0.010)
+                        val dec = kotlin.math.exp(-dtN * 5.2)
+                        val f0 = notes[k]
+                        sig += (sin(2.0 * PI * f0 * dtN) * 0.72 + sin(2.0 * PI * f0 * 2.0 * dtN) * 0.20 + sin(2.0 * PI * f0 * 3.0 * dtN) * 0.08) * att * dec * 0.34
+                    }
+                }
+                buf[i] = sig
+            }
+            addMultiTapReverb(buf, 0.34, intArrayOf(65, 138, 225), doubleArrayOf(0.55, 0.32, 0.18))
+            return toMasteredPcm16(buf, drive = 1.04, peakScale = 0.85)
+        }
+
+        // 10. Playful Sweet Cake Bite + Sparkling Magical Harp Glissando
+        private fun synthSweetBiteChime(): ShortArray {
+            val durSec = 0.85
+            val n = (sr * durSec).toInt()
+            val buf = DoubleArray(n)
+            val notes = doubleArrayOf(523.25, 659.25, 783.99, 987.77, 1046.50) // C5 E5 G5 B5 C6
+            val starts = doubleArrayOf(0.02, 0.09, 0.16, 0.23, 0.31)
+            for (i in 0 until n) {
+                val t = i.toDouble() / sr
+                var sig = 0.0
+                for (k in notes.indices) {
+                    val dtN = t - starts[k]
+                    if (dtN >= 0.0) {
+                        val att = min(1.0, dtN / 0.006)
+                        val dec = kotlin.math.exp(-dtN * 6.0)
+                        val f0 = notes[k]
+                        sig += (sin(2.0 * PI * f0 * dtN) * 0.76 + sin(2.0 * PI * f0 * 2.0 * dtN) * 0.18 + sin(2.0 * PI * f0 * 3.0 * dtN) * 0.06) * att * dec * 0.34
+                    }
+                }
+                buf[i] = sig
+            }
+            addMultiTapReverb(buf, 0.32, intArrayOf(48, 108, 185), doubleArrayOf(0.52, 0.30, 0.16))
+            return toMasteredPcm16(buf, drive = 1.04, peakScale = 0.85)
+        }
+
+        // 11. Realistic Party Popper / Confetti Cannon (Pressurized Cork-Pop + Paper Burst + Foil Confetti Shimmer!)
+        private fun synthPartyPopper(): ShortArray {
+            val durSec = 1.05
+            val n = (sr * durSec).toInt()
+            val buf = DoubleArray(n)
+            val rng = java.util.Random(101L)
+            var corkPhase = 0.0
+            var hpPrev = 0.0
+            val chord = doubleArrayOf(523.25, 659.25, 783.99, 1046.50)
+            for (i in 0 until n) {
+                val t = i.toDouble() / sr
+                val white = rng.nextDouble() * 2.0 - 1.0
+                // Pressurized cork-pop punch (195 Hz -> 52 Hz in 32ms)
+                val cFreq = 195.0 * kotlin.math.exp(-t * 48.0) + 48.0
+                corkPhase += 2.0 * PI * cFreq / sr
+                val corkPop = sin(corkPhase) * kotlin.math.exp(-t * 28.0) * 1.15
+                // Sharp paper tube burst
+                val tubeSnap = white * kotlin.math.exp(-t * 42.0) * 1.05
+                // Fluttering metallic foil confetti rain (0.06..0.95s)
+                val hp = white - 0.85 * hpPrev
+                hpPrev = white
+                val flutter = 0.55 + 0.45 * sin(t * 58.0) * cos(t * 31.0)
+                val foilEnv = if (t > 0.05) min(1.0, (t - 0.05) / 0.08) * kotlin.math.exp(-(t - 0.05) * 2.8) else 0.0
+                val confettiShimmer = hp * flutter * foilEnv * 0.46
+                // Celebratory shimmer chord
+                var chime = 0.0
+                if (t > 0.04) {
+                    val ct = t - 0.04
+                    val ce = min(1.0, ct / 0.015) * kotlin.math.exp(-ct * 3.4)
+                    for (cf in chord) chime += sin(2.0 * PI * cf * ct) * ce * 0.14
+                }
+                buf[i] = corkPop + tubeSnap + confettiShimmer + chime
+            }
+            addMultiTapReverb(buf, 0.30, intArrayOf(35, 82, 155), doubleArrayOf(0.50, 0.30, 0.16))
+            return toMasteredPcm16(buf, drive = 1.28, peakScale = 0.94)
+        }
+    }
+
+    // ================= PRO AUDIO CONTROLLER (AUTO URL REFRESH + DRIFT-COMPENSATED BEAT DROP + DYNAMIC MIX + 44.1kHz PIANO FALLBACK) =================
 
     private class BirthdaySoftAudioController(
-        private val ctx: Context,
+        private val activity: Activity,
         private val streamUrl: String,
-        private val beatDropSec: Int
+        private val beatDropSec: Int,
+        private val songId: String = "",
+        private val songTitle: String = "",
+        private val songArtist: String = ""
     ) {
+        private val ctx: Context = activity.applicationContext
         private var mp: MediaPlayer? = null
         private var chimeThread: Thread? = null
         @Volatile private var released = false
         @Volatile private var muted = false
-        @Volatile private var currentVol = 0.02f
+        @Volatile private var currentVol = 0.025f
+        @Volatile private var stageTargetCap = 0.86f
+        @Volatile private var activeStage = 0
+        @Volatile private var triedFreshRefresh = false
         private var pausedMainMusic = false
         private val fadeHandler = Handler(Looper.getMainLooper())
         private var startAtMs = 0L
@@ -613,20 +1188,52 @@ internal object NovaBirthdaySurpriseEngine {
             override fun run() {
                 if (released) return
                 val elapsedSec = ((System.currentTimeMillis() - startAtMs) / 1000f).coerceAtLeast(0f)
-                // Ultra-soft ramp: 0.02 -> 0.34 over 10s countdown -> gentle 0.46 cap at beat drop!
-                val targetVol = when {
-                    elapsedSec < 10f -> 0.025f + (elapsedSec / 10f) * 0.315f
-                    elapsedSec < 13f -> 0.34f + ((elapsedSec - 10f) / 3f) * 0.12f
-                    else -> 0.46f
+                // Smooth logarithmic studio fader:
+                // Act 1 (0..10s): gentle S-curve 0.03 -> 0.54; Act 2 Beat Drop: surges to 0.88; Act 3..7: dynamic stage mix!
+                val desiredVol = if (activeStage == 0 && elapsedSec < 10.2f) {
+                    val u = (elapsedSec / 10f).coerceIn(0f, 1f)
+                    val sCurve = u * u * (3f - 2f * u)
+                    0.03f + sCurve * 0.51f
+                } else {
+                    stageTargetCap
                 }
-                currentVol = targetVol
+                // Soft cross-dip near the very end of a looped track so 5-minute loops never jump harshly
+                var loopDuck = 1f
+                try {
+                    val p = mp
+                    if (p != null && p.isPlaying) {
+                        val dur = p.duration
+                        val pos = p.currentPosition
+                        if (dur > 8000) {
+                            val remain = dur - pos
+                            if (remain in 1..1500) loopDuck = (remain / 1500f).coerceIn(0.25f, 1f)
+                            else if (pos in 0..900 && elapsedSec > 18f) loopDuck = (pos / 900f).coerceIn(0.25f, 1f)
+                        }
+                    }
+                } catch (_: Throwable) {}
+
+                val finalTarget = desiredVol * loopDuck
+                currentVol += (finalTarget - currentVol) * 0.16f
                 applyVolume()
-                fadeHandler.postDelayed(this, 140L)
+                fadeHandler.postDelayed(this, 60L)
+            }
+        }
+
+        fun setStageMixProfile(stageIdx: Int) {
+            activeStage = stageIdx
+            stageTargetCap = when (stageIdx) {
+                0 -> 0.54f // Countdown build-up
+                1 -> 0.88f // Fireworks Beat Drop — full cinema energy!
+                2 -> 0.56f // Physical Paper Wish Card — warm intimate reading volume
+                3 -> 0.68f // Floating Wish Lanterns — dreamy night sky
+                4 -> 0.78f // Balloon Pop Party — festive upbeat
+                5 -> 0.74f // Mega Cake Cutting — balanced so candle/knife/sparkler foley pop clearly!
+                else -> 0.88f // Grand Finale — full celebration!
             }
         }
 
         private fun applyVolume() {
-            val v = if (muted) 0f else currentVol
+            val v = if (muted) 0f else currentVol.coerceIn(0f, 1f)
             try { mp?.setVolume(v, v) } catch (_: Throwable) {}
         }
 
@@ -650,54 +1257,105 @@ internal object NovaBirthdaySurpriseEngine {
             fadeHandler.post(rampTask)
 
             if (streamUrl.startsWith("http", ignoreCase = true)) {
-                ioExec.execute {
-                    if (released) return@execute
-                    try {
-                        val player = MediaPlayer().apply {
-                            setAudioAttributes(
-                                AudioAttributes.Builder()
-                                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                                    .build()
-                            )
-                            setDataSource(streamUrl)
-                            isLooping = true
-                            setVolume(0.02f, 0.02f)
-                            setOnPreparedListener { p ->
-                                if (released) {
-                                    try { p.release() } catch (_: Throwable) {}
-                                    return@setOnPreparedListener
-                                }
-                                val fadeStartMs = ((beatDropSec - 10).coerceAtLeast(0)) * 1000
-                                val dur = try { p.duration } catch (_: Throwable) { 0 }
-                                if (dur > 0 && fadeStartMs in 1 until (dur - 5000)) {
-                                    try { p.seekTo(fadeStartMs) } catch (_: Throwable) {}
-                                }
-                                applyVolume()
-                                try { p.start() } catch (_: Throwable) {}
-                            }
-                            setOnErrorListener { _, _, _ ->
-                                startWarmMusicBoxFallback()
-                                true
-                            }
-                            prepareAsync()
-                        }
-                        mp = player
-                    } catch (_: Throwable) {
-                        startWarmMusicBoxFallback()
-                    }
-                }
+                prepareMediaUrlAsync(streamUrl)
+            } else if (songTitle.isNotBlank()) {
+                refreshExpiredStreamUrlAndPlay()
             } else {
-                startWarmMusicBoxFallback()
+                startWarmPianoMusicBoxFallback()
             }
         }
 
-        private fun startWarmMusicBoxFallback() {
+        private fun prepareMediaUrlAsync(urlToPlay: String) {
+            ioExec.execute {
+                if (released) return@execute
+                try {
+                    try { mp?.release() } catch (_: Throwable) {}
+                    val player = MediaPlayer().apply {
+                        setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_MEDIA)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                                .build()
+                        )
+                        setDataSource(urlToPlay)
+                        isLooping = true
+                        setVolume(0.02f, 0.02f)
+                        setOnPreparedListener { p ->
+                            if (released) {
+                                try { p.release() } catch (_: Throwable) {}
+                                return@setOnPreparedListener
+                            }
+                            // MILLISECOND-ACCURATE BEAT-DROP DRIFT COMPENSATION!
+                            // Adds exact network buffering latency so beatDropSec ALWAYS hits at Countdown = 0!
+                            val prepElapsedMs = (System.currentTimeMillis() - startAtMs).coerceIn(0L, 12_000L)
+                            val fadeStartMs = (((beatDropSec - 10).coerceAtLeast(0)) * 1000L + prepElapsedMs).toInt()
+                            val dur = try { p.duration } catch (_: Throwable) { 0 }
+                            if (dur > 0 && fadeStartMs in 1 until (dur - 4000)) {
+                                try { p.seekTo(fadeStartMs) } catch (_: Throwable) {}
+                            }
+                            applyVolume()
+                            try { p.start() } catch (_: Throwable) {}
+                        }
+                        setOnErrorListener { p, _, _ ->
+                            try { p.release() } catch (_: Throwable) {}
+                            mp = null
+                            if (!triedFreshRefresh && songTitle.isNotBlank()) {
+                                refreshExpiredStreamUrlAndPlay()
+                            } else {
+                                startWarmPianoMusicBoxFallback()
+                            }
+                            true
+                        }
+                        prepareAsync()
+                    }
+                    mp = player
+                } catch (_: Throwable) {
+                    if (!triedFreshRefresh && songTitle.isNotBlank()) {
+                        refreshExpiredStreamUrlAndPlay()
+                    } else {
+                        startWarmPianoMusicBoxFallback()
+                    }
+                }
+            }
+        }
+
+        private fun refreshExpiredStreamUrlAndPlay() {
+            if (released || triedFreshRefresh) {
+                startWarmPianoMusicBoxFallback()
+                return
+            }
+            triedFreshRefresh = true
+            val query = "$songTitle $songArtist".trim()
+            if (query.isBlank() || activity.isFinishing || activity.isDestroyed) {
+                startWarmPianoMusicBoxFallback()
+                return
+            }
+            mainHandler.post {
+                if (released) return@post
+                try {
+                    NovaMusicEngine.searchOnlineJioSaavnPaged(activity, query, 1) { res ->
+                        if (released) return@searchOnlineJioSaavnPaged
+                        val matched = res.firstOrNull { songId.isNotBlank() && it.id == songId && it.streamUrl.startsWith("http", true) }
+                            ?: res.firstOrNull { it.streamUrl.startsWith("http", true) }
+                        if (matched != null) {
+                            prepareMediaUrlAsync(matched.streamUrl)
+                        } else {
+                            startWarmPianoMusicBoxFallback()
+                        }
+                    }
+                } catch (_: Throwable) {
+                    startWarmPianoMusicBoxFallback()
+                }
+            }
+        }
+
+        // Studio 44.1 kHz Warm Acoustic Piano + Celesta Music-Box Fallback (zero harsh 8-bit tones!)
+        private fun startWarmPianoMusicBoxFallback() {
             if (released || chimeThread != null) return
             chimeThread = Thread {
                 var track: AudioTrack? = null
                 try {
-                    val sr = 22050
+                    val sr = 44100
                     val minBuf = AudioTrack.getMinBufferSize(sr, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
                     track = AudioTrack.Builder()
                         .setAudioAttributes(
@@ -713,29 +1371,37 @@ internal object NovaBirthdaySurpriseEngine {
                                 .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                                 .build()
                         )
-                        .setBufferSizeInBytes(minBuf.coerceAtLeast(sr / 2))
+                        .setBufferSizeInBytes(minBuf.coerceAtLeast(sr))
                         .setTransferMode(AudioTrack.MODE_STREAM)
                         .build()
                     track.play()
-                    // Gentle celesta Happy Birthday melody (Hz, duration ms)
-                    val notes = arrayOf(
-                        261.63 to 360, 261.63 to 220, 293.66 to 560, 261.63 to 560, 349.23 to 560, 329.63 to 960,
-                        261.63 to 360, 261.63 to 220, 293.66 to 560, 261.63 to 560, 392.00 to 560, 349.23 to 960,
-                        261.63 to 360, 261.63 to 220, 523.25 to 560, 440.00 to 560, 349.23 to 560, 329.63 to 560, 293.66 to 880,
-                        466.16 to 360, 466.16 to 220, 440.00 to 560, 349.23 to 560, 392.00 to 560, 349.23 to 1080
+                    // Melody + Warm Piano Bass Harmony (melodyHz, bassHz, durationMs)
+                    val score = arrayOf(
+                        Triple(261.63, 130.81, 360), Triple(261.63, 130.81, 220), Triple(293.66, 174.61, 560),
+                        Triple(261.63, 130.81, 560), Triple(349.23, 174.61, 560), Triple(329.63, 130.81, 960),
+                        Triple(261.63, 130.81, 360), Triple(261.63, 130.81, 220), Triple(293.66, 196.00, 560),
+                        Triple(261.63, 196.00, 560), Triple(392.00, 196.00, 560), Triple(349.23, 174.61, 960),
+                        Triple(261.63, 130.81, 360), Triple(261.63, 130.81, 220), Triple(523.25, 130.81, 560),
+                        Triple(440.00, 174.61, 560), Triple(349.23, 174.61, 560), Triple(329.63, 130.81, 560),
+                        Triple(293.66, 196.00, 880),
+                        Triple(466.16, 116.54, 360), Triple(466.16, 116.54, 220), Triple(440.00, 174.61, 560),
+                        Triple(349.23, 174.61, 560), Triple(392.00, 196.00, 560), Triple(349.23, 174.61, 1080)
                     )
                     var ni = 0
                     while (!released) {
-                        val (freq, durMs) = notes[ni % notes.size]
+                        val (melHz, bassHz, durMs) = score[ni % score.size]
                         ni++
                         val totalSamples = (sr * durMs) / 1000
                         val buf = ShortArray(totalSamples)
-                        val volScale = if (muted) 0f else (currentVol * 0.42f)
+                        val volScale = if (muted) 0f else (currentVol * 0.52f)
                         for (i in 0 until totalSamples) {
                             val t = i.toDouble() / sr.toDouble()
-                            val env = (min(1.0, i / 400.0) * kotlin.math.exp(-t * 3.4)).toFloat()
-                            val sig = sin(2.0 * PI * freq * t) * 0.72 + sin(2.0 * PI * freq * 2.0 * t) * 0.20 + sin(2.0 * PI * freq * 3.0 * t) * 0.08
-                            buf[i] = (sig * env * volScale * 14000.0).toInt().coerceIn(-32767, 32767).toShort()
+                            val envM = (min(1.0, i / 420.0) * kotlin.math.exp(-t * 3.1)).toFloat()
+                            val envB = (min(1.0, i / 650.0) * kotlin.math.exp(-t * 2.1)).toFloat()
+                            val mel = sin(2.0 * PI * melHz * t) * 0.68 + sin(2.0 * PI * melHz * 2.0 * t) * 0.22 + sin(2.0 * PI * melHz * 3.0 * t) * 0.08
+                            val bass = sin(2.0 * PI * bassHz * t) * 0.65 + sin(2.0 * PI * bassHz * 2.0 * t) * 0.25
+                            val mix = kotlin.math.tanh((mel * envM * 0.72 + bass * envB * 0.36) * volScale * 1.4)
+                            buf[i] = (mix * 21000.0).toInt().coerceIn(-32767, 32767).toShort()
                         }
                         if (!released) track.write(buf, 0, buf.size)
                     }
@@ -757,6 +1423,14 @@ internal object NovaBirthdaySurpriseEngine {
             try { mp?.release() } catch (_: Throwable) {}
             mp = null
             chimeThread = null
+            if (pausedMainMusic) {
+                pausedMainMusic = false
+                mainHandler.postDelayed({
+                    try {
+                        if (!NovaMusicEngine.isPlaying) NovaMusicEngine.togglePlayPause(ctx)
+                    } catch (_: Throwable) {}
+                }, 420L)
+            }
         }
     }
 
@@ -1104,7 +1778,8 @@ internal object NovaBirthdaySurpriseEngine {
         private val extraWish: String,
         private val partyYear: Int,
         private val onChapterChanged: (Int, String) -> Unit,
-        private val onUserSkyTap: (Float, Float) -> Unit
+        private val onUserSkyTap: (Float, Float) -> Unit,
+        private val sfx: BirthdayProFoleySfxEngine? = null
     ) : View(ctx) {
         private val d = resources.displayMetrics.density
         private val rng = java.util.Random(2027L)
@@ -1390,6 +2065,7 @@ internal object NovaBirthdaySurpriseEngine {
 
         private fun igniteCurrentChapter() {
             currentChapterFired = true
+            sfx?.playFireworkBurst(heavy = true, crackle = true)
             val w = width.toFloat(); val h = height.toFloat()
             val cFlash = allHeroCols[(currentChapter.coerceAtLeast(0) * 2) % allHeroCols.size]
             triggerSkyFlash(w * 0.5f, h * 0.46f, cFlash, 0.30f)
@@ -1556,6 +2232,7 @@ internal object NovaBirthdaySurpriseEngine {
                     rSpeed[i] = speed
                     rCol[i] = col1; rCol2[i] = col2
                     rKind[i] = kind
+                    sfx?.playRocketLaunch()
                     return
                 }
             }
@@ -1564,6 +2241,7 @@ internal object NovaBirthdaySurpriseEngine {
 
         private fun explodeShell(cx: Float, cy: Float, col1: Int, col2: Int, kind: Int) {
             if (kind == 4) { igniteCurrentChapter(); return }
+            sfx?.playFireworkBurst(heavy = (kind == 0 || kind == 3), crackle = (kind == 0 || kind == 3))
             triggerSkyFlash(cx, cy, col1, 0.20f)
             emitSmoke(cx, cy, col1, 5)
             when (kind) {
@@ -4039,7 +4717,15 @@ internal object NovaBirthdaySurpriseEngine {
         }
         root.addView(stageHost)
 
-        val audioCtrl = BirthdaySoftAudioController(activity.applicationContext, cfg.songStreamUrl, cfg.beatDropSec)
+        val sfxEngine = BirthdayProFoleySfxEngine().apply { prewarmAsync() }
+        val audioCtrl = BirthdaySoftAudioController(
+            activity = activity,
+            streamUrl = cfg.songStreamUrl,
+            beatDropSec = cfg.beatDropSec,
+            songId = cfg.songId,
+            songTitle = cfg.songTitle,
+            songArtist = cfg.songArtist
+        )
         val partyStartUptimeMs = System.currentTimeMillis()
         var showActive = true
         var memoryCommitted = false
@@ -4134,6 +4820,7 @@ internal object NovaBirthdaySurpriseEngine {
             setOnClickListener {
                 val next = !audioCtrl.isMuted()
                 audioCtrl.setMuted(next)
+                sfxEngine.setMuted(next)
                 setImageDrawable(FzGlyph(if (next) "volume_off" else "volume", if (next) Color.parseColor("#94A3B8") else Color.WHITE))
             }
         }
@@ -4193,6 +4880,7 @@ internal object NovaBirthdaySurpriseEngine {
                     "LANTERN" -> {
                         lanternsReleasedCount++
                         activeLanternView?.spawnWishLantern(ev.extraText.ifBlank { "Birthday Wish ✨" })
+                        sfxEngine.playLanternRelease()
                         lanternCoopTv?.let { tv ->
                             tv.text = "${ev.actorName} released a wish lantern: \"${ev.extraText.take(22)}\" 🏮"
                             tv.visibility = View.VISIBLE
@@ -4200,6 +4888,7 @@ internal object NovaBirthdaySurpriseEngine {
                     }
                     "BALLOON" -> {
                         activeBalloonView?.popBalloonAt(ev.index, fromRemote = true)
+                        sfxEngine.playBalloonPop()
                         balloonsPoppedCount = activeBalloonView?.popCount() ?: (balloonsPoppedCount + 1)
                         balloonCountTv?.text = "$balloonsPoppedCount / 12 Surprise Balloons Popped!"
                         balloonCoopTv?.let { tv ->
@@ -4209,6 +4898,7 @@ internal object NovaBirthdaySurpriseEngine {
                     }
                     "SPARKLER" -> {
                         activeCakeView?.igniteSparklers(fromRemote = true)
+                        sfxEngine.playSparklerBurst()
                         coopBannerTv?.let { tv ->
                             tv.text = "${ev.actorName} lit the Golden Cake Sparklers! ✨"
                             tv.visibility = View.VISIBLE
@@ -4216,6 +4906,7 @@ internal object NovaBirthdaySurpriseEngine {
                     }
                     "CANDLE" -> {
                         activeCakeView?.extinguishCandleExternal(ev.index)
+                        sfxEngine.playCandleBlow()
                         coopBannerTv?.let { tv ->
                             tv.text = "${ev.actorName} blew out candle #${ev.index + 1} 🕯️"
                             tv.visibility = View.VISIBLE
@@ -4223,6 +4914,7 @@ internal object NovaBirthdaySurpriseEngine {
                     }
                     "SLICE" -> {
                         activeCakeView?.applyRemoteSlice(ev.index)
+                        sfxEngine.playCakeSlice()
                         slicesCutFinal = activeCakeView?.slicesCutCount ?: slicesCutFinal
                         coopStatusPill?.text = "Cut Together • $slicesCutFinal/8 Slices"
                         coopBannerTv?.let { tv ->
@@ -4233,6 +4925,7 @@ internal object NovaBirthdaySurpriseEngine {
                     "FEED_BITE" -> {
                         bitesSharedFinal++
                         activeCakeView?.triggerFeedBiteAnim("${ev.actorName} fed you a sweet bite! 🍰💖")
+                        sfxEngine.playSweetBiteChime()
                         coopBannerTv?.let { tv ->
                             tv.text = "${ev.actorName} fed you a bite of Slice #${ev.index + 1}! 🍰💖"
                             tv.visibility = View.VISIBLE
@@ -4241,6 +4934,7 @@ internal object NovaBirthdaySurpriseEngine {
                     "TOAST_POP" -> {
                         activeCakeView?.firePartyPopperToast()
                         activeFinaleView?.fireCannonBlast()
+                        sfxEngine.playPartyPopper()
                         coopBannerTv?.let { tv ->
                             tv.text = "${ev.actorName} popped the Golden Party Cannon! 🎉"
                             tv.visibility = View.VISIBLE
@@ -4278,6 +4972,7 @@ internal object NovaBirthdaySurpriseEngine {
             stopStageTimers()
             activeCoopListeners.remove(coopListener)
             audioCtrl.release()
+            sfxEngine.release()
             applyChatBlur(0f)
             if (commitMemory && !memoryCommitted) {
                 memoryCommitted = true
@@ -4389,6 +5084,7 @@ internal object NovaBirthdaySurpriseEngine {
                 setOnClickListener {
                     it.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                     confettiBg.fireCannonBlast()
+                    sfxEngine.playPartyPopper()
                     broadcastCoopAction(activity, friend.uid, payload.sessionId, "TOAST_POP", 1, payload.isPreview)
                 }
             }
@@ -4408,7 +5104,7 @@ internal object NovaBirthdaySurpriseEngine {
 
             wrap.addView(content)
             stageHost.addView(wrap)
-            confettiBg.post { confettiBg.fireCannonBlast() }
+            confettiBg.post { confettiBg.fireCannonBlast(); sfxEngine.playPartyPopper() }
             wrap.animate().alpha(1f).setDuration(380L).start()
         }
 
@@ -4462,12 +5158,14 @@ internal object NovaBirthdaySurpriseEngine {
                 ctx = activity,
                 partnerName = cfg.partnerName,
                 onSparklersLit = {
+                    sfxEngine.playSparklerBurst()
                     broadcastCoopAction(activity, friend.uid, payload.sessionId, "SPARKLER", 1, payload.isPreview)
                     banner.text = "Twin Golden Fountain Sparklers Ignited! ✨"
                     banner.visibility = View.VISIBLE
                     btnSecondaryCake.text = "Blow 7 Candles"
                 },
                 onCandleBlown = { idx ->
+                    sfxEngine.playCandleBlow()
                     broadcastCoopAction(activity, friend.uid, payload.sessionId, "CANDLE", idx, payload.isPreview)
                     if (activeCakeView?.allCandlesOut() == true) {
                         pill.text = "Step 2: Slice Our 8-Piece Cake (0/8)"
@@ -4476,6 +5174,7 @@ internal object NovaBirthdaySurpriseEngine {
                     }
                 },
                 onSliceCut = { sliceIdx ->
+                    sfxEngine.playCakeSlice()
                     slicesCutFinal = activeCakeView?.slicesCutCount ?: (sliceIdx + 1)
                     lastTappedSlice = sliceIdx
                     broadcastCoopAction(activity, friend.uid, payload.sessionId, "SLICE", sliceIdx, payload.isPreview)
@@ -4525,6 +5224,7 @@ internal object NovaBirthdaySurpriseEngine {
                         !cv.allCandlesOut() -> cv.extinguishAllCandlesLocal()
                         cv.slicesCutCount > 0 -> {
                             bitesSharedFinal++
+                            sfxEngine.playSweetBiteChime()
                             cv.triggerFeedBiteAnim("Fed Slice #${lastTappedSlice + 1} to ${cfg.partnerName}! 🍰💖")
                             broadcastCoopAction(activity, friend.uid, payload.sessionId, "FEED_BITE", lastTappedSlice, payload.isPreview)
                             if (!payload.isPreview) {
@@ -4539,6 +5239,7 @@ internal object NovaBirthdaySurpriseEngine {
                         }
                         else -> {
                             cv.firePartyPopperToast()
+                            sfxEngine.playPartyPopper()
                             broadcastCoopAction(activity, friend.uid, payload.sessionId, "TOAST_POP", 1, payload.isPreview)
                         }
                     }
@@ -4558,6 +5259,7 @@ internal object NovaBirthdaySurpriseEngine {
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(7) }
                 setOnClickListener {
                     activeCakeView?.firePartyPopperToast()
+                    sfxEngine.playPartyPopper()
                     broadcastCoopAction(activity, friend.uid, payload.sessionId, "TOAST_POP", 1, payload.isPreview)
                     banner.text = "Golden Party Popper Fired! 🎉✨"
                     banner.visibility = View.VISIBLE
@@ -4607,6 +5309,7 @@ internal object NovaBirthdaySurpriseEngine {
             lateinit var tvCount: TextView
             lateinit var tvCoop: TextView
             val balloonView = BirthdayBalloonPopPartyView(activity) { idx, blessing ->
+                sfxEngine.playBalloonPop()
                 balloonsPoppedCount = activeBalloonView?.popCount() ?: (balloonsPoppedCount + 1)
                 tvCount.text = "$balloonsPoppedCount / 12 Surprise Balloons Popped!"
                 tvCoop.text = "Unlocked: $blessing"
@@ -4698,6 +5401,7 @@ internal object NovaBirthdaySurpriseEngine {
             fun releaseWishNow(wishTxt: String) {
                 val clean = wishTxt.trim().ifBlank { "Happy Birthday ✨" }
                 lanternsReleasedCount++
+                sfxEngine.playLanternRelease()
                 lanternView.spawnWishLantern(clean)
                 tvLiveLantern.text = "Released Wish #$lanternsReleasedCount: \"$clean\" 🏮"
                 tvLiveLantern.visibility = View.VISIBLE
@@ -4819,7 +5523,8 @@ internal object NovaBirthdaySurpriseEngine {
                 year = payload.year,
                 primaryCtaLabel = "Release Wish Lanterns →",
                 onPrimaryCta = { goToStage(3) },
-                startUnsealed = false
+                startUnsealed = false,
+                sfx = sfxEngine
             )
             stageHost.addView(wrap)
         }
@@ -4852,7 +5557,8 @@ internal object NovaBirthdaySurpriseEngine {
                     fireworksTappedCount++
                     val packed = ((xn * 100f).toInt().coerceIn(8, 92) * 1000) + (yn * 100f).toInt().coerceIn(10, 76)
                     broadcastCoopAction(activity, friend.uid, payload.sessionId, "SKY_BURST", packed, payload.isPreview)
-                }
+                },
+                sfx = sfxEngine
             ).apply {
                 layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
             }
@@ -4927,6 +5633,7 @@ internal object NovaBirthdaySurpriseEngine {
                         lastSec = sec
                         secPop = 1f
                         try { countdownView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) } catch (_: Throwable) {}
+                        sfxEngine.playHorologyTick(finalThree = (sec <= 3))
                         val stepBlur = 2.5f + ((10 - sec) * 3.5f)
                         applyChatBlur(stepBlur)
                     } else {
@@ -4947,6 +5654,7 @@ internal object NovaBirthdaySurpriseEngine {
         }
 
         goToStage = { targetIdx ->
+            audioCtrl.setStageMixProfile(targetIdx.coerceIn(0, 6))
             when {
                 targetIdx <= 0 -> enterCountdownStage()
                 targetIdx == 1 -> enterFireworksStage()
@@ -4998,6 +5706,7 @@ internal object NovaBirthdaySurpriseEngine {
             stopStageTimers()
             activeCoopListeners.remove(coopListener)
             audioCtrl.release()
+            sfxEngine.release()
             applyChatBlur(0f)
         }
         showDlg.show()
@@ -5014,7 +5723,8 @@ internal object NovaBirthdaySurpriseEngine {
         year: Int,
         primaryCtaLabel: String,
         onPrimaryCta: () -> Unit,
-        startUnsealed: Boolean = false
+        startUnsealed: Boolean = false,
+        sfx: BirthdayProFoleySfxEngine? = null
     ): FrameLayout {
         val d = activity.resources.displayMetrics.density
         val screenW = activity.resources.displayMetrics.widthPixels
@@ -5314,6 +6024,7 @@ internal object NovaBirthdaySurpriseEngine {
             foldAnimator?.cancel()
             val targetP = if (targetOpen) 1f else 0f
             try { bookStage.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY) } catch (_: Throwable) {}
+            sfx?.playPaperFold(opening = targetOpen)
             foldAnimator = ValueAnimator.ofFloat(openProgress, targetP).apply {
                 duration = 980L
                 interpolator = PathInterpolator(0.22f, 0.90f, 0.24f, 1.0f)
@@ -5511,14 +6222,17 @@ internal object NovaBirthdaySurpriseEngine {
 
     private fun openMemoryKeepsakeViewer(activity: Activity, cfg: BirthdaySurpriseConfig, year: Int) {
         val dlg = Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        val memSfx = BirthdayProFoleySfxEngine().apply { prewarmAsync() }
         val stage = buildLuxuryGiftCardStage(
             activity = activity,
             cfg = cfg,
             year = year,
             primaryCtaLabel = "Close Keepsake",
             onPrimaryCta = { try { dlg.dismiss() } catch (_: Throwable) {} },
-            startUnsealed = false
+            startUnsealed = false,
+            sfx = memSfx
         )
+        dlg.setOnDismissListener { memSfx.release() }
         dlg.setContentView(stage)
         dlg.window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.parseColor("#05060D")))
@@ -5828,7 +6542,7 @@ internal object NovaBirthdaySurpriseEngine {
                     timelinePreviewAudio = null
                     text = "▶ Test Fade-In"
                 } else {
-                    val ctrl = BirthdaySoftAudioController(activity.applicationContext, selSongStream, selBeatDrop)
+                    val ctrl = BirthdaySoftAudioController(activity, selSongStream, selBeatDrop, selSongId, selSongTitle, selSongArtist)
                     timelinePreviewAudio = ctrl
                     ctrl.start()
                     text = "■ Stop"

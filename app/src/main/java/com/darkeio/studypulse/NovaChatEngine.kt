@@ -133,6 +133,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import javax.crypto.Cipher
 import javax.crypto.KeyAgreement
 import javax.crypto.spec.GCMParameterSpec
@@ -2179,11 +2180,11 @@ internal object NovaChatEngine {
             }
             val succeeded = AtomicBoolean(false)
             val failedNotified = AtomicBoolean(false)
-            @Volatile var lastRtdbErr = "RTDB pending (no callback yet)"
-            @Volatile var lastRestErr = "REST not run yet"
+            val lastRtdbErr = AtomicReference("RTDB pending (no callback yet)")
+            val lastRestErr = AtomicReference("REST not run yet")
 
             fun buildFailSummaryAndReport(): String {
-                val summary = "RTDB: $lastRtdbErr | REST: $lastRestErr"
+                val summary = "RTDB: ${lastRtdbErr.get()} | REST: ${lastRestErr.get()}"
                 trace.append("[${dt()}] FINAL FAILURE -> $summary\n")
                 return "$summary\n\n$trace"
             }
@@ -2194,7 +2195,7 @@ internal object NovaChatEngine {
                 chatPushExec.execute {
                     if (succeeded.get()) return@execute
                     val (restOk, restDiag) = putBridgePacketViaFirebaseRestSync(exactNodeUrl, wireMap)
-                    lastRestErr = restDiag
+                    lastRestErr.set(restDiag)
                     trace.append("[${dt()}] REST fallback: ok=$restOk -> $restDiag\n")
                     if (restOk) {
                         if (succeeded.compareAndSet(false, true)) {
@@ -2218,9 +2219,10 @@ internal object NovaChatEngine {
             }
             val timeoutGuard = Runnable {
                 if (!succeeded.get() && failedNotified.compareAndSet(false, true)) {
-                    if (lastRtdbErr == "RTDB pending (no callback yet)") {
-                        lastRtdbErr = "RTDB WebSocket stalled (${dt()}, net=${inspectLiveNetworkState(appCtx)})"
-                    }
+                    lastRtdbErr.compareAndSet(
+                        "RTDB pending (no callback yet)",
+                        "RTDB WebSocket stalled (${dt()}, net=${inspectLiveNetworkState(appCtx)})"
+                    )
                     onResult?.invoke(false, buildFailSummaryAndReport())
                 }
             }
@@ -2235,12 +2237,13 @@ internal object NovaChatEngine {
                     }
                 }
                 .addOnFailureListener { err ->
-                    lastRtdbErr = "${err.javaClass.simpleName}: ${err.message ?: "unknown"}"
-                    trace.append("[${dt()}] RTDB setValue FAILED: $lastRtdbErr\n")
+                    val rtdbErrMsg = "${err.javaClass.simpleName}: ${err.message ?: "unknown"}"
+                    lastRtdbErr.set(rtdbErrMsg)
+                    trace.append("[${dt()}] RTDB setValue FAILED: $rtdbErrMsg\n")
                     chatPushExec.execute {
                         if (succeeded.get()) return@execute
                         val (restOk, restDiag) = putBridgePacketViaFirebaseRestSync(exactNodeUrl, wireMap)
-                        lastRestErr = restDiag
+                        lastRestErr.set(restDiag)
                         trace.append("[${dt()}] REST after RTDB fail: ok=$restOk -> $restDiag\n")
                         mainHandler.removeCallbacks(restFallbackTask)
                         mainHandler.removeCallbacks(timeoutGuard)

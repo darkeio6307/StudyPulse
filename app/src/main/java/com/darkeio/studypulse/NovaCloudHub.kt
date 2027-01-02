@@ -133,6 +133,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 class NovaApplication : Application() {
     override fun onCreate() {
         super.onCreate()
+        NovaCloudHub.installGlobalCrashHandler(this)
         NovaCloudHub.initFromApplication(this)
     }
 }
@@ -270,6 +271,348 @@ object NovaCloudHub {
 
     private val bgExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    // ================= GLOBAL REAL CRASH CATCHER & ON-SCREEN ERROR INSPECTOR =================
+    private const val CRASH_INSPECTOR_PREFS = "novapulse_crash_inspector_v1"
+    @Volatile private var crashHandlerInstalled = false
+    @Volatile private var activeForegroundActivityRef: java.lang.ref.WeakReference<Activity>? = null
+    @Volatile private var activeErrorInspectorDlg: android.app.Dialog? = null
+
+    fun getActiveForegroundActivity(): Activity? {
+        val act = activeForegroundActivityRef?.get() ?: return null
+        return if (!act.isFinishing && !act.isDestroyed) act else null
+    }
+
+    fun buildRealErrorReport(
+        context: Context?,
+        title: String,
+        stage: String,
+        threadName: String,
+        throwable: Throwable?,
+        extraDetails: String = ""
+    ): String {
+        val tsStr = try {
+            SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ENGLISH).format(Date())
+        } catch (_: Throwable) { System.currentTimeMillis().toString() }
+        val appVer = if (context != null) getInstalledVersionName(context) else "?"
+        val deviceStr = "${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT})"
+
+        val appFrames = ArrayList<String>()
+        if (throwable != null) {
+            var cur: Throwable? = throwable
+            var depth = 0
+            while (cur != null && depth < 6) {
+                for (st in cur.stackTrace) {
+                    if (st.className.startsWith("com.darkeio.studypulse")) {
+                        val entry = "${st.fileName ?: st.className.substringAfterLast('.')}:${st.lineNumber} -> ${st.methodName}()"
+                        if (!appFrames.contains(entry) && appFrames.size < 6) appFrames.add(entry)
+                    }
+                }
+                cur = cur.cause
+                depth++
+            }
+        }
+
+        return buildString {
+            append("=== $title ===\n")
+            append("Time: $tsStr\n")
+            append("Stage: $stage  |  Thread: $threadName\n")
+            append("App: v$appVer  |  Device: $deviceStr\n")
+            if (throwable != null) {
+                append("\n[REAL ERROR]\n")
+                append("${throwable.javaClass.name}: ${throwable.message ?: "(no message)"}\n")
+                var cause = throwable.cause
+                var cDepth = 1
+                while (cause != null && cDepth <= 5) {
+                    append("Caused by #$cDepth: ${cause.javaClass.name}: ${cause.message ?: "(no message)"}\n")
+                    cause = cause.cause
+                    cDepth++
+                }
+                if (appFrames.isNotEmpty()) {
+                    append("\n[EXACT APP CODE LINES]\n")
+                    for (af in appFrames) append("  -> $af\n")
+                }
+            }
+            if (extraDetails.isNotBlank()) {
+                append("\n[DIAGNOSTIC TRACE]\n")
+                append(extraDetails.trim())
+                append("\n")
+            }
+            if (throwable != null) {
+                append("\n[STACKTRACE]\n")
+                for (st in throwable.stackTrace.take(36)) {
+                    append("at $st\n")
+                }
+                val rootCause = generateSequence(throwable.cause) { it.cause }.lastOrNull()
+                if (rootCause != null && rootCause !== throwable) {
+                    append("\n[ROOT CAUSE STACK]\n")
+                    append("${rootCause.javaClass.name}: ${rootCause.message}\n")
+                    for (st in rootCause.stackTrace.take(20)) {
+                        append("at $st\n")
+                    }
+                }
+            }
+        }.trim()
+    }
+
+    fun savePendingCrashReportSync(ctx: Context, report: String) {
+        try {
+            ctx.applicationContext.getSharedPreferences(CRASH_INSPECTOR_PREFS, Context.MODE_PRIVATE)
+                .edit()
+                .putString("pending_crash_report_v1", report.take(24_000))
+                .putLong("pending_crash_ts_v1", System.currentTimeMillis())
+                .commit()
+        } catch (_: Throwable) {}
+        try {
+            File(ctx.applicationContext.filesDir, "novapulse_last_crash.txt")
+                .writeText(report.take(24_000), Charsets.UTF_8)
+        } catch (_: Throwable) {}
+    }
+
+    fun peekPendingCrashReport(ctx: Context): String? {
+        return try {
+            val raw = ctx.applicationContext.getSharedPreferences(CRASH_INSPECTOR_PREFS, Context.MODE_PRIVATE)
+                .getString("pending_crash_report_v1", null)
+            raw?.takeIf { it.isNotBlank() }
+        } catch (_: Throwable) { null }
+    }
+
+    fun clearPendingCrashReport(ctx: Context) {
+        try {
+            ctx.applicationContext.getSharedPreferences(CRASH_INSPECTOR_PREFS, Context.MODE_PRIVATE)
+                .edit()
+                .remove("pending_crash_report_v1")
+                .remove("pending_crash_ts_v1")
+                .apply()
+        } catch (_: Throwable) {}
+    }
+
+    fun installGlobalCrashHandler(app: Application) {
+        if (crashHandlerInstalled) return
+        crashHandlerInstalled = true
+        val appCtx = app.applicationContext
+
+        try {
+            app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
+                override fun onActivityCreated(a: Activity, b: android.os.Bundle?) {
+                    activeForegroundActivityRef = java.lang.ref.WeakReference(a)
+                }
+                override fun onActivityStarted(a: Activity) {
+                    activeForegroundActivityRef = java.lang.ref.WeakReference(a)
+                }
+                override fun onActivityResumed(a: Activity) {
+                    activeForegroundActivityRef = java.lang.ref.WeakReference(a)
+                }
+                override fun onActivityPaused(a: Activity) {}
+                override fun onActivityStopped(a: Activity) {}
+                override fun onActivitySaveInstanceState(a: Activity, outState: android.os.Bundle) {}
+                override fun onActivityDestroyed(a: Activity) {
+                    if (activeForegroundActivityRef?.get() === a) activeForegroundActivityRef = null
+                }
+            })
+        } catch (_: Throwable) {}
+
+        val prevHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            val report = try {
+                buildRealErrorReport(
+                    context = appCtx,
+                    title = "APP CRASH CAUGHT",
+                    stage = "UncaughtException",
+                    threadName = thread.name,
+                    throwable = throwable
+                )
+            } catch (e: Throwable) {
+                "APP CRASH (${thread.name}): ${throwable.javaClass.name}: ${throwable.message}"
+            }
+            savePendingCrashReportSync(appCtx, report)
+
+            val isMain = (thread === Looper.getMainLooper().thread)
+            val liveAct = getActiveForegroundActivity()
+            if (!isMain && liveAct != null) {
+                val summary = "${throwable.javaClass.simpleName}: ${throwable.message ?: "Background crash"} (${thread.name})"
+                mainHandler.post {
+                    try {
+                        showRealErrorInspectorDialog(
+                            activity = liveAct,
+                            title = "Real Crash Caught (Background)",
+                            summaryLine = summary,
+                            fullReport = report,
+                            isCrash = true
+                        )
+                    } catch (_: Throwable) {}
+                }
+                return@setDefaultUncaughtExceptionHandler
+            }
+
+            if (prevHandler != null) {
+                prevHandler.uncaughtException(thread, throwable)
+            } else {
+                android.os.Process.killProcess(android.os.Process.myPid())
+                System.exit(10)
+            }
+        }
+    }
+
+    @SuppressLint("SetTextI18n")
+    fun showRealErrorInspectorDialog(
+        activity: Activity,
+        title: String,
+        summaryLine: String,
+        fullReport: String,
+        isCrash: Boolean = true,
+        onRetry: (() -> Unit)? = null,
+        onDismissed: (() -> Unit)? = null
+    ) {
+        if (activity.isFinishing || activity.isDestroyed) return
+        mainHandler.post {
+            if (activity.isFinishing || activity.isDestroyed) return@post
+            try {
+                activeErrorInspectorDlg?.let { old ->
+                    if (old.isShowing) old.dismiss()
+                }
+            } catch (_: Throwable) {}
+
+            val d = activity.resources.displayMetrics.density
+            fun dp(v: Int): Int = (v * d).toInt()
+            val accentCol = if (isCrash) Color.parseColor("#EF4444") else Color.parseColor("#F59E0B")
+            val badgeBg = if (isCrash) Color.parseColor("#33EF4444") else Color.parseColor("#33F59E0B")
+            val badgeText = if (isCrash) "REAL CRASH LOG" else "SEND ERROR DIAGNOSTIC"
+
+            val dlg = android.app.Dialog(activity)
+            dlg.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+            dlg.setCancelable(!isCrash)
+
+            val root = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    intArrayOf(Color.parseColor("#FC141928"), Color.parseColor("#FE090C16"))
+                ).apply {
+                    cornerRadius = dp(22).toFloat()
+                    setStroke(dp(1), accentCol)
+                }
+                setPadding(dp(16), dp(16), dp(16), dp(16))
+            }
+
+            root.addView(TextView(activity).apply {
+                text = badgeText
+                setTextColor(accentCol); textSize = 10f; setTypeface(null, Typeface.BOLD); letterSpacing = 0.12f
+                background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(badgeBg) }
+                setPadding(dp(10), dp(4), dp(10), dp(4))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            })
+
+            root.addView(TextView(activity).apply {
+                text = title
+                setTextColor(Color.WHITE); textSize = 17.5f; setTypeface(null, Typeface.BOLD)
+                setPadding(0, dp(8), 0, dp(6))
+            })
+
+            if (summaryLine.isNotBlank()) {
+                root.addView(TextView(activity).apply {
+                    text = summaryLine
+                    setTextColor(Color.parseColor("#FEF08A")); textSize = 12.6f; setTypeface(null, Typeface.BOLD)
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(12).toFloat()
+                        setColor(Color.parseColor("#22EF4444"))
+                        setStroke(dp(1), Color.parseColor("#55EF4444"))
+                    }
+                    setPadding(dp(11), dp(9), dp(11), dp(9))
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = dp(10)
+                    }
+                })
+            }
+
+            val logBox = ScrollView(activity).apply {
+                isVerticalScrollBarEnabled = true
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(14).toFloat()
+                    setColor(Color.parseColor("#FF050811"))
+                    setStroke(dp(1), Color.parseColor("#26FFFFFF"))
+                }
+                setPadding(dp(11), dp(10), dp(11), dp(10))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    (activity.resources.displayMetrics.heightPixels * 0.44f).toInt().coerceIn(dp(220), dp(420))
+                ).apply { bottomMargin = dp(12) }
+            }
+            logBox.addView(TextView(activity).apply {
+                text = fullReport
+                setTextColor(Color.parseColor("#E2E8F0"))
+                textSize = 10.8f
+                typeface = Typeface.MONOSPACE
+                setTextIsSelectable(true)
+            })
+            root.addView(logBox)
+
+            val btnRow = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val btnCopy = TextView(activity).apply {
+                text = "Copy Error"
+                setTextColor(Color.parseColor("#080C16")); textSize = 12.6f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(Color.parseColor("#38BDF8")) }
+                setPadding(dp(12), dp(11), dp(12), dp(11))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f).apply { marginEnd = dp(8) }
+                setOnClickListener {
+                    val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("NovaPulse Real Error", fullReport))
+                    Toast.makeText(activity, "Full real error copied!", Toast.LENGTH_SHORT).show()
+                }
+            }
+            btnRow.addView(btnCopy)
+
+            if (onRetry != null) {
+                val btnRetry = TextView(activity).apply {
+                    text = "Retry Now"
+                    setTextColor(Color.parseColor("#080C16")); textSize = 12.6f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                    background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(Color.parseColor("#4ADE80")) }
+                    setPadding(dp(12), dp(11), dp(12), dp(11))
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
+                    setOnClickListener {
+                        try { dlg.dismiss() } catch (_: Throwable) {}
+                        onRetry.invoke()
+                    }
+                }
+                btnRow.addView(btnRetry)
+            }
+
+            val btnClose = TextView(activity).apply {
+                text = if (isCrash) "Clear & Continue" else "Close"
+                setTextColor(Color.WHITE); textSize = 12.4f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(14).toFloat()
+                    setColor(Color.parseColor("#24FFFFFF"))
+                    setStroke(dp(1), Color.parseColor("#3AFFFFFF"))
+                }
+                setPadding(dp(12), dp(11), dp(12), dp(11))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                setOnClickListener {
+                    if (isCrash) clearPendingCrashReport(activity)
+                    try { dlg.dismiss() } catch (_: Throwable) {}
+                }
+            }
+            btnRow.addView(btnClose)
+            root.addView(btnRow)
+
+            dlg.setOnDismissListener {
+                if (activeErrorInspectorDlg === dlg) activeErrorInspectorDlg = null
+                onDismissed?.invoke()
+            }
+            dlg.setContentView(root)
+            dlg.window?.apply {
+                setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+                setGravity(Gravity.CENTER)
+                setLayout((activity.resources.displayMetrics.widthPixels * 0.93f).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+                setDimAmount(0.72f)
+            }
+            activeErrorInspectorDlg = dlg
+            try { dlg.show() } catch (_: Throwable) {}
+        }
+    }
 
     @Volatile
     private var initialized = false
